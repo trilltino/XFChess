@@ -85,6 +85,7 @@ pub struct GameUIParams<'w, 's> {
     pub player_identity: Option<Res<'w, crate::states::main_menu::PlayerIdentity>>,
     pub player_bars_cache: ResMut<'w, crate::ui::game::player_bar::PlayerBarsCache>,
     pub camera_lock: ResMut<'w, crate::game::camera_modes::CameraLockState>,
-    pub claim_writer: bevy::prelude::MessageWriter<'w, crate::game::systems::draw_claims::DrawClaimRequest>,
+    pub claim_writer:
+        bevy::prelude::MessageWriter<'w, crate::game::systems::draw_claims::DrawClaimRequest>,
     pub claim_ui: ResMut<'w, crate::game::systems::draw_claims::ClaimUi>,
 }

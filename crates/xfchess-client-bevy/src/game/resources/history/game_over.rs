@@ -80,7 +80,9 @@ impl GameOverState {
     /// never mate, otherwise a loss on time.
     pub fn from_flag_fall(record: &xfchess_rules::MatchRecord, flagged_white: bool) -> Self {
         match record.flag_fall(flagged_white) {
-            xfchess_rules::Termination::FlagFallWithoutPossibleMate => Self::TimeoutNoMatingMaterial,
+            xfchess_rules::Termination::FlagFallWithoutPossibleMate => {
+                Self::TimeoutNoMatingMaterial
+            }
             _ if flagged_white => Self::BlackWonByTime,
             _ => Self::WhiteWonByTime,
         }

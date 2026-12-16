@@ -249,18 +249,14 @@ fn draw_compliance_modal(
 /// Without a wallet signer the player can't prove they own the wallet, so the
 /// submission is refused before anything is collected or sent (never sent
 /// unsigned).
-#[cfg(any(target_os = "android", not(feature = "solana")))]
+#[cfg(not(feature = "solana"))]
 fn submit_identity(state: &mut ComplianceState) {
-    let reason = if cfg!(target_os = "android") {
-        "Identity verification isn't available on Android yet — wallet message signing \
-         requires the Mobile Wallet Adapter bridge, not yet implemented."
-    } else {
-        "Identity verification needs a wallet-enabled build."
-    };
-    state.status = SubmissionStatus::Error(reason.to_string());
+    state.status =
+        SubmissionStatus::Error("Identity verification needs a wallet-enabled build.".to_string());
 }
 
-#[cfg(all(feature = "solana", not(target_os = "android")))]
+/// Signs with the desktop wallet bridge or, on Android, the native wallet.
+#[cfg(feature = "solana")]
 fn submit_identity(state: &mut ComplianceState) {
     let pubkey = state
         .pubkey
@@ -286,7 +282,7 @@ fn submit_identity(state: &mut ComplianceState) {
         let result = (|| -> Result<(), String> {
             let message = format!("register_identity:{pubkey}:{timestamp}");
 
-            let signature_bytes = crate::multiplayer::solana::tauri_signer::sign_message_via_tauri(
+            let signature_bytes = crate::multiplayer::solana::wallet_signer::sign_message(
                 &message,
                 "Identity verification",
             )?;

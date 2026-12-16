@@ -7,14 +7,22 @@ pub(super) fn complete_logout(handle: &tokio::runtime::Handle) {
     // Remove the local no-popup credential before any subsequent connect can
     // reload it; backend revocation and bridge cleanup continue in background.
     let _ = GlobalSessionKeyManager::delete();
-    let port = crate::multiplayer::network::vps::wallet_bridge_port();
-    handle.spawn_blocking(move || {
+    #[cfg(target_os = "android")]
+    handle.spawn_blocking(|| {
         crate::multiplayer::network::vps::logout();
-        let client = reqwest::blocking::Client::new();
-        let _ = client
-            .post(format!("http://127.0.0.1:{port}/wallet/disconnect"))
-            .send();
+        crate::platform::native_login::disconnect();
     });
+    #[cfg(not(target_os = "android"))]
+    {
+        let port = crate::multiplayer::network::vps::wallet_bridge_port();
+        handle.spawn_blocking(move || {
+            crate::multiplayer::network::vps::logout();
+            let client = reqwest::blocking::Client::new();
+            let _ = client
+                .post(format!("http://127.0.0.1:{port}/wallet/disconnect"))
+                .send();
+        });
+    }
 }
 
 pub(in super::super) fn menu_click_sound(

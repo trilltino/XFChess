@@ -394,7 +394,9 @@ pub(in super::super) fn render_braid_lobby_screen(ui: &mut egui::Ui, ctx: &mut M
                             let joinable = game.status == "Open" && game.players_joined < game.capacity;
                             if ui.add_enabled(joinable, egui::Button::new(
                                 egui::RichText::new(if joinable { "Join" } else { "Busy" }).size(13.0).color(egui::Color32::WHITE).strong()
-                            ).fill(if joinable { egui::Color32::from_rgb(40, 140, 80) } else { egui::Color32::from_rgb(60, 60, 60) }).corner_radius(4.0).min_size(egui::vec2(70.0, 32.0))).clicked() {
+                            ).fill(if joinable { egui::Color32::from_rgb(40, 140, 80) } else { egui::Color32::from_rgb(60, 60, 60) }).corner_radius(4.0).min_size(egui::vec2(70.0, 32.0))).clicked()
+                                && !email_prompt_blocks_join(game.stake_amount, &ctx.player_identity)
+                            {
                                 info!("[LOBBY] Joining: {}", game.game_id);
                                 let game_id = game.game_id.clone();
                                 let stake_amount = game.stake_amount;
@@ -439,4 +441,19 @@ pub(in super::super) fn render_braid_lobby_screen(ui: &mut egui::Ui, ctx: &mut M
             ui.add_space(6.0);
         }
     });
+}
+
+/// Joining a staked game is a wager, so it waits for an email on file like the
+/// menu's wager buttons do. Returns true when the join must not go ahead.
+fn email_prompt_blocks_join(
+    stake_amount: f64,
+    identity: &crate::states::main_menu::PlayerIdentity,
+) -> bool {
+    if stake_amount <= 0.0 || !identity.needs_email_for_wager() {
+        return false;
+    }
+    info!("[LOBBY] No email on file. Opening Tauri email step before joining a wagered game.");
+    #[cfg(feature = "solana")]
+    crate::multiplayer::solana::wallet_signer::open_email_step();
+    true
 }

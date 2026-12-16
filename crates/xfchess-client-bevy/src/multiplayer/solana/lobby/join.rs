@@ -200,7 +200,7 @@ pub(super) async fn async_join_game(
     game_id: u64,
     global_session_keypair_bytes: Option<Vec<u8>>,
 ) -> Result<u64, String> {
-    use crate::multiplayer::solana::tauri_signer::sign_via_tauri_only;
+    use crate::multiplayer::solana::wallet_signer::sign_only;
     use crate::multiplayer::vps_client;
 
     // Gate: joining any on-chain game requires the wager eligibility checks.
@@ -259,7 +259,7 @@ pub(super) async fn async_join_game(
     let ixs = vec![join_ix, auth_ix];
 
     // ONE wallet popup — signs everything together.
-    let signed_bytes = sign_via_tauri_only(
+    let signed_bytes = sign_only(
         &rpc_url,
         wallet_pubkey,
         &ixs,

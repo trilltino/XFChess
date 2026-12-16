@@ -23,7 +23,7 @@ use crate::multiplayer::solana::lobby::{
 };
 
 #[cfg(feature = "solana")]
-use crate::multiplayer::solana::tauri_signer;
+use crate::multiplayer::solana::wallet_signer;
 
 mod braid_lobby;
 mod p2p;

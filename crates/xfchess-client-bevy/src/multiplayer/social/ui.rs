@@ -273,7 +273,7 @@ fn view(
                         }
                         let range =
                             page_range(ui, &mut ui_state.page, friends.contacts.len(), per_page);
-                        for contact in friends.contacts[range].to_vec() {
+                        for contact in friends.contacts[range].iter().cloned() {
                             ui.push_id(&contact.contact_node_id, |ui| {
                                 ui.horizontal(|ui| {
                                     let color = if contact.is_online {
@@ -423,7 +423,9 @@ fn view(
                             friends.pending_invites.len(),
                             per_page,
                         );
-                        for invite in friends.pending_invites[range].to_vec() {
+                        // Copied: the buttons below change this list.
+                        let shown = friends.pending_invites[range].to_vec();
+                        for invite in shown {
                             ui.push_id(&invite.id, |ui| {
                                 ui.add(
                                     egui::Label::new(format!(
@@ -465,7 +467,9 @@ fn view(
                         }
                         let range =
                             page_range(ui, &mut ui_state.page, friends.blocked.len(), per_page);
-                        for player in friends.blocked[range].to_vec() {
+                        // Copied: the buttons below change this list.
+                        let shown = friends.blocked[range].to_vec();
+                        for player in shown {
                             ui.push_id(&player.blocked_node_id, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.add(

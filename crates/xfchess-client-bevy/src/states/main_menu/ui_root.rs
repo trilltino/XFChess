@@ -70,23 +70,18 @@ pub(super) fn paint_startup_cover(ctx: &egui::Context, alpha: u8) {
 
 pub(super) const BRAND_LOGO_PATH: &str = "assets/branding/xfchess-title.png";
 
-fn read_menu_asset(path: &str) -> Option<Vec<u8>> {
-    let mut candidates = vec![std::path::PathBuf::from(path)];
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            candidates.push(dir.join(path));
-        }
-    }
-    candidates.push(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("..")
-            .join("apps")
-            .join("xfchess-client")
-            .join(path),
-    );
-    candidates.iter().find_map(|path| std::fs::read(path).ok())
-}
+// Menu fonts and the logo are compiled in. An Android APK keeps assets inside the
+// package where std::fs cannot reach them, and a missing named font family makes
+// egui panic on first use, so these must never depend on the working directory.
+const BRAND_LOGO_PNG: &[u8] =
+    include_bytes!("../../../../../apps/xfchess-client/assets/branding/xfchess-title.png");
+const CINZEL_REGULAR_TTF: &[u8] =
+    include_bytes!("../../../../../apps/xfchess-client/assets/fonts/Cinzel-Regular.ttf");
+const CINZEL_BOLD_TTF: &[u8] =
+    include_bytes!("../../../../../apps/xfchess-client/assets/fonts/Cinzel-Bold.ttf");
+const OPEN_SANS_TTF: &[u8] = include_bytes!(
+    "../../../../../apps/xfchess-client/assets/fonts/OpenSans-VariableFont_wdth,wght.ttf"
+);
 
 pub(in super::super) fn ensure_brand_logo_texture(
     ctx: &egui::Context,
@@ -100,11 +95,7 @@ pub(in super::super) fn ensure_brand_logo_texture(
     }
     logo.loaded = true;
 
-    let Some(bytes) = read_menu_asset(BRAND_LOGO_PATH) else {
-        warn!("[MAIN_MENU] Failed to read brand logo image: {BRAND_LOGO_PATH}");
-        return None;
-    };
-    let Ok(decoded) = image::load_from_memory(&bytes) else {
+    let Ok(decoded) = image::load_from_memory(BRAND_LOGO_PNG) else {
         warn!(
             "[MAIN_MENU] Failed to decode brand logo image at {}",
             BRAND_LOGO_PATH
@@ -225,91 +216,42 @@ pub(super) fn try_setup_fonts(mut contexts: EguiContexts, mut loaded: ResMut<Fon
         return; // egui not ready yet — retry next frame
     };
 
+    ctx.set_fonts(menu_font_definitions());
+    loaded.0 = true;
+    info!("[MAIN_MENU] Fonts registered successfully");
+}
+
+/// The menu's font set: Cinzel for headings with OpenSans as fallback, plus the
+/// named `Cinzel` and `CinzelBold` families UI code asks for by name. Both named
+/// families are always registered, because egui panics on an unknown family.
+pub(crate) fn menu_font_definitions() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
-
-    // Load Cinzel (title / heading font — classical serif)
-    let cinzel_paths = [
-        "assets/fonts/Cinzel-Regular.ttf",
-        "./assets/fonts/Cinzel-Regular.ttf",
-    ];
-    for path in &cinzel_paths {
-        if let Some(data) = read_menu_asset(path) {
-            fonts.font_data.insert(
-                "Cinzel".to_owned(),
-                Arc::new(egui::FontData::from_owned(data)),
-            );
-            info!("[MAIN_MENU] Loaded Cinzel font from {}", path);
-            break;
-        }
+    for (name, bytes) in [
+        ("Cinzel", CINZEL_REGULAR_TTF),
+        ("CinzelBold", CINZEL_BOLD_TTF),
+        ("OpenSans", OPEN_SANS_TTF),
+    ] {
+        fonts.font_data.insert(
+            name.to_owned(),
+            Arc::new(egui::FontData::from_static(bytes)),
+        );
     }
 
-    let cinzel_bold_paths = [
-        "assets/fonts/Cinzel-Bold.ttf",
-        "./assets/fonts/Cinzel-Bold.ttf",
-    ];
-    for path in &cinzel_bold_paths {
-        if let Some(data) = read_menu_asset(path) {
-            fonts.font_data.insert(
-                "CinzelBold".to_owned(),
-                Arc::new(egui::FontData::from_owned(data)),
-            );
-            info!("[MAIN_MENU] Loaded Cinzel Bold font from {}", path);
-            break;
-        }
-    }
-
-    let opensans_paths = [
-        "assets/fonts/OpenSans-VariableFont_wdth,wght.ttf",
-        "./assets/fonts/OpenSans-VariableFont_wdth,wght.ttf",
-    ];
-    let mut body_loaded = false;
-    for path in &opensans_paths {
-        if let Some(data) = read_menu_asset(path) {
-            fonts.font_data.insert(
-                "OpenSans".to_owned(),
-                Arc::new(egui::FontData::from_owned(data)),
-            );
-            info!("[MAIN_MENU] Loaded OpenSans font from {}", path);
-            body_loaded = true;
-            break;
-        }
-    }
-
-    // Use Cinzel first and OpenSans for unsupported characters.
+    // Use Cinzel first and OpenSans for characters Cinzel lacks.
     let proportional = fonts
         .families
         .entry(egui::FontFamily::Proportional)
         .or_default();
-    if fonts.font_data.contains_key("Cinzel") {
-        proportional.insert(0, "Cinzel".to_owned());
-    }
-    if body_loaded {
-        // OpenSans sits after Cinzel for fallback coverage
-        let pos = if fonts.font_data.contains_key("Cinzel") {
-            1
-        } else {
-            0
-        };
-        proportional.insert(pos, "OpenSans".to_owned());
-    }
+    proportional.insert(0, "Cinzel".to_owned());
+    proportional.insert(1, "OpenSans".to_owned());
 
-    // Register a named family so UI code can request Cinzel explicitly
-    if fonts.font_data.contains_key("Cinzel") {
+    for family in ["Cinzel", "CinzelBold"] {
         fonts.families.insert(
-            egui::FontFamily::Name("Cinzel".into()),
-            vec!["Cinzel".to_owned()],
+            egui::FontFamily::Name(family.into()),
+            vec![family.to_owned(), "OpenSans".to_owned()],
         );
     }
-    if fonts.font_data.contains_key("CinzelBold") {
-        fonts.families.insert(
-            egui::FontFamily::Name("CinzelBold".into()),
-            vec!["CinzelBold".to_owned()],
-        );
-    }
-
-    ctx.set_fonts(fonts);
-    loaded.0 = true;
-    info!("[MAIN_MENU] Fonts registered successfully");
+    fonts
 }
 
 pub(super) fn render_website_menu(ctx: &egui::Context, ctx_menu: &mut MainMenuUIContext) {
@@ -331,6 +273,29 @@ pub(super) fn render_website_menu(ctx: &egui::Context, ctx_menu: &mut MainMenuUI
 mod tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
+
+    /// Every named family the UI asks for must exist without any file on disk:
+    /// an Android APK has no assets folder, and an unknown family panics egui.
+    #[test]
+    fn named_font_families_render_without_files_on_disk() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(menu_font_definitions());
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for family in ["Cinzel", "CinzelBold"] {
+                ui.label(
+                    egui::RichText::new("Welcome to XFChess")
+                        .family(egui::FontFamily::Name(family.into())),
+                );
+            }
+        });
+        // No renderer here to upload the font atlas to.
+        output.textures_delta.clear();
+    }
+
+    #[test]
+    fn brand_logo_is_embedded_and_decodes() {
+        assert!(image::load_from_memory(BRAND_LOGO_PNG).is_ok());
+    }
 
     /// Returning to the menu re-runs setup on a camera that still carries its
     /// MenuCamera marker from the last visit; it must still be repositioned.

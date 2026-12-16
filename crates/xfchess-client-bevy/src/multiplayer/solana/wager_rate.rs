@@ -62,8 +62,12 @@ pub struct SolUsdRatePlugin;
 
 impl Plugin for SolUsdRatePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<SolUsdRate>()
-            .add_systems(Startup, kick_off_sol_usd_refresh)
+        app.init_resource::<SolUsdRate>();
+        // Test SOL has no dollar value. Without a rate, every screen shows SOL.
+        if crate::core::IS_DEVNET {
+            return;
+        }
+        app.add_systems(Startup, kick_off_sol_usd_refresh)
             .add_systems(
                 Update,
                 poll_sol_usd_refresh.in_set(crate::core::schedule::SessionSet::Wallet),

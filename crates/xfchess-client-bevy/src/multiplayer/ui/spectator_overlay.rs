@@ -177,7 +177,8 @@ pub fn spectator_hud_system(
                             leave_clicked = true;
                         }
 
-                        if session.tournament_id.is_some()
+                        if crate::core::TOURNAMENTS_ENABLED
+                            && session.tournament_id.is_some()
                             && ui
                                 .add(
                                     egui::Button::new(

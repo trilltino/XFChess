@@ -462,7 +462,8 @@ fn submit_chain_claims(
             Some(uci) => match uci_bytes(uci) {
                 Some(bytes) => Some(bytes),
                 None => {
-                    ui.status = ClaimStatus::Rejected("The declared move is malformed.".to_string());
+                    ui.status =
+                        ClaimStatus::Rejected("The declared move is malformed.".to_string());
                     continue;
                 }
             },
@@ -535,7 +536,10 @@ fn poll_claim_results(
                 ui.status = ClaimStatus::Penalized {
                     declared_move: mandatory_move,
                 };
-                chain.notify("Incorrect claim: your opponent was awarded two minutes.", true);
+                chain.notify(
+                    "Incorrect claim: your opponent was awarded two minutes.",
+                    true,
+                );
             }
             Ok(ClaimResult::Elsewhere) => {
                 ui.status = ClaimStatus::Idle;
@@ -544,7 +548,8 @@ fn poll_claim_results(
             Err(error) => {
                 warn!("[CLAIM] result unavailable: {error}");
                 ui.status = ClaimStatus::Rejected(
-                    "The result could not be read yet; the game will update when it can.".to_string(),
+                    "The result could not be read yet; the game will update when it can."
+                        .to_string(),
                 );
             }
         }

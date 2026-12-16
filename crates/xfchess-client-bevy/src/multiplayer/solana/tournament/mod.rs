@@ -354,7 +354,8 @@ impl Plugin for TournamentClientPlugin {
                     handle_tournament_match_assigned,
                 )
                     .chain()
-                    .in_set(crate::core::schedule::SessionSet::Tournament),
+                    .in_set(crate::core::schedule::SessionSet::Tournament)
+                    .run_if(|| crate::core::TOURNAMENTS_ENABLED),
             );
     }
 }

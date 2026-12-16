@@ -229,7 +229,7 @@ pub(super) fn establish_global_session(
         build_withdraw_global_session_ix, find_global_session_pda, global_session_account_exists,
         global_session_is_live_onchain, AuthorizeGlobalSessionArgs, GlobalSessionKeyManager,
     };
-    use crate::multiplayer::solana::tauri_signer::sign_and_send_via_tauri;
+    use crate::multiplayer::solana::wallet_signer::sign_and_send;
 
     let mgr = GlobalSessionKeyManager::new(&wallet_pubkey);
     let session_pubkey = mgr.pubkey();
@@ -285,7 +285,7 @@ pub(super) fn establish_global_session(
     } else if stale_balance_to_reclaim {
         let withdraw_ix =
             build_withdraw_global_session_ix(&program_id, &wallet_pubkey, &session_pda);
-        sign_and_send_via_tauri(
+        sign_and_send(
             rpc_url,
             wallet_pubkey,
             &[withdraw_ix, authorize_ix.clone(), fund_ix.clone()],
@@ -294,7 +294,7 @@ pub(super) fn establish_global_session(
         )
         .map(|_| ())
     } else {
-        sign_and_send_via_tauri(
+        sign_and_send(
             rpc_url,
             wallet_pubkey,
             &[authorize_ix.clone(), fund_ix.clone()],
@@ -316,7 +316,7 @@ pub(super) fn establish_global_session(
             // Bundle withdrawal with revoke: revoke disables the session without returning lamports.
             let withdraw_ix =
                 build_withdraw_global_session_ix(&program_id, &wallet_pubkey, &session_pda);
-            sign_and_send_via_tauri(
+            sign_and_send(
                 rpc_url,
                 wallet_pubkey,
                 &[revoke_ix, withdraw_ix],
@@ -326,7 +326,7 @@ pub(super) fn establish_global_session(
             .map_err(|e2| {
                 format!("authorize_global_session: {e} (revoke retry also failed: {e2})")
             })?;
-            sign_and_send_via_tauri(
+            sign_and_send(
                 rpc_url,
                 wallet_pubkey,
                 &[authorize_ix, fund_ix],

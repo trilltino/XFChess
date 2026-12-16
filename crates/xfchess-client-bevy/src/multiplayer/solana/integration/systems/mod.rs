@@ -138,7 +138,7 @@ pub fn initialize_solana_integration(
     let (tx, receiver) = crossbeam_channel::bounded::<Option<String>>(1);
     *rx = Some(receiver);
     tokio_runtime.0.spawn(async move {
-        let _ = tx.send(query_wallet_pubkey_from_tauri());
+        let _ = tx.send(query_connected_wallet_pubkey());
     });
 }
 

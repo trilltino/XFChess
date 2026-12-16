@@ -63,8 +63,8 @@ pub fn register_tournament(
     rpc_url: &str,
 ) -> Result<String, String> {
     use crate::multiplayer::network::vps::vps_base;
-    use crate::multiplayer::solana::tauri_signer::sign_and_send_via_tauri;
     use crate::multiplayer::solana::tournament_session::build_register_player_ix;
+    use crate::multiplayer::solana::wallet_signer::sign_and_send;
     use std::str::FromStr;
 
     let info = fetch_registration_info(&vps_base(), tournament_id)?;
@@ -85,7 +85,7 @@ pub fn register_tournament(
         DEFAULT_ELO,
     );
 
-    let sig = sign_and_send_via_tauri(
+    let sig = sign_and_send(
         rpc_url,
         wallet_pubkey,
         &[ix],

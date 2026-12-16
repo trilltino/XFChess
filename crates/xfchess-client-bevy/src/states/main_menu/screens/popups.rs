@@ -191,6 +191,7 @@ pub(in super::super) fn render_lobby_selection_popup(
     #[cfg(feature = "solana")] solana_state: Option<
         Res<crate::multiplayer::solana::integration::state::SolanaIntegrationState>,
     >,
+    #[cfg(feature = "solana")] player_identity: Res<crate::states::main_menu::PlayerIdentity>,
 ) {
     if dialogs.active
         != Some(super::super::dialogs::MenuDialog::Flow(
@@ -250,16 +251,19 @@ pub(in super::super) fn render_lobby_selection_popup(
                         [240.0, 48.0],
                         egui::Button::new(egui::RichText::new("Solana Wager P2P").size(16.0).strong())
                             .fill(if solana_available { egui::Color32::from_rgb(230, 57, 70) } else { egui::Color32::from_rgb(80, 80, 80) })
-                    ).on_hover_text(if solana_available { "Play for SOL on-chain via Solana Devnet" } else { "Solana not available - feature disabled" });
+                    ).on_hover_text(if solana_available { "Wager devnet test SOL; it has no cash value" } else { "Solana not available - feature disabled" });
 
                     if sol_btn.clicked() {
                         if let Some(state) = solana_state.as_ref() {
                             if state.wallet_pubkey.is_none() {
                                 info!("[MENU] Solana wager blocked — wallet not connected. Opening wallet popup.");
-                                tauri_signer::open_wallet_browser();
+                                wallet_signer::open_wallet_connect();
                             } else if state.profile_status != crate::multiplayer::solana::integration::state::ProfileStatus::HasProfileWithUsername {
                                 info!("[MENU] Profile missing or incomplete. Opening Tauri profile step.");
-                                tauri_signer::open_profile_step();
+                                wallet_signer::open_profile_step();
+                            } else if player_identity.needs_email_for_wager() {
+                                info!("[MENU] No email on file. Opening Tauri email step before wagering.");
+                                wallet_signer::open_email_step();
                             } else {
                                 menu_state.set(crate::core::MenuState::SolanaLobby);
                             }

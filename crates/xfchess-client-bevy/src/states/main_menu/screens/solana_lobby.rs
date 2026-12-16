@@ -84,12 +84,12 @@ pub(in super::super) fn ui_solana_lobby(ui: &mut egui::Ui, ctx: &mut MainMenuUIC
         let balance = lobby.cached_balance;
         let wallet_ready = lobby.cached_keypair_bytes.is_some();
         if wallet_ready {
-            let balance_text = format!("Wallet balance: {:.4} SOL", balance);
+            let balance_text = format!("Wallet balance: {balance:.4} devnet SOL");
             ui.label(egui::RichText::new(balance_text).color(egui::Color32::GOLD));
         } else {
             ui.colored_label(egui::Color32::YELLOW, "Wallet not connected");
             if ui.button("Connect Wallet").clicked() {
-                tauri_signer::open_wallet_browser();
+                wallet_signer::open_wallet_connect();
             }
         }
 
@@ -145,9 +145,10 @@ pub(in super::super) fn ui_solana_lobby(ui: &mut egui::Ui, ctx: &mut MainMenuUIC
                         vps.last_poll = None;
                     }
                 }
-                if ui
-                    .selectable_label(lobby.mode == LobbyMode::Tournament, "Tournament")
-                    .clicked()
+                if crate::core::TOURNAMENTS_ENABLED
+                    && ui
+                        .selectable_label(lobby.mode == LobbyMode::Tournament, "Tournament")
+                        .clicked()
                 {
                     lobby.mode = LobbyMode::Tournament;
                     lobby.status = LobbyStatus::Idle;

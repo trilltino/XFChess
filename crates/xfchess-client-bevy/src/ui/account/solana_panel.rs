@@ -86,7 +86,7 @@ pub fn render_solana_panel(
                         .on_hover_text("Connect via Phantom Extension")
                         .clicked()
                     {
-                        crate::multiplayer::solana::tauri_signer::open_wallet_browser();
+                        crate::multiplayer::solana::wallet_signer::open_wallet_connect();
                         info!("[WALLET] User selected Phantom - opening Tauri popup...");
                     }
                     ui.add_space(5.0);
@@ -95,7 +95,7 @@ pub fn render_solana_panel(
                         .on_hover_text("Connect via Solflare Extension")
                         .clicked()
                     {
-                        crate::multiplayer::solana::tauri_signer::open_wallet_browser();
+                        crate::multiplayer::solana::wallet_signer::open_wallet_connect();
                         info!("[WALLET] User selected Solflare - opening Tauri popup...");
                     }
                 });

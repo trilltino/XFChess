@@ -43,7 +43,9 @@ pub fn wallet_connect_overlay_system(
     // Escape dismisses the overlay even if popup refocusing consumes a Cancel click.
     let mut cancelled = keyboard.just_pressed(KeyCode::Escape);
     let mut retry = false;
+    #[cfg(not(target_os = "android"))]
     let message = wallet_connect_overlay_message(&poller);
+    #[cfg(not(target_os = "android"))]
     let button_text = if poller.bridge_status_error.is_some() {
         "Retry"
     } else {
@@ -51,6 +53,7 @@ pub fn wallet_connect_overlay_system(
     };
 
     // Allocate the row at its content width so vertical_centered can center it.
+    #[cfg(not(target_os = "android"))]
     let button_row_width = if poller.bridge_status_error.is_some() {
         120.0 + 8.0 + 120.0
     } else {
@@ -58,6 +61,9 @@ pub fn wallet_connect_overlay_system(
     };
 
     crate::ui::modal::show(&ctx, "wallet_connect_overlay", 360.0, overlay_frame, |ui| {
+        #[cfg(target_os = "android")]
+        native_connect_body(ui, &mut cancelled, &mut retry);
+        #[cfg(not(target_os = "android"))]
         ui.vertical_centered(|ui| {
             ui.add_space(4.0);
             ui.label(
@@ -138,6 +144,13 @@ pub fn wallet_connect_overlay_system(
 
     if cancelled {
         poller.show_connect_overlay = false;
+        #[cfg(target_os = "android")]
+        if !matches!(
+            crate::platform::native_login::progress(),
+            crate::platform::native_login::ConnectProgress::Working(_)
+        ) {
+            crate::platform::native_login::reset_progress();
+        }
         *panel = MenuPanel::Main;
         competitive.set_active_modal(None);
         if let Some(menu_state) = menu_state.as_mut() {
@@ -152,6 +165,137 @@ pub fn wallet_connect_overlay_system(
     }
 }
 
+/// Store pages of the wallet apps that speak Mobile Wallet Adapter.
+#[cfg(target_os = "android")]
+const WALLET_APP_LINKS: [(&str, &str); 2] = [
+    (
+        "Phantom",
+        "https://play.google.com/store/apps/details?id=app.phantom",
+    ),
+    (
+        "Solflare",
+        "https://play.google.com/store/apps/details?id=com.solflare.mobile",
+    ),
+];
+
+/// The connect overlay on Android: pick a wallet, then follow the sign-in.
+#[cfg(target_os = "android")]
+fn native_connect_body(ui: &mut egui::Ui, cancelled: &mut bool, retry: &mut bool) {
+    use crate::platform::native_login::{self, ConnectProgress};
+    use crate::platform::wallet_session::WalletProvider;
+
+    let dim = egui::Color32::from_rgb(160, 170, 200);
+    let choice = |ui: &mut egui::Ui, title: &str, detail: &str| {
+        ui.add_sized(
+            [300.0, 52.0],
+            egui::Button::new(
+                egui::RichText::new(format!("{title}\n{detail}"))
+                    .size(12.0)
+                    .color(egui::Color32::WHITE),
+            )
+            .fill(egui::Color32::from_rgb(40, 70, 130))
+            .corner_radius(8.0),
+        )
+        .clicked()
+    };
+
+    ui.vertical_centered(|ui| {
+        ui.add_space(4.0);
+        ui.label(
+            egui::RichText::new("Connect Wallet")
+                .size(20.0)
+                .color(egui::Color32::WHITE)
+                .strong()
+                .family(egui::FontFamily::Proportional),
+        );
+        ui.add_space(14.0);
+        match native_login::progress() {
+            ConnectProgress::Working(step) => {
+                ui.spinner();
+                ui.add_space(10.0);
+                ui.label(egui::RichText::new(step).size(12.0).color(dim));
+            }
+            ConnectProgress::Done => {
+                ui.spinner();
+                ui.add_space(10.0);
+                ui.label(
+                    egui::RichText::new("Signed in. Loading your account…")
+                        .size(12.0)
+                        .color(dim),
+                );
+            }
+            progress => {
+                if let ConnectProgress::Failed(error) = &progress {
+                    ui.label(
+                        egui::RichText::new(error)
+                            .size(11.0)
+                            .color(egui::Color32::from_rgb(220, 120, 120)),
+                    );
+                    ui.add_space(10.0);
+                }
+                if progress == ConnectProgress::NoWalletApp {
+                    ui.label(
+                        egui::RichText::new(
+                            "No Solana wallet app is installed. Install one, then try again.",
+                        )
+                        .size(11.0)
+                        .color(egui::Color32::from_rgb(220, 170, 120)),
+                    );
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        for (name, url) in WALLET_APP_LINKS {
+                            if ui
+                                .add_sized(
+                                    [146.0, 40.0],
+                                    egui::Button::new(
+                                        egui::RichText::new(format!("Get {name}"))
+                                            .size(12.0)
+                                            .color(egui::Color32::WHITE),
+                                    )
+                                    .fill(egui::Color32::from_rgb(70, 60, 120))
+                                    .corner_radius(6.0),
+                                )
+                                .clicked()
+                            {
+                                crate::core::update_check::open_in_browser(url);
+                            }
+                        }
+                    });
+                    ui.add_space(10.0);
+                }
+                if choice(ui, "Wallet app", "Phantom, Solflare or Seed Vault") {
+                    native_login::start(WalletProvider::Mwa);
+                    *retry = true;
+                }
+                if native_login::privy_available() {
+                    ui.add_space(8.0);
+                    if choice(ui, "Continue with Google", "We create a wallet for you") {
+                        native_login::start(WalletProvider::Privy);
+                        *retry = true;
+                    }
+                }
+            }
+        }
+        ui.add_space(14.0);
+        if ui
+            .add_sized(
+                [120.0, 40.0],
+                egui::Button::new(
+                    egui::RichText::new("Cancel")
+                        .size(12.0)
+                        .color(egui::Color32::from_rgb(180, 180, 200)),
+                )
+                .fill(egui::Color32::from_rgba_unmultiplied(255, 255, 255, 14))
+                .corner_radius(6.0),
+            )
+            .clicked()
+        {
+            *cancelled = true;
+        }
+    });
+}
+
+#[cfg(not(target_os = "android"))]
 pub(super) fn wallet_connect_overlay_message(poller: &WalletBridgePoller) -> &'static str {
     if poller.bridge_status_error.is_some() {
         "Cannot reach the wallet bridge. Verify the desktop app is running, then retry."
@@ -179,15 +323,22 @@ pub struct BridgeMeResp {
     pub jwt_token: String,
     pub lichess_blitz: u32,
     pub lichess_verified: bool,
+    pub has_email: bool,
+}
+
+/// What the wallet bridge's `/status` reports about the connected wallet.
+#[derive(Debug, Default, Clone)]
+pub struct BridgeStatus {
+    pub pubkey: Option<String>,
+    pub username: Option<String>,
+    pub provider: Option<String>,
+    /// `Some(true)` once the popup has saved an email through the bridge.
+    pub has_email: Option<bool>,
 }
 
 #[derive(Resource, Default)]
 pub struct WalletBridgePoller {
-    pub status_rx: Option<
-        crossbeam_channel::Receiver<
-            Result<(Option<String>, Option<String>, Option<String>), String>,
-        >,
-    >,
+    pub status_rx: Option<crossbeam_channel::Receiver<Result<BridgeStatus, String>>>,
     pub bridge_status_error: Option<String>,
     pub balance_rx: Option<crossbeam_channel::Receiver<(f64, f64, f64)>>,
     pub me_rx: Option<crossbeam_channel::Receiver<Result<BridgeMeResp, String>>>,
@@ -204,7 +355,10 @@ pub(super) fn poll_wallet_bridge(
     mut poller: ResMut<WalletBridgePoller>,
     mut player_identity: ResMut<PlayerIdentity>,
     time: Res<Time>,
+    #[cfg(target_os = "android")] mut resumed: Local<bool>,
 ) {
+    #[cfg(target_os = "android")]
+    native_wallet_requests(&mut poller, &mut resumed);
     if !poller.enabled {
         return;
     }
@@ -227,6 +381,11 @@ pub(super) fn poll_wallet_bridge(
                 }
                 player_identity.can_wager = me.can_wager;
                 player_identity.has_onchain_profile = me.has_onchain_profile;
+                // The bridge only ever reports a saved email, so keep a newer
+                // "saved" over a /me answer that predates it.
+                if player_identity.has_email != Some(true) {
+                    player_identity.has_email = Some(me.has_email);
+                }
                 // Keep Lichess ELO separate from the on-chain rating; zero means unlinked.
                 player_identity.lichess_elo = if me.lichess_blitz > 0 {
                     Some(me.lichess_blitz / 100)
@@ -290,7 +449,12 @@ pub(super) fn poll_wallet_bridge(
 
     if let Some(ref rx) = poller.status_rx {
         match rx.try_recv() {
-            Ok(Ok((pubkey_opt, username_opt, provider_opt))) => {
+            Ok(Ok(BridgeStatus {
+                pubkey: pubkey_opt,
+                username: username_opt,
+                provider: provider_opt,
+                has_email: bridge_has_email,
+            })) => {
                 poller.status_rx = None;
                 poller.bridge_status_error = None;
                 poller.wallet_provider = provider_opt;
@@ -318,9 +482,15 @@ pub(super) fn poll_wallet_bridge(
                             player_identity.jwt_token = None;
                             player_identity.can_wager = false;
                             player_identity.has_onchain_profile = false;
+                            player_identity.has_email = None;
                         }
                         poller.known_pubkey = Some(pk.clone());
                         player_identity.pubkey_str = Some(pk.clone());
+                    }
+
+                    if bridge_has_email == Some(true) && player_identity.has_email != Some(true) {
+                        info!("[WalletBridge] Email saved through the wallet popup");
+                        player_identity.has_email = Some(true);
                     }
 
                     // Primary: fetch JWT from bridge then call /auth/me
@@ -631,8 +801,47 @@ mod bridge_wallet_tests {
     }
 }
 
-pub(super) fn fetch_bridge_status(
-) -> Result<(Option<String>, Option<String>, Option<String>), String> {
+/// Android has no bridge to poll: resume a saved sign-in at start-up, open the chooser
+/// when code outside the menu asks for it, and pick up a sign-in the moment it finishes.
+#[cfg(target_os = "android")]
+fn native_wallet_requests(poller: &mut WalletBridgePoller, resumed: &mut bool) {
+    use crate::platform::native_login::{self, ConnectProgress};
+    if !*resumed {
+        *resumed = true;
+        if let Some(session) = crate::platform::wallet_session::load() {
+            crate::multiplayer::network::vps::set_auth_token(Some(session.token));
+            poller.enabled = true;
+            poller.timer = 5.0;
+        }
+    }
+    if native_login::take_connect_request() {
+        poller.status_rx = None;
+        poller.balance_rx = None;
+        poller.enabled = true;
+        poller.timer = 5.0;
+        poller.show_connect_overlay = true;
+    }
+    if native_login::progress() == ConnectProgress::Done {
+        native_login::reset_progress();
+        poller.enabled = true;
+        poller.timer = 5.0;
+    }
+}
+
+#[cfg(target_os = "android")]
+pub(super) fn fetch_bridge_status() -> Result<BridgeStatus, String> {
+    Ok(crate::platform::wallet_session::load()
+        .map(|session| BridgeStatus {
+            pubkey: Some(session.pubkey),
+            username: session.username,
+            provider: Some(session.provider.as_str().to_string()),
+            has_email: session.has_email,
+        })
+        .unwrap_or_default())
+}
+
+#[cfg(not(target_os = "android"))]
+pub(super) fn fetch_bridge_status() -> Result<BridgeStatus, String> {
     let client = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(3))
         .build()
@@ -656,7 +865,14 @@ pub(super) fn fetch_bridge_status(
         .as_str()
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string());
-    Ok((pubkey, username, provider))
+    // Older bridges omit has_email; unknown leaves the /auth/me answer in charge.
+    let has_email = json["has_email"].as_bool();
+    Ok(BridgeStatus {
+        pubkey,
+        username,
+        provider,
+        has_email,
+    })
 }
 
 pub(super) fn fetch_bridge_me() -> Result<BridgeMeResp, String> {
@@ -665,20 +881,7 @@ pub(super) fn fetch_bridge_me() -> Result<BridgeMeResp, String> {
         .build()
         .map_err(|e| e.to_string())?;
 
-    let port = crate::multiplayer::network::vps::wallet_bridge_port();
-
-    let token_resp = client
-        .get(format!("http://127.0.0.1:{port}/token"))
-        .send()
-        .map_err(|e| format!("bridge /token: {e}"))?;
-    let token_json: serde_json::Value = token_resp
-        .json()
-        .map_err(|e| format!("bridge /token parse: {e}"))?;
-    let jwt = token_json["token"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| "no JWT in bridge /token".to_string())?
-        .to_string();
+    let jwt = login_token(&client)?;
 
     let base = crate::multiplayer::network::vps::vps_base();
     let me_resp = client
@@ -687,6 +890,12 @@ pub(super) fn fetch_bridge_me() -> Result<BridgeMeResp, String> {
         .send()
         .map_err(|e| format!("/auth/me: {e}"))?;
     if !me_resp.status().is_success() {
+        // An expired login can't be refreshed without the wallet; forget it so the
+        // next Connect signs in again instead of reusing a token that never works.
+        #[cfg(target_os = "android")]
+        if me_resp.status() == reqwest::StatusCode::UNAUTHORIZED {
+            crate::platform::wallet_session::clear();
+        }
         return Err(format!("/auth/me HTTP {}", me_resp.status()));
     }
 
@@ -705,7 +914,35 @@ pub(super) fn fetch_bridge_me() -> Result<BridgeMeResp, String> {
         jwt_token: jwt,
         lichess_blitz: me["lichess_blitz"].as_u64().unwrap_or(0) as u32,
         lichess_verified: me["lichess_verified"].as_bool().unwrap_or(false),
+        has_email: me["email"]
+            .as_str()
+            .is_some_and(|email| !email.trim().is_empty()),
     })
+}
+
+/// The backend login token: the bridge's on desktop, the saved session's on Android.
+#[cfg(not(target_os = "android"))]
+fn login_token(client: &reqwest::blocking::Client) -> Result<String, String> {
+    let port = crate::multiplayer::network::vps::wallet_bridge_port();
+    let token_resp = client
+        .get(format!("http://127.0.0.1:{port}/token"))
+        .send()
+        .map_err(|e| format!("bridge /token: {e}"))?;
+    let token_json: serde_json::Value = token_resp
+        .json()
+        .map_err(|e| format!("bridge /token parse: {e}"))?;
+    Ok(token_json["token"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "no JWT in bridge /token".to_string())?
+        .to_string())
+}
+
+#[cfg(target_os = "android")]
+fn login_token(_client: &reqwest::blocking::Client) -> Result<String, String> {
+    crate::platform::wallet_session::load()
+        .map(|session| session.token)
+        .ok_or_else(|| "Not signed in".to_string())
 }
 
 pub(super) fn fetch_sol_rates(pubkey: &str) -> (f64, f64, f64) {
@@ -717,9 +954,15 @@ pub(super) fn fetch_sol_rates(pubkey: &str) -> (f64, f64, f64) {
         Err(_) => return (0.0, 0.0, 0.0),
     };
 
+    // Read the balance from the network the game plays on: this value gates wagers.
     let balance_url = format!(
-        "{}/api/rpc/mainnet",
-        crate::multiplayer::network::vps::vps_base()
+        "{}/api/rpc{}",
+        crate::multiplayer::network::vps::vps_base(),
+        if crate::core::IS_DEVNET {
+            ""
+        } else {
+            "/mainnet"
+        }
     );
     let pubkey = pubkey.to_string();
     let balance_client = client.clone();
@@ -739,6 +982,11 @@ pub(super) fn fetch_sol_rates(pubkey: &str) -> (f64, f64, f64) {
             .map(|lamports| lamports as f64 / 1_000_000_000.0)
             .unwrap_or(0.0)
     });
+
+    // Test SOL has no cash value, so devnet builds show SOL and never a converted price.
+    if crate::core::IS_DEVNET {
+        return (balance_handle.join().unwrap_or(0.0), 0.0, 0.0);
+    }
 
     // Fetch conversion rates through vps_base so release builds use their configured backend.
     let rates_url = format!(

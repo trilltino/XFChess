@@ -94,9 +94,10 @@ pub fn render_game_left_panel(
 /// smaller stakes and tournament games (created with no stake) only update the record.
 #[cfg(feature = "solana")]
 fn competitive_game_moves_rating(params: &crate::ui::system_params::game_ui::GameUIParams) -> bool {
-    params.competitive_match.as_ref().is_some_and(|m| {
-        m.wager_lamports >= xfchess_game::constants::MIN_RATED_WAGER_LAMPORTS
-    })
+    params
+        .competitive_match
+        .as_ref()
+        .is_some_and(|m| m.wager_lamports >= xfchess_game::constants::MIN_RATED_WAGER_LAMPORTS)
 }
 
 /// Without the Solana feature there is no on-chain rating to move.

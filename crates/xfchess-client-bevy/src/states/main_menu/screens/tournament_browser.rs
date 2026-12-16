@@ -1168,7 +1168,7 @@ fn spawn_leave_tournament(
                 .get("transaction")
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| "build leave tx response missing transaction".to_string())?;
-            let sig = crate::multiplayer::solana::tauri_signer::sign_and_send_b64_via_tauri(
+            let sig = crate::multiplayer::solana::wallet_signer::sign_and_send_b64(
                 &crate::multiplayer::solana::integration::state::DEVNET_RPC_URL,
                 tx_b64,
                 "Leaving tournament",

@@ -107,11 +107,7 @@ pub fn game_over_popup_system(
                         } else {
                             "Practice game — no rating change"
                         };
-                        ui.label(
-                            egui::RichText::new(note)
-                                .size(11.0)
-                                .color(text_secondary),
-                        );
+                        ui.label(egui::RichText::new(note).size(11.0).color(text_secondary));
                     } else {
                         let delta = info.elo_delta();
                         if info.elo_before > 0 {

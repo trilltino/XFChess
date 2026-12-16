@@ -89,7 +89,7 @@ pub fn submit_game_action(
     wallet: Pubkey,
     game_id: u64,
 ) -> Result<solana_sdk::signature::Signature, String> {
-    use crate::multiplayer::solana::tauri_signer::sign_and_send_via_tauri;
+    use crate::multiplayer::solana::wallet_signer::sign_and_send;
 
     let program_id: Pubkey = SOLANA_PROGRAM_ID
         .parse()
@@ -121,7 +121,7 @@ pub fn submit_game_action(
                 )?,
                 (None, _) => return Err("instruction unavailable".to_string()),
             };
-            sign_and_send_via_tauri(
+            sign_and_send(
                 &rpc_url,
                 wallet,
                 std::slice::from_ref(&ix),
@@ -179,7 +179,9 @@ fn claim_instruction(
     let game = crate::multiplayer::solana::wager_recovery::decode_game(&account.data)
         .ok_or_else(|| "the game account could not be decoded".to_string())?;
     if game.nonce != expected_nonce {
-        return Err("The position changed before the claim was sent; nothing was claimed.".to_string());
+        return Err(
+            "The position changed before the claim was sent; nothing was claimed.".to_string(),
+        );
     }
     let claim_nonce = claim_nonce_from_account(&account.data)
         .ok_or_else(|| "this game predates FIDE claims and cannot take one".to_string())?;
@@ -271,12 +273,12 @@ pub(super) async fn async_claim_timeout(
     program_id: Pubkey,
     game_id: u64,
 ) -> Result<solana_sdk::signature::Signature, String> {
-    use crate::multiplayer::solana::tauri_signer::sign_and_send_via_tauri;
+    use crate::multiplayer::solana::wallet_signer::sign_and_send;
 
     let ix = claim_timeout_ix(program_id, game_id, wallet_pubkey)
         .map_err(|e| format!("build claim_timeout_ix: {e}"))?;
     let rpc_url = resolve_game_rpc(&rpc_url, game_id)?;
-    let sig = sign_and_send_via_tauri(&rpc_url, wallet_pubkey, &[ix], &[], "Claiming timeout")?;
+    let sig = sign_and_send(&rpc_url, wallet_pubkey, &[ix], &[], "Claiming timeout")?;
     info!("[TIMEOUT] claim_timeout confirmed on-chain: {sig}");
     Ok(sig)
 }

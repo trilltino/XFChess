@@ -94,7 +94,14 @@ pub(super) fn render_create_tab(
                 }
             });
         } else {
-            ui.label(egui::RichText::new("Wager amount (SOL)").size(14.0));
+            ui.label(
+                egui::RichText::new(if crate::core::IS_DEVNET {
+                    "Wager amount (devnet test SOL)"
+                } else {
+                    "Wager amount (SOL)"
+                })
+                .size(14.0),
+            );
             let input_id = egui::Id::new("wager_custom_amount_sol");
             let editing = ui.memory(|m| m.has_focus(input_id));
             if !editing {
@@ -111,27 +118,17 @@ pub(super) fn render_create_tab(
                 }
             }
             ui.label(
-                egui::RichText::new("(USD rate loading — showing SOL for now)")
-                    .size(10.0)
-                    .color(egui::Color32::from_rgb(160, 130, 80))
-                    .italics(),
+                egui::RichText::new(if crate::core::IS_DEVNET {
+                    "Test SOL has no cash value."
+                } else {
+                    "(USD rate loading — showing SOL for now)"
+                })
+                .size(10.0)
+                .color(egui::Color32::from_rgb(160, 130, 80))
+                .italics(),
             );
         }
     } else {
-        // Greyed-out disabled presets while no wallet is connected.
-        ui.label(egui::RichText::new("Wager amount (USD)").size(14.0));
-        ui.horizontal(|ui| {
-            ui.add_enabled_ui(false, |ui| {
-                for preset in PRESET_WAGERS_USD {
-                    crate::ui::styles::StyledButton::chip(
-                        ui,
-                        &format!("${:.0}", preset),
-                        false,
-                        egui::Vec2::new(48.0, 28.0),
-                    );
-                }
-            });
-        });
         ui.label(
             egui::RichText::new("(Connect wallet to add a wager)")
                 .size(11.0)
@@ -226,8 +223,6 @@ pub(super) fn render_create_tab(
             || is_free_rated
             || (lobby.wager_sol > 0.0 && (lobby.wager_sol as f64) <= balance - 0.002));
 
-    let is_devnet = lobby.cached_rpc_url.contains("devnet");
-
     if global_session_pending {
         ui.colored_label(
             egui::Color32::from_rgb(200, 180, 120),
@@ -299,7 +294,7 @@ pub(super) fn render_create_tab(
     if create_clicked && can_create {
         // Require CARF compliance only for mainnet wagers; free games use wager_amount=0.
         let needs_compliance = !is_free_casual
-            && !is_devnet
+            && !crate::core::IS_DEVNET
             && compliance.status != crate::ui::compliance_modal::SubmissionStatus::Success;
         if needs_compliance {
             compliance.show = true;

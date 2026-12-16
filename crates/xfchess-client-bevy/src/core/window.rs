@@ -76,8 +76,15 @@ mod tests {
     use super::*;
     use bevy::window::{PrimaryWindow, WindowMode};
 
+    fn window(app: &App, entity: Entity) -> anyhow::Result<&Window> {
+        app.world()
+            .get::<Window>(entity)
+            .ok_or_else(|| anyhow::anyhow!("window exists"))
+    }
+
     #[test]
-    fn fullscreen_shortcut_restores_the_window_style_and_only_changes_the_game_window() {
+    fn fullscreen_shortcut_restores_the_window_style_and_only_changes_the_game_window(
+    ) -> anyhow::Result<()> {
         for starting_mode in [DisplayMode::Windowed, DisplayMode::BorderlessWindowed] {
             let mut app = App::new();
             app.insert_resource(GameSettings {
@@ -91,12 +98,7 @@ mod tests {
             let other = app.world_mut().spawn(Window::default()).id();
             app.add_systems(Update, apply_display_settings);
             app.update();
-            let original_size = app
-                .world()
-                .get::<Window>(primary)
-                .unwrap()
-                .resolution
-                .clone();
+            let original_size = window(&app, primary)?.resolution.clone();
 
             app.add_systems(
                 Update,
@@ -104,7 +106,7 @@ mod tests {
             );
             app.update();
             assert!(matches!(
-                app.world().get::<Window>(primary).unwrap().mode,
+                window(&app, primary)?.mode,
                 WindowMode::BorderlessFullscreen(_)
             ));
             assert_eq!(
@@ -113,25 +115,33 @@ mod tests {
             );
 
             app.update();
-            let window = app.world().get::<Window>(primary).unwrap();
-            assert_eq!(window.mode, WindowMode::Windowed);
-            assert_eq!(window.decorations, starting_mode == DisplayMode::Windowed);
-            assert_eq!(window.resolution, original_size);
+            let game_window = window(&app, primary)?;
+            assert_eq!(game_window.mode, WindowMode::Windowed);
+            assert_eq!(
+                game_window.decorations,
+                starting_mode == DisplayMode::Windowed
+            );
+            assert_eq!(game_window.resolution, original_size);
             assert_eq!(
                 app.world().resource::<GameSettings>().display_mode,
                 starting_mode
             );
-            let other_window = app.world().get::<Window>(other).unwrap();
+            let other_window = window(&app, other)?;
             assert_eq!(other_window.mode, WindowMode::Windowed);
             assert!(other_window.decorations);
         }
+        Ok(())
     }
 
     #[test]
-    fn settings_saved_before_display_modes_were_added_still_load() {
-        let mut saved = serde_json::to_value(GameSettings::default()).unwrap();
-        saved.as_object_mut().unwrap().remove("display_mode");
-        let loaded: GameSettings = serde_json::from_value(saved).unwrap();
+    fn settings_saved_before_display_modes_were_added_still_load() -> anyhow::Result<()> {
+        let mut saved = serde_json::to_value(GameSettings::default())?;
+        saved
+            .as_object_mut()
+            .ok_or_else(|| anyhow::anyhow!("settings serialize to an object"))?
+            .remove("display_mode");
+        let loaded: GameSettings = serde_json::from_value(saved)?;
         assert_eq!(loaded.display_mode, DisplayMode::Windowed);
+        Ok(())
     }
 }

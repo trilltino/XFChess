@@ -45,7 +45,7 @@ pub(super) async fn async_create_game(
     time_inc: u32,
     global_session_keypair_bytes: Option<Vec<u8>>,
 ) -> Result<u64, String> {
-    use crate::multiplayer::solana::tauri_signer::sign_via_tauri_only;
+    use crate::multiplayer::solana::wallet_signer::sign_only;
     use crate::multiplayer::vps_client;
     use std::time::Instant;
 
@@ -113,9 +113,8 @@ pub(super) async fn async_create_game(
         "Creating game"
     };
     let step_start = Instant::now();
-    let signed_bytes =
-        sign_via_tauri_only(&rpc_url, wallet_pubkey, &ixs, &[], &[session_pubkey], label)
-            .map_err(|e| format!("sign bundled TX: {e}"))?;
+    let signed_bytes = sign_only(&rpc_url, wallet_pubkey, &ixs, &[], &[session_pubkey], label)
+        .map_err(|e| format!("sign bundled TX: {e}"))?;
     info!(
         "[CREATE_GAME] wallet signing completed for game {game_id} in {:?}",
         step_start.elapsed()

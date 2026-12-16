@@ -81,6 +81,13 @@ pub(super) fn render_updates_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
                     .color(egui::Color32::from_rgb(180, 185, 205)),
             );
         }
+        UpdateStatus::Idle if cx.update_check.store_managed => {
+            ui.label(
+                egui::RichText::new("Updates for this copy come from the Solana dApp Store.")
+                    .size(11.0)
+                    .color(egui::Color32::from_rgb(190, 200, 220)),
+            );
+        }
         UpdateStatus::Idle => {
             ui.label(
                 egui::RichText::new("Check the latest release and download XFChess.")
@@ -136,7 +143,7 @@ pub(super) fn render_updates_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
     section_sized(ui, "Downloads", 12.0);
     ui.add_space(2.0);
 
-    for platform in Platform::ALL {
+    for &platform in Platform::downloads() {
         render_platform_download(ui, cx, platform, width);
         ui.add_space(5.0);
     }
@@ -145,7 +152,7 @@ pub(super) fn render_updates_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
     if item_tip(
         ui,
         "Install Guide",
-        "Open docs/INSTALL.md in your browser.",
+        "Open the install instructions in your browser.",
         width,
     ) {
         update_check::open_in_browser(update_check::INSTALL_GUIDE_URL);
@@ -255,7 +262,7 @@ pub(super) fn platform_icon_texture(
         return Some(texture.id());
     }
 
-    let bytes = read_asset_bytes(platform.icon_path())?;
+    let bytes = read_asset_bytes(platform.icon_path()?)?;
     let decoded = image::load_from_memory(&bytes).ok()?;
     let mut rgba = decoded.to_rgba8();
     // Every mark is square, so one dimension is enough to compare against.

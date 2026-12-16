@@ -260,7 +260,11 @@ impl ChessEngine {
             return;
         }
         for uci in self.game.legal_moves() {
-            if self.mandatory_move.as_deref().is_some_and(|only| only != uci) {
+            if self
+                .mandatory_move
+                .as_deref()
+                .is_some_and(|only| only != uci)
+            {
                 continue;
             }
             if let Some((from, to, _)) = Self::parse_uci_move(&uci) {
@@ -284,7 +288,10 @@ impl ChessEngine {
     pub fn is_move_legal_by_uci(&mut self, uci: &str) -> bool {
         self.position_valid
             && self.game.is_legal_uci(uci)
-            && self.mandatory_move.as_deref().is_none_or(|only| only == uci)
+            && self
+                .mandatory_move
+                .as_deref()
+                .is_none_or(|only| only == uci)
     }
 
     pub fn current_fen(&self) -> &str {

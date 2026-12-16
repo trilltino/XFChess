@@ -149,7 +149,12 @@ impl Default for GameSettings {
             display_mode: DisplayMode::default(),
             master_volume: 0.7,
             muted: false,
-            graphics_quality: GraphicsQuality::Medium,
+            // Phones run hot and on battery; start them at Low and let players raise it.
+            graphics_quality: if cfg!(target_os = "android") {
+                GraphicsQuality::Low
+            } else {
+                GraphicsQuality::Medium
+            },
             dynamic_lighting: DynamicLightingSettings::default(),
             board_theme: 0,
             blindfold: false,

@@ -13,6 +13,7 @@ use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 use std::sync::Arc;
 
 mod identity;
+mod native_onboarding;
 mod resources;
 mod ui_root;
 mod wallet_bridge;
@@ -199,6 +200,16 @@ impl Plugin for MainMenuPlugin {
                 // dismisses correctly when the wallet connects during gameplay.
                 poll_wallet_bridge
                     .in_set(crate::core::schedule::SessionSet::Wallet)
+                    .run_if(in_state(GameState::MainMenu).or_else(in_state(GameState::InGame))),
+            );
+
+        // Android has no wallet popup; the game asks for profile details itself.
+        #[cfg(target_os = "android")]
+        app.init_resource::<native_onboarding::NativeOnboarding>()
+            .add_systems(
+                EguiPrimaryContextPass,
+                native_onboarding::native_onboarding_ui
+                    .after(dialogs::MenuUiRoot)
                     .run_if(in_state(GameState::MainMenu).or_else(in_state(GameState::InGame))),
             );
 

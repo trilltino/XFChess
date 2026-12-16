@@ -1,7 +1,15 @@
 use super::*;
 
-pub fn query_wallet_pubkey_from_tauri() -> Option<String> {
-    use crate::multiplayer::solana::tauri_signer::candidate_ports;
+/// The connected wallet's address: the saved native sign-in on Android.
+#[cfg(target_os = "android")]
+pub fn query_connected_wallet_pubkey() -> Option<String> {
+    crate::platform::wallet_session::load().map(|session| session.pubkey)
+}
+
+/// The connected wallet's address, asked of the desktop wallet bridge.
+#[cfg(not(target_os = "android"))]
+pub fn query_connected_wallet_pubkey() -> Option<String> {
+    use crate::multiplayer::solana::wallet_signer::candidate_ports;
     use std::io::{Read, Write};
     use std::net::TcpStream;
 

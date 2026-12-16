@@ -11,7 +11,7 @@
 
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use bevy_egui::{EguiContexts, EguiPrimaryContextPass};
+use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 
 /// The window size the layouts were designed at, in logical pixels.
 const REFERENCE: Vec2 = Vec2::new(1280.0, 720.0);
@@ -59,6 +59,22 @@ fn apply_zoom(mut contexts: EguiContexts, zoom: Res<UiZoom>) {
     if (ctx.zoom_factor() - zoom.0).abs() > f32::EPSILON {
         ctx.set_zoom_factor(zoom.0);
     }
+    #[cfg(target_os = "android")]
+    if ctx.global_style().spacing.interact_size.y < TOUCH_TARGET.y {
+        ctx.all_styles_mut(apply_touch_spacing);
+    }
+}
+
+/// The smallest a default-sized control (checkbox, slider, text field) may be on a
+/// touch screen, in points. Buttons the menus size themselves are unaffected.
+const TOUCH_TARGET: egui::Vec2 = egui::vec2(44.0, 36.0);
+
+/// Widen the hit areas egui uses by default so fingers can land on them.
+pub fn apply_touch_spacing(style: &mut egui::Style) {
+    style.spacing.interact_size = style.spacing.interact_size.max(TOUCH_TARGET);
+    style.spacing.button_padding = style.spacing.button_padding.max(egui::vec2(8.0, 6.0));
+    style.spacing.slider_width = style.spacing.slider_width.max(160.0);
+    style.spacing.scroll.bar_width = style.spacing.scroll.bar_width.max(10.0);
 }
 
 pub struct ResponsiveUiPlugin;
@@ -106,6 +122,18 @@ mod tests {
     #[test]
     fn dragging_a_window_edge_does_not_change_the_zoom_every_pixel() {
         assert_eq!(zoom_for(1500.0, 900.0), zoom_for(1503.0, 900.0));
+    }
+
+    #[test]
+    fn touch_spacing_only_ever_grows_hit_areas() {
+        let mut style = egui::Style::default();
+        apply_touch_spacing(&mut style);
+        assert!(style.spacing.interact_size.y >= TOUCH_TARGET.y);
+        assert!(style.spacing.interact_size.x >= TOUCH_TARGET.x);
+        let mut roomy = egui::Style::default();
+        roomy.spacing.interact_size = egui::vec2(80.0, 60.0);
+        apply_touch_spacing(&mut roomy);
+        assert_eq!(roomy.spacing.interact_size, egui::vec2(80.0, 60.0));
     }
 
     #[test]

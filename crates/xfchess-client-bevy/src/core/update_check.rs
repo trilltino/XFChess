@@ -12,7 +12,7 @@ const LATEST_RELEASE_API: &str = "https://api.github.com/repos/trilltino/XFChess
 
 pub const RELEASES_URL: &str = "https://github.com/trilltino/XFChess/releases";
 pub const INSTALL_GUIDE_URL: &str =
-    "https://github.com/trilltino/XFChess/blob/main/docs/INSTALL.md";
+    "https://github.com/trilltino/XFChess/blob/main/INSTALLATION.md";
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -22,15 +22,35 @@ pub enum Platform {
     MacOs,
     Linux,
     ChromeOs,
+    Android,
 }
 
 impl Platform {
-    pub const ALL: [Platform; 4] = [
-        Platform::Windows,
-        Platform::MacOs,
-        Platform::Linux,
-        Platform::ChromeOs,
-    ];
+    /// The downloads the update panel lists: the desktop installers on a computer, the
+    /// APK on a phone.
+    pub fn downloads() -> &'static [Platform] {
+        if cfg!(target_os = "android") {
+            &[Platform::Android]
+        } else {
+            &[
+                Platform::Windows,
+                Platform::MacOs,
+                Platform::Linux,
+                Platform::ChromeOs,
+            ]
+        }
+    }
+
+    /// The platform name the backend keys its client policy by.
+    pub fn id(self) -> &'static str {
+        match self {
+            Platform::Windows => "windows",
+            Platform::MacOs => "macos",
+            Platform::Linux => "linux",
+            Platform::ChromeOs => "chromeos",
+            Platform::Android => "android",
+        }
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -38,6 +58,7 @@ impl Platform {
             Platform::MacOs => "macOS",
             Platform::Linux => "Linux",
             Platform::ChromeOs => "Chrome OS",
+            Platform::Android => "Android",
         }
     }
 
@@ -47,16 +68,19 @@ impl Platform {
             Platform::MacOs => "Disk image (.dmg)",
             Platform::Linux => "Archive (.tar.gz)",
             Platform::ChromeOs => "Crostini archive (.tar.gz)",
+            Platform::Android => "App package (.apk)",
         }
     }
 
-    pub fn icon_path(self) -> &'static str {
+    /// The download's icon, if it has one.
+    pub fn icon_path(self) -> Option<&'static str> {
         match self {
-            Platform::Windows => "assets/branding/platforms/windows.png",
-            Platform::MacOs => "assets/branding/platforms/macos.png",
-            Platform::Linux => "assets/branding/platforms/linux.png",
+            Platform::Windows => Some("assets/branding/platforms/windows.png"),
+            Platform::MacOs => Some("assets/branding/platforms/macos.png"),
+            Platform::Linux => Some("assets/branding/platforms/linux.png"),
             // Chrome OS uses the Linux artifact with its own download icon.
-            Platform::ChromeOs => "assets/branding/platforms/chromeos.png",
+            Platform::ChromeOs => Some("assets/branding/platforms/chromeos.png"),
+            Platform::Android => None,
         }
     }
 
@@ -67,11 +91,14 @@ impl Platform {
             Platform::MacOs => n.starts_with("xfchess-") && n.ends_with(".dmg"),
             Platform::Linux => n.starts_with("xfchess-linux-") && n.ends_with(".tar.gz"),
             Platform::ChromeOs => n.starts_with("xfchess-chromeos-") && n.ends_with(".tar.gz"),
+            Platform::Android => n.starts_with("xfchess-android-") && n.ends_with(".apk"),
         }
     }
 
     pub fn current() -> Option<Self> {
-        if cfg!(target_os = "windows") {
+        if cfg!(target_os = "android") {
+            Some(Platform::Android)
+        } else if cfg!(target_os = "windows") {
             Some(Platform::Windows)
         } else if cfg!(target_os = "macos") {
             Some(Platform::MacOs)
@@ -209,6 +236,8 @@ pub struct UpdateCheck {
     raise_pending: bool,
     skipped: Option<String>,
     pending: Option<Pending<Result<ReleaseInfo, String>>>,
+    /// The app store that installed this app delivers its updates.
+    pub store_managed: bool,
 }
 
 impl Default for UpdateCheck {
@@ -218,6 +247,7 @@ impl Default for UpdateCheck {
             raise_pending: false,
             skipped: load_skipped_version(),
             pending: None,
+            store_managed: false,
         }
     }
 }
@@ -366,6 +396,29 @@ fn start_update_check(mut check: ResMut<UpdateCheck>) {
     check.start();
 }
 
+/// Whether the app store that installed this app keeps it updated, so the game should
+/// not offer downloads itself. `installer` is Android's installing package name.
+pub fn store_manages_updates(installer: Option<&str>) -> bool {
+    installer.is_some_and(|name| {
+        // The Solana dApp Store, and Google Play should the app ever be listed there.
+        name.contains("solanamobile") || name == "com.android.vending"
+    })
+}
+
+/// A store install updates through the store; an APK installed by hand only learns
+/// about new versions from this check.
+#[cfg(target_os = "android")]
+fn start_update_check(mut check: ResMut<UpdateCheck>) {
+    let installer = crate::platform::android::installer_package();
+    if store_manages_updates(installer.as_deref()) {
+        info!("[UPDATE] Installed by {installer:?}; the store handles updates");
+        check.store_managed = true;
+        return;
+    }
+    info!("[UPDATE] Running {CURRENT_VERSION} (installer {installer:?}); checking for a newer APK");
+    check.start();
+}
+
 fn poll_update_check(mut check: ResMut<UpdateCheck>) {
     let Some(pending) = check.pending.as_ref() else {
         return;
@@ -402,21 +455,78 @@ fn poll_update_check(mut check: ResMut<UpdateCheck>) {
     }
 }
 
+/// The minimum version the backend asks of this platform for wagered play, set when this
+/// build is older. Store reviews hold back phone releases, so an installed app can lag a
+/// backend change; it keeps casual and offline play and is told to update.
+static WAGERED_UPDATE_REQUIRED: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// `Some(minimum)` when this build is too old for wagered play.
+pub fn wagered_update_required() -> Option<&'static str> {
+    WAGERED_UPDATE_REQUIRED.get().map(String::as_str)
+}
+
+/// The platform's minimum when `current` is below it.
+pub fn required_update(
+    min_versions: &std::collections::BTreeMap<String, String>,
+    platform: Platform,
+    current: &str,
+) -> Option<String> {
+    let minimum = min_versions.get(platform.id())?;
+    is_newer(minimum, current).then(|| minimum.clone())
+}
+
+/// Tags backend requests with this build's version and platform, then asks the backend
+/// whether the build is still new enough for wagered play.
+fn start_client_policy_check() {
+    let Some(platform) = Platform::current() else {
+        return;
+    };
+    xfchess_client_network::backend::set_client_identity(CURRENT_VERSION, platform.id());
+    crate::core::net_task::spawn_detached("client-policy", move || {
+        match xfchess_client_network::backend::fetch_client_policy() {
+            Ok(min_versions) => {
+                if let Some(minimum) = required_update(&min_versions, platform, CURRENT_VERSION) {
+                    warn!("[UPDATE] Wagered play needs {minimum} or newer (running {CURRENT_VERSION})");
+                    let _ = WAGERED_UPDATE_REQUIRED.set(minimum);
+                }
+            }
+            // An unreachable backend blocks wagered play anyway; do not guess.
+            Err(e) => warn!("[UPDATE] Client policy check failed: {e}"),
+        }
+    });
+}
+
 pub struct UpdateCheckPlugin;
 
 impl Plugin for UpdateCheckPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<UpdateCheck>()
-            .add_systems(Update, poll_update_check);
-        // Android updates through the dApp Store, not these desktop installers.
-        #[cfg(not(target_os = "android"))]
-        app.add_systems(Startup, start_update_check);
+            .add_systems(Update, poll_update_check)
+            .add_systems(Startup, (start_update_check, start_client_policy_check));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wagered_play_needs_the_platform_minimum() {
+        let min_versions: std::collections::BTreeMap<String, String> =
+            [("android".to_string(), "0.2.0".to_string())].into();
+        assert_eq!(
+            required_update(&min_versions, Platform::Android, "0.1.9").as_deref(),
+            Some("0.2.0")
+        );
+        assert_eq!(
+            required_update(&min_versions, Platform::Android, "0.2.0"),
+            None
+        );
+        assert_eq!(
+            required_update(&min_versions, Platform::Windows, "0.0.1"),
+            None
+        );
+    }
 
     #[test]
     fn newer_versions_are_detected() {
@@ -467,10 +577,15 @@ mod tests {
                 asset("XFChess-linux-x86_64-0.0.1.tar.gz"),
                 asset("XFChess-chromeos-x86_64-0.0.1.tar.gz"),
                 asset("XFChess-Setup-0.0.1.exe"),
+                asset("XFChess-android-arm64-0.0.1.apk"),
             ],
         };
 
         let name = |p: Platform| release.asset_for(p).map(|a| a.name.as_str());
+        assert_eq!(
+            name(Platform::Android),
+            Some("XFChess-android-arm64-0.0.1.apk")
+        );
         assert_eq!(name(Platform::Windows), Some("XFChess-Setup-0.0.1.exe"));
         assert_eq!(name(Platform::MacOs), Some("XFChess-0.0.1.dmg"));
         assert_eq!(
@@ -481,6 +596,18 @@ mod tests {
             name(Platform::ChromeOs),
             Some("XFChess-chromeos-x86_64-0.0.1.tar.gz")
         );
+    }
+
+    #[test]
+    fn only_store_installs_skip_the_update_check() {
+        assert!(store_manages_updates(Some("com.solanamobile.dappstore")));
+        assert!(store_manages_updates(Some("com.android.vending")));
+        // Installed by hand: through the package installer, a browser or adb.
+        assert!(!store_manages_updates(Some(
+            "com.google.android.packageinstaller"
+        )));
+        assert!(!store_manages_updates(Some("com.android.chrome")));
+        assert!(!store_manages_updates(None));
     }
 
     #[test]

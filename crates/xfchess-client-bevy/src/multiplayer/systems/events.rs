@@ -690,6 +690,7 @@ mod dual_transport_dedup_property_tests {
         app.add_message::<crate::game::events::DrawResponseEvent>();
         app.add_message::<crate::multiplayer::network::online_game_session::OnlineChatMessage>();
         app.add_message::<NetworkMoveEvent>();
+        app.add_message::<crate::game::systems::draw_claims::RemoteDrawClaim>();
         app.add_systems(
             Update,
             (

@@ -50,8 +50,9 @@ pub use session::{
 pub use social::{
     fetch_region, get_contacts, get_node_presence, get_online, get_pending_requests, poll_social,
     push_lobby_invite, remove_contact, respond_friend_request, send_friend_request,
-    update_presence, BlockedPlayer as SocialBlocked, Contact as SocialContact, FriendRequest as SocialFriendRequest, LobbyInvite,
-    Presence as SocialPresence, SocialPollResponse,
+    update_presence, BlockedPlayer as SocialBlocked, Contact as SocialContact,
+    FriendRequest as SocialFriendRequest, LobbyInvite, Presence as SocialPresence,
+    SocialPollResponse,
 };
 pub use tournament::{
     confirm_join, confirm_join_with_retry, fetch_game_pgn, fetch_tournament_games,

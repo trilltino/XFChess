@@ -17,6 +17,9 @@ pub struct PlayerIdentity {
     pub is_guest: bool,
     pub lichess_elo: Option<u32>,
     pub lichess_verified: bool,
+    /// Whether the account has an email on file: from `/auth/me`, then from the
+    /// wallet bridge once the popup saves one. `None` until either has answered.
+    pub has_email: Option<bool>,
 }
 
 impl PlayerIdentity {
@@ -29,6 +32,12 @@ impl PlayerIdentity {
             username,
             ..Default::default()
         }
+    }
+
+    /// A wager waits for an email on file. Only a confirmed "no email" blocks,
+    /// so a slow or failed `/auth/me` never stops anyone from playing.
+    pub fn needs_email_for_wager(&self) -> bool {
+        self.has_email == Some(false)
     }
 
     pub fn display_name(&self) -> &str {

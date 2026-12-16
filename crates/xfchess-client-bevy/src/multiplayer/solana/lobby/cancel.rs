@@ -21,7 +21,7 @@ pub fn cancel_game_on_chain(
     wallet_pubkey: Pubkey,
     game_id: u64,
 ) -> Result<CancelOutcome, String> {
-    use crate::multiplayer::solana::tauri_signer::sign_and_send_via_tauri;
+    use crate::multiplayer::solana::wallet_signer::sign_and_send;
     use crate::solana::instructions::cancel_game_ix;
 
     let rpc = RpcClient::new_with_commitment(rpc_url.clone(), CommitmentConfig::confirmed());
@@ -125,7 +125,7 @@ pub fn cancel_game_on_chain(
     let mut attempt = 0;
     loop {
         attempt += 1;
-        match sign_and_send_via_tauri(
+        match sign_and_send(
             &rpc_url,
             wallet_pubkey,
             std::slice::from_ref(&ix),

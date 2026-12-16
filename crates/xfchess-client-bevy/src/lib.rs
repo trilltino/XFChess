@@ -271,7 +271,10 @@ pub fn build_app(game_config: GameConfig) -> Result<App, std::io::Error> {
                     fit_canvas_to_parent: true,
                     prevent_default_event_handling: false,
                     position: WindowPosition::Centered(MonitorSelection::Current),
-                    // Below this the panels and the board no longer fit together.
+                    // Below this the panels and the board no longer fit together on a
+                    // desktop window. A phone screen is fixed and smaller, so Android
+                    // relies on the responsive UI scale instead.
+                    #[cfg(not(target_os = "android"))]
                     resize_constraints: bevy::window::WindowResizeConstraints {
                         min_width: 960.0,
                         min_height: 600.0,
@@ -331,8 +334,7 @@ fn set_window_icon(
     windows: Option<NonSend<bevy::winit::WinitWindows>>,
     primary: Query<Entity, With<bevy::window::PrimaryWindow>>,
 ) {
-    const ICON_PNG: &[u8] =
-        include_bytes!("../../../apps/xfchess-client/assets/icon.png");
+    const ICON_PNG: &[u8] = include_bytes!("../../../apps/xfchess-client/assets/icon.png");
     let Some(windows) = windows else {
         return;
     };

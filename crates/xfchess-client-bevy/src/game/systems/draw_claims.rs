@@ -314,7 +314,10 @@ mod tests {
             },
         );
         assert!(matches!(status, ClaimStatus::Rejected(_)));
-        assert_eq!((timer.white_time_left, timer.black_time_left), (300.0, 300.0));
+        assert_eq!(
+            (timer.white_time_left, timer.black_time_left),
+            (300.0, 300.0)
+        );
         assert!(engine.mandatory_move().is_none());
     }
 }

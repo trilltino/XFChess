@@ -137,7 +137,10 @@ fn build_header(log_dir: &Path) -> String {
     out.push_str("XFChess support bundle\n");
     out.push_str("======================\n");
     out.push_str(&format!("Generated (unix seconds): {}\n", unix_ts()));
-    out.push_str(&format!("Version: {}\n", crate::core::update_check::CURRENT_VERSION));
+    out.push_str(&format!(
+        "Version: {}\n",
+        crate::core::update_check::CURRENT_VERSION
+    ));
     out.push_str(&format!(
         "OS: {}  |  Arch: {}\n",
         std::env::consts::OS,

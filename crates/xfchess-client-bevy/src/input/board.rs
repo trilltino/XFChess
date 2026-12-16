@@ -578,7 +578,9 @@ pub fn on_piece_click(
     mut premove: ResMut<Premove>,
     epoch: Res<BoardEpoch>,
 ) {
-    if params.friends_ui.as_ref().is_some_and(|ui| ui.open) { return; }
+    if params.friends_ui.as_ref().is_some_and(|ui| ui.open) {
+        return;
+    }
     if !is_primary(click.button) {
         return;
     }
@@ -681,7 +683,9 @@ pub fn on_piece_click(
 }
 
 pub fn on_piece_drag_start(drag_start: On<PointerDragStart>, mut params: InputSystemParams) {
-    if params.friends_ui.as_ref().is_some_and(|ui| ui.open) { return; }
+    if params.friends_ui.as_ref().is_some_and(|ui| ui.open) {
+        return;
+    }
     if params.game_over.is_game_over() {
         return;
     }
@@ -809,7 +813,9 @@ pub fn on_square_click(
     mut premove: ResMut<Premove>,
     epoch: Res<BoardEpoch>,
 ) {
-    if params.friends_ui.as_ref().is_some_and(|ui| ui.open) { return; }
+    if params.friends_ui.as_ref().is_some_and(|ui| ui.open) {
+        return;
+    }
     if !is_primary(click.button) {
         return;
     }

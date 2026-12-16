@@ -688,13 +688,13 @@ pub fn drain_braid_messages(
                 repetition,
                 intended,
             } => {
-                let local_player = p2p
-                    .as_ref()
-                    .and_then(|c| c.player_color)
-                    .map(|color| match color {
-                        crate::rendering::pieces::PieceColor::White => "white",
-                        crate::rendering::pieces::PieceColor::Black => "black",
-                    });
+                let local_player =
+                    p2p.as_ref()
+                        .and_then(|c| c.player_color)
+                        .map(|color| match color {
+                            crate::rendering::pieces::PieceColor::White => "white",
+                            crate::rendering::pieces::PieceColor::Black => "black",
+                        });
                 // Our own claim coming back is not the opponent's.
                 if local_player != Some(player.as_str()) {
                     remote_claims.write(crate::game::systems::draw_claims::RemoteDrawClaim {

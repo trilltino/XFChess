@@ -98,7 +98,10 @@ pub(super) fn render_welcome_panel(
                         ui,
                         "Play 3D chess against the engine, friends, or players online.",
                     );
-                    para(ui, "Compete in matches and tournaments.");
+                    para(
+                        ui,
+                        "Wagered games use devnet test SOL, which has no cash value.",
+                    );
                     para(ui, "Help shape what XFChess becomes.");
 
                     ui.add_space(2.0);
@@ -348,7 +351,7 @@ pub(super) fn render_play_online_panel(ui: &mut egui::Ui, cx: &mut MainMenuUICon
     if item_expandable_tip(
         ui,
         "Multiplayer",
-        "Free casual and rated games — lobbies, spectating, direct connect, and tournaments. No wallet needed.",
+        "Free casual and rated games — lobbies, spectating and direct connect. No wallet needed.",
         W,
     ) {
         *cx.menu_panel = MenuPanel::Multiplayer;
@@ -358,7 +361,7 @@ pub(super) fn render_play_online_panel(ui: &mut egui::Ui, cx: &mut MainMenuUICon
     if item_expandable_tip(
         ui,
         "Solana Multiplayer",
-        "Wager SOL on the outcome — moves and payouts settle on-chain. Requires a connected wallet.",
+        "Wager devnet test SOL on the outcome — payouts settle on-chain. Test SOL has no cash value. Requires a connected wallet.",
         W,
     ) {
         *cx.menu_panel = MenuPanel::SolanaConnect;
@@ -432,10 +435,12 @@ pub(super) fn render_multiplayer_panel(ui: &mut egui::Ui, cx: &mut MainMenuUICon
     ) {
         *cx.menu_panel = MenuPanel::DirectConnection;
     }
-    ui.add_space(SP + 4.0);
 
-    if item_expandable(ui, "Tournaments", W) {
-        *cx.menu_panel = MenuPanel::Tournaments;
+    if crate::core::TOURNAMENTS_ENABLED {
+        ui.add_space(SP + 4.0);
+        if item_expandable(ui, "Tournaments", W) {
+            *cx.menu_panel = MenuPanel::Tournaments;
+        }
     }
 }
 
