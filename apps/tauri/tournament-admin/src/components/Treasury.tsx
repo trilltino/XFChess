@@ -73,7 +73,7 @@ export default function Treasury() {
             <option value="month">This month</option>
             <option value="all">All time</option>
           </select>
-          <button onClick={loadData} className="primary" style={{ padding: "0.6rem 1.5rem", borderRadius: "100px" }}>REFRESH</button>
+          <button onClick={loadData} className="primary" style={{ padding: "0.6rem 1.5rem", borderRadius: "8px" }}>REFRESH</button>
         </div>
       </div>
 
@@ -88,7 +88,7 @@ export default function Treasury() {
       )}
 
       {/* Prize distribution log */}
-      <div style={{ backgroundColor: "var(--surface)", borderRadius: "24px", border: "1px solid var(--border)", overflow: "hidden" }}>
+      <div style={{ backgroundColor: "var(--surface)", borderRadius: "12px", border: "1px solid var(--border)", overflow: "hidden" }}>
         <div style={{ padding: "1.25rem 1.5rem", backgroundColor: "rgba(255,255,255,0.05)", borderBottom: "1px solid var(--border)", fontSize: "12px", fontWeight: "800", letterSpacing: "1.5px", color: "var(--primary)" }}>
           PRIZE DISTRIBUTION LOG
         </div>
@@ -121,7 +121,7 @@ export default function Treasury() {
       </div>
 
       {/* Manual refund */}
-      <div style={{ backgroundColor: "var(--surface)", borderRadius: "24px", border: "1px solid var(--border)", padding: "1.5rem" }}>
+      <div style={{ backgroundColor: "var(--surface)", borderRadius: "12px", border: "1px solid var(--border)", padding: "1.5rem" }}>
         <h3 style={{ color: "var(--primary)", fontSize: "12px", fontWeight: "800", letterSpacing: "2px", margin: "0 0 1.25rem" }}>MANUAL REFUND</h3>
         <p style={{ color: "var(--text-dim)", fontSize: "12px", margin: "0 0 1rem" }}>
           Refund requests may require manual execution on the isolated signing host.
@@ -171,10 +171,10 @@ export default function Treasury() {
 
 function StatCard({ label, value, color }: { label: string; value: string | number; color: string }) {
   return (
-    <div style={{ backgroundColor: "var(--surface)", padding: "1.5rem", borderRadius: "24px", border: "1px solid var(--border)", backdropFilter: "blur(10px)" }}>
+    <div style={{ backgroundColor: "var(--surface)", padding: "1.5rem", borderRadius: "12px", border: "1px solid var(--border)", backdropFilter: "blur(10px)" }}>
       <div style={{ fontSize: "10px", color: "var(--text-dim)", letterSpacing: "2px", fontWeight: "700", marginBottom: "8px" }}>{label}</div>
       <div style={{ fontSize: "24px", fontWeight: "800", color: "#fff" }}>{value}</div>
-      <div style={{ width: "32px", height: "4px", backgroundColor: color, borderRadius: "100px", marginTop: "8px" }} />
+      <div style={{ width: "32px", height: "4px", backgroundColor: color, borderRadius: "8px", marginTop: "8px" }} />
     </div>
   );
 }

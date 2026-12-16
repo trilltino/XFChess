@@ -25,7 +25,7 @@ export default function TitleBar() {
         display: "flex",
         alignItems: "center",
         justifyContent: "space-between",
-        height: "40px",
+        height: "32px",
         flexShrink: 0,
         backgroundColor: "var(--bg)",
         borderBottom: "1px solid var(--border)",
@@ -33,23 +33,7 @@ export default function TitleBar() {
         WebkitUserSelect: "none",
       }}
     >
-      <div
-        data-tauri-drag-region
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: "0.6rem",
-          padding: "0 0.9rem",
-          flex: 1,
-          minWidth: 0,
-          height: "100%",
-        }}
-      >
-        <span style={{ fontSize: "15px", color: "var(--primary)" }}>♞</span>
-        <span style={{ fontSize: "12px", fontWeight: 700, color: "var(--text)", whiteSpace: "nowrap" }}>
-          XF<span style={{ color: "var(--primary)" }}>Chess</span> Tournament Admin
-        </span>
-      </div>
+      <div data-tauri-drag-region style={{ flex: 1, minWidth: 0, height: "100%" }} />
 
       <div data-tauri-drag-region="false" style={{ display: "flex", height: "100%" }}>
         <TitleBarButton label="Minimize" onClick={() => appWindow.minimize().catch(() => {})}>

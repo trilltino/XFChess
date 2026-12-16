@@ -99,12 +99,21 @@ export function toggleGroup(collapsed: string[], title: string): string[] {
   return next;
 }
 
-/** Up to two initials, shown in place of the name while the sidebar is collapsed. */
-export function initials(label: string): string {
-  return label
-    .split(/\s+/)
-    .filter((word) => /^[A-Za-z]/.test(word))
-    .slice(0, 2)
-    .map((word) => word[0].toUpperCase())
-    .join("");
+const MENU_OPEN_KEY = "admin_menu_open";
+
+/** Whether the menu was showing last time; shown unless it was hidden. */
+export function loadMenuOpen(): boolean {
+  try {
+    return localStorage.getItem(MENU_OPEN_KEY) !== "false";
+  } catch {
+    return true;
+  }
+}
+
+export function saveMenuOpen(open: boolean): void {
+  try {
+    localStorage.setItem(MENU_OPEN_KEY, String(open));
+  } catch {
+    // Storage unavailable: the choice lasts until the panel closes.
+  }
 }

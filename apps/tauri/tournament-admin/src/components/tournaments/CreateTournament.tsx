@@ -318,7 +318,7 @@ export default function CreateTournament({ onTournamentCreated, onCancel, initia
 
   const last = step === STEPS.length - 1;
   return (
-    <div style={{ backgroundColor: "var(--surface)", borderRadius: "24px", padding: "2.5rem", border: "1px solid var(--border)", width: "100%", maxWidth: "800px", margin: "0 auto" }}>
+    <div style={{ backgroundColor: "var(--surface)", borderRadius: "12px", padding: "2.5rem", border: "1px solid var(--border)", width: "100%", maxWidth: "800px", margin: "0 auto" }}>
       <div style={{ display: "flex", gap: "8px", marginBottom: "2rem" }}>
         {STEPS.map((label, i) => (
           <button key={label} type="button" disabled={i > step} onClick={() => setStep(i)}
@@ -340,12 +340,12 @@ export default function CreateTournament({ onTournamentCreated, onCancel, initia
 
       <div style={{ display: "flex", justifyContent: "space-between", marginTop: "2.5rem", paddingTop: "1.5rem", borderTop: "1px solid var(--border)" }}>
         <button type="button" onClick={() => (step === 0 ? onCancel() : setStep(step - 1))} disabled={submitting}
-          style={{ padding: "0.85rem 2rem", borderRadius: "100px", backgroundColor: "transparent", color: "var(--text-dim)", border: "1px solid var(--border)" }}>
+          style={{ padding: "0.85rem 2rem", borderRadius: "8px", backgroundColor: "transparent", color: "var(--text-dim)", border: "1px solid var(--border)" }}>
           {step === 0 ? "CANCEL" : "BACK"}
         </button>
         <button type="button" className="primary" disabled={Boolean(blocker) || submitting}
           onClick={() => (last ? void submit() : setStep(step + 1))}
-          style={{ padding: "0.85rem 2.5rem", borderRadius: "100px", opacity: blocker || submitting ? 0.5 : 1 }}>
+          style={{ padding: "0.85rem 2.5rem", borderRadius: "8px", opacity: blocker || submitting ? 0.5 : 1 }}>
           {last ? (submitting ? "CREATING ON-CHAIN…" : prizeLamports > 0 ? "CREATE & LOCK PRIZE" : "CREATE TOURNAMENT") : "CONTINUE"}
         </button>
       </div>
@@ -396,7 +396,7 @@ const prizeShareTotalBps = (shares?: number[]): number => (shares || []).reduce(
 const choiceStyle = (active: boolean): React.CSSProperties => ({
   flex: 1, padding: "0.9rem", borderRadius: "12px", fontSize: "12px", fontWeight: 800, cursor: "pointer",
   border: `1px solid ${active ? "var(--primary)" : "var(--border)"}`,
-  background: active ? "rgba(173,92,47,0.15)" : "rgba(0,0,0,0.2)",
+  background: active ? "rgba(255,255,255,0.15)" : "rgba(0,0,0,0.2)",
   color: active ? "var(--primary)" : "var(--text-dim)",
 });
 

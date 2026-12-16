@@ -32,7 +32,7 @@ type Bounty = {
 };
 
 const card: React.CSSProperties = {
-  backgroundColor: "rgba(10, 33, 26, 0.6)",
+  backgroundColor: "rgba(13,13,13, 0.6)",
   border: "1px solid var(--border)",
   borderRadius: "16px",
   padding: "1rem 1.25rem",
@@ -47,7 +47,7 @@ const input: React.CSSProperties = {
   fontSize: "13px",
 };
 const btn: React.CSSProperties = {
-  backgroundColor: "var(--primary, #ad5c2f)",
+  backgroundColor: "var(--primary, #ffffff)",
   color: "#fff",
   border: "none",
   borderRadius: "8px",
@@ -129,7 +129,7 @@ export default function Puzzles() {
 
       {/* Browser */}
       <div style={card}>
-        <h3 style={{ color: "#ad5c2f", marginTop: 0 }}>Puzzle Browser ({total})</h3>
+        <h3 style={{ color: "#ffffff", marginTop: 0 }}>Puzzle Browser ({total})</h3>
         <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginBottom: "0.75rem" }}>
           <input style={input} type="number" value={eloMin} onChange={(e) => setEloMin(+e.target.value)} placeholder="ELO min" />
           <input style={input} type="number" value={eloMax} onChange={(e) => setEloMax(+e.target.value)} placeholder="ELO max" />
@@ -146,7 +146,7 @@ export default function Puzzles() {
             </thead>
             <tbody>
               {rows.map((p) => (
-                <tr key={p.id} style={{ borderTop: "1px solid #2a2a2a", background: selected?.id === p.id ? "rgba(173,92,47,0.15)" : "transparent" }}>
+                <tr key={p.id} style={{ borderTop: "1px solid #2a2a2a", background: selected?.id === p.id ? "rgba(255,255,255,0.15)" : "transparent" }}>
                   <td>{p.id}</td>
                   <td>{p.name || "—"}</td>
                   <td>{p.rating}</td>
@@ -164,7 +164,7 @@ export default function Puzzles() {
       {/* Inspector */}
       {selected && (
         <div style={card}>
-          <h3 style={{ color: "#ad5c2f", marginTop: 0 }}>Inspector — {selected.id}</h3>
+          <h3 style={{ color: "#ffffff", marginTop: 0 }}>Inspector — {selected.id}</h3>
           <div style={{ fontSize: "12px", color: "#bbb" }}>
             <div><b>FEN:</b> <code>{selected.fen}</code></div>
             <div><b>Solution (line):</b> <code>{selected.line}</code></div>
@@ -188,7 +188,7 @@ export default function Puzzles() {
 
       {/* Funding */}
       <div style={card}>
-        <h3 style={{ color: "#ad5c2f", marginTop: 0 }}>Fund a Bounty</h3>
+        <h3 style={{ color: "#ffffff", marginTop: 0 }}>Fund a Bounty</h3>
         <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
           <select style={input} value={scope} onChange={(e) => setScope(e.target.value as any)}>
             <option value="puzzle">This puzzle{selected ? ` (${selected.id})` : ""}</option>
@@ -221,7 +221,7 @@ export default function Puzzles() {
 
       {/* Bounties burn-down */}
       <div style={card}>
-        <h3 style={{ color: "#ad5c2f", marginTop: 0 }}>Active Bounties</h3>
+        <h3 style={{ color: "#ffffff", marginTop: 0 }}>Active Bounties</h3>
         <table style={{ width: "100%", fontSize: "12px", color: "#ddd", borderCollapse: "collapse" }}>
           <thead>
             <tr style={{ textAlign: "left", color: "#888" }}>

@@ -8,7 +8,7 @@ export const statusColor = (s: string) =>
 export const isError = (msg: string | null | undefined) => Boolean(msg && (msg.startsWith("Error") || msg.startsWith("Failed")));
 
 export const InfoCard = ({ title, children }: { title: string; children: React.ReactNode }) => (
-  <div style={{ backgroundColor: "var(--surface)", padding: "2rem", borderRadius: "24px", border: "1px solid var(--border)", backdropFilter: "blur(20px)", boxShadow: "0 10px 40px rgba(0,0,0,0.3)" }}>
+  <div style={{ backgroundColor: "var(--surface)", padding: "2rem", borderRadius: "12px", border: "1px solid var(--border)", backdropFilter: "blur(20px)", boxShadow: "0 10px 40px rgba(0,0,0,0.3)" }}>
     <h4 style={{ color: "var(--primary)", fontSize: "11px", fontWeight: "800", letterSpacing: "2px", margin: "0 0 1.5rem 0" }}>{title}</h4>
     {children}
   </div>

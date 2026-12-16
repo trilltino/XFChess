@@ -144,7 +144,7 @@ export default function Moderation() {
                         backgroundColor: r.verdict === "Flag" ? "#ef4444" : "#f59e0b",
                         color: "#fff",
                         padding: "2px 8px",
-                        borderRadius: "100px",
+                        borderRadius: "8px",
                         fontSize: "10px",
                         fontWeight: "bold",
                       }}
@@ -157,7 +157,7 @@ export default function Moderation() {
                           backgroundColor: "rgba(251,191,36,0.2)",
                           color: "#fbbf24",
                           padding: "2px 8px",
-                          borderRadius: "100px",
+                          borderRadius: "8px",
                           fontSize: "10px",
                           fontWeight: "bold",
                         }}

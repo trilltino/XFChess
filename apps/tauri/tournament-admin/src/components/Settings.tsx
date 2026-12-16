@@ -72,7 +72,7 @@ export default function Settings() {
 function SettingsCard({ title, children, danger }: { title: string; children: React.ReactNode; danger?: boolean }) {
   return (
     <div style={{
-      backgroundColor: "var(--surface)", padding: "2rem", borderRadius: "24px",
+      backgroundColor: "var(--surface)", padding: "2rem", borderRadius: "12px",
       border: `1px solid ${danger ? "rgba(245,158,11,0.3)" : "var(--border)"}`,
       backdropFilter: "blur(20px)"
     }}>

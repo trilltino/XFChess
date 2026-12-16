@@ -186,7 +186,7 @@ export default function TournamentList({ onTournamentSelect }: TournamentListPro
               padding: "0.85rem 1.25rem",
               backgroundColor: "rgba(255, 255, 255, 0.05)",
               border: "1px solid var(--border)",
-              borderRadius: "100px",
+              borderRadius: "8px",
               color: "#ffffff",
               fontSize: "14px",
               outline: "none",
@@ -203,7 +203,7 @@ export default function TournamentList({ onTournamentSelect }: TournamentListPro
             padding: "0.85rem 1.5rem",
             backgroundColor: "rgba(255, 255, 255, 0.05)",
             border: "1px solid var(--border)",
-            borderRadius: "100px",
+            borderRadius: "8px",
             color: "#ffffff",
             fontSize: "14px",
             outline: "none",
@@ -223,9 +223,9 @@ export default function TournamentList({ onTournamentSelect }: TournamentListPro
           className="primary"
           style={{
             padding: "0.85rem 2rem",
-            borderRadius: "100px",
+            borderRadius: "8px",
             fontSize: "14px",
-            boxShadow: "0 4px 15px rgba(173, 92, 47, 0.3)"
+            boxShadow: "0 4px 15px rgba(255,255,255, 0.3)"
           }}
         >
           REFRESH
@@ -257,7 +257,7 @@ export default function TournamentList({ onTournamentSelect }: TournamentListPro
             padding: "4rem",
             textAlign: "center",
             backgroundColor: "rgba(255,255,255,0.02)",
-            borderRadius: "24px",
+            borderRadius: "12px",
             border: "1px dashed var(--border)",
             color: "var(--text-dim)"
           }}>
@@ -271,7 +271,7 @@ export default function TournamentList({ onTournamentSelect }: TournamentListPro
               style={{
                 backgroundColor: "var(--surface)",
                 padding: "1.5rem",
-                borderRadius: "24px",
+                borderRadius: "12px",
                 border: "1px solid var(--border)",
                 cursor: "pointer",
                 transition: "all 0.3s cubic-bezier(0.16, 1, 0.3, 1)",
@@ -290,11 +290,11 @@ export default function TournamentList({ onTournamentSelect }: TournamentListPro
                 e.currentTarget.style.backgroundColor = "var(--surface)";
               }}
             >
-              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "1rem" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: "8px", marginBottom: "1rem" }}>
                 <div style={{ color: "var(--primary)", fontSize: "12px", fontWeight: "800", letterSpacing: "1px" }}>
                   ID #{tournament.tournament_id}
                 </div>
-                <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center", minWidth: 0 }}>
                   {CANCELLABLE_STATUSES.includes(tournament.status.toLowerCase()) && (
                     <button
                       onClick={(e) => handleCancel(e, tournament)}
@@ -304,7 +304,7 @@ export default function TournamentList({ onTournamentSelect }: TournamentListPro
                         fontWeight: "800",
                         letterSpacing: "1px",
                         padding: "4px 10px",
-                        borderRadius: "100px",
+                        borderRadius: "8px",
                         background: "rgba(239,68,68,0.1)",
                         color: "#f87171",
                         border: "1px solid rgba(239,68,68,0.3)",
@@ -321,7 +321,7 @@ export default function TournamentList({ onTournamentSelect }: TournamentListPro
                     fontWeight: "900",
                     letterSpacing: "1px",
                     padding: "4px 10px",
-                    borderRadius: "100px",
+                    borderRadius: "8px",
                     background: "rgba(255,255,255,0.05)",
                     border: `1px solid ${getStatusColor(tournament.status)}44`
                   }}>
@@ -376,12 +376,12 @@ export default function TournamentList({ onTournamentSelect }: TournamentListPro
                 )}
               </div>
 
-              <div style={{ width: "100%", height: "4px", backgroundColor: "rgba(0,0,0,0.2)", borderRadius: "100px", marginBottom: "8px", overflow: "hidden" }}>
+              <div style={{ width: "100%", height: "4px", backgroundColor: "rgba(0,0,0,0.2)", borderRadius: "8px", marginBottom: "8px", overflow: "hidden" }}>
                 <div style={{
                   width: `${(tournament.registered / tournament.max_players) * 100}%`, 
                   height: "100%",
                   backgroundColor: "var(--primary)", 
-                  borderRadius: "100px"
+                  borderRadius: "8px"
                 }} />
               </div>
 

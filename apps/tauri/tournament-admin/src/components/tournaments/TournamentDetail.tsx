@@ -40,10 +40,10 @@ export default function TournamentDetail({ tournamentId, onBack, onOpenTournamen
     <div style={{ width: "100%" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.5rem" }}>
         <div style={{ display: "flex", alignItems: "center", gap: "1.5rem" }}>
-          <button onClick={onBack} style={{ ...ghostButtonStyle, borderRadius: "100px" }}>← ALL TOURNAMENTS</button>
+          <button onClick={onBack} style={{ ...ghostButtonStyle, borderRadius: "8px" }}>← ALL TOURNAMENTS</button>
           <h2 style={{ color: "#fff", margin: 0, fontSize: "28px", fontWeight: 900 }}>{tournament.name}</h2>
         </div>
-        <button onClick={() => setDuplicating(true)} className="primary" style={{ padding: "0.75rem 2rem", borderRadius: "100px" }}>DUPLICATE</button>
+        <button onClick={() => setDuplicating(true)} className="primary" style={{ padding: "0.75rem 2rem", borderRadius: "8px" }}>DUPLICATE</button>
       </div>
 
       <LifecyclePanel

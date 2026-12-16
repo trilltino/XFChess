@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { NAV_GROUPS, initials, loadCollapsedGroups, navEntryFor, pageTitle, toggleGroup, type Page } from './navigation';
+import { NAV_GROUPS, loadCollapsedGroups, loadMenuOpen, navEntryFor, pageTitle, saveMenuOpen, toggleGroup, type Page } from './navigation';
 
 const store = new Map<string, string>();
 beforeEach(() => {
@@ -57,10 +57,12 @@ describe('pageTitle', () => {
   });
 });
 
-describe('initials', () => {
-  it('takes up to two words and skips symbols', () => {
-    expect(initials('Disputes & Bans')).toBe('DB');
-    expect(initials('Transaction Debugger')).toBe('TD');
-    expect(initials('Dashboard')).toBe('D');
+describe('menu visibility', () => {
+  it('shows the menu until it is hidden, and remembers that', () => {
+    expect(loadMenuOpen()).toBe(true);
+    saveMenuOpen(false);
+    expect(loadMenuOpen()).toBe(false);
+    saveMenuOpen(true);
+    expect(loadMenuOpen()).toBe(true);
   });
 });

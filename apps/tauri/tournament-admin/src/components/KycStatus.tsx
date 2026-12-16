@@ -47,7 +47,7 @@ export default function KycStatus() {
       <div style={{
         backgroundColor: "var(--surface)",
         padding: "2.5rem",
-        borderRadius: "24px",
+        borderRadius: "12px",
         border: "1px solid var(--border)",
         backdropFilter: "blur(20px)",
         boxShadow: "0 20px 60px rgba(0,0,0,0.4)"
@@ -82,7 +82,7 @@ export default function KycStatus() {
                 <span style={{
                   fontSize: "10px", 
                   padding: "4px 10px", 
-                  borderRadius: "100px", 
+                  borderRadius: "8px", 
                   backgroundColor: status.verified ? "rgba(34, 197, 94, 0.1)" : "rgba(234, 179, 8, 0.1)",
                   color: status.verified ? "#22c55e" : "#eab308",
                   border: `1px solid ${status.verified ? "#22c55e" : "#eab308"}44`

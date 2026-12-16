@@ -1,14 +1,33 @@
+/* The website's look: Cinzel, black and white. Colour is kept for meaning only
+   (green running, yellow warning, red error). */
+@font-face {
+    font-family: 'Cinzel';
+    src: url('./assets/fonts/Cinzel-Regular.ttf') format('truetype');
+    font-weight: 400;
+    font-style: normal;
+    font-display: swap;
+}
+
+@font-face {
+    font-family: 'Cinzel';
+    src: url('./assets/fonts/Cinzel-Bold.ttf') format('truetype');
+    font-weight: 700 900;
+    font-style: normal;
+    font-display: swap;
+}
+
 :root {
-    --primary: #ad5c2f;
-    --primary-hover: #8c4a26;
-    --accent: #f4bb44;
-    --bg: #081a14;
-    --surface: #0a211a;
+    --primary: #ffffff;
+    --primary-hover: #cccccc;
+    --accent: #ffffff;
+    --bg: #000000;
+    --surface: #0d0d0d;
+    --card-bg: #111111;
     --text: #ffffff;
-    --text-dim: #a0a0a0;
-    --glass: rgba(255, 255, 255, 0.03);
-    --border: rgba(255, 255, 255, 0.08);
-    font-family: 'Outfit', 'Inter', -apple-system, sans-serif;
+    --text-dim: #888888;
+    --glass: rgba(255, 255, 255, 0.04);
+    --border: rgba(255, 255, 255, 0.12);
+    font-family: 'Cinzel', serif;
     line-height: 1.5;
     font-weight: 400;
     color-scheme: dark;
@@ -27,7 +46,7 @@ html, body {
 body {
     background: var(--bg);
     color: var(--text);
-    overflow-x: hidden;
+    overflow: hidden;
     -webkit-font-smoothing: antialiased;
 }
 
@@ -36,32 +55,41 @@ body {
     height: 100%;
 }
 
+button, input, select, textarea {
+    font-family: 'Cinzel', serif;
+}
+
+/* Thin scrollbars, as on the website. */
+* {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+
+::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+
+::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.18);
+    border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.3);
+}
+
+/* A plain black page: no tinted glow or grid behind the panels. */
 .onboarding-bg {
-    position: fixed;
-    inset: 0;
-    z-index: -1;
-    pointer-events: none;
-}
-
-.onboarding-bg::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: radial-gradient(ellipse 80% 60% at 50% 0%, rgba(173,92,47,0.12) 0%, transparent 70%),
-                 radial-gradient(ellipse 60% 40% at 80% 80%, rgba(244,187,68,0.06) 0%, transparent 60%);
-}
-
-.onboarding-bg::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background-image: linear-gradient(rgba(173,92,47,0.06) 1px, transparent 1px),
-                      linear-gradient(90deg, rgba(173,92,47,0.06) 1px, transparent 1px);
-    background-size: 56px 56px;
+    display: none;
 }
 
 button {
-    border-radius: 20px;
+    border-radius: 6px;
     border: 1px solid var(--border);
     padding: 0.6em 1.2em;
     font-size: 14px;
@@ -69,17 +97,22 @@ button {
     background: var(--glass);
     color: var(--text);
     cursor: pointer;
-    transition: all 0.2s ease;
-    backdrop-filter: blur(8px);
+    transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
 button:hover {
     background: rgba(255, 255, 255, 0.1);
-    border-color: rgba(255, 255, 255, 0.15);
+    border-color: rgba(255, 255, 255, 0.25);
+}
+
+button:disabled {
+    opacity: 0.5;
+    cursor: default;
 }
 
 button.primary {
     background: var(--primary);
+    color: #000000;
     border-color: transparent;
 }
 
@@ -87,6 +120,20 @@ button.primary:hover {
     background: var(--primary-hover);
 }
 
+input, select, textarea {
+    color: var(--text);
+}
+
+input:focus, select:focus, textarea:focus {
+    outline: 1px solid rgba(255, 255, 255, 0.4);
+    outline-offset: 0;
+}
+
+select option {
+    background: #111111;
+    color: #ffffff;
+}
+
 h1, h2, h3, h4 {
-    letter-spacing: -0.02em;
+    letter-spacing: 0.02em;
 }

@@ -127,8 +127,8 @@ export default function TokenAuth() {
               width: "100%",
               padding: "1.1rem",
               fontSize: "15px",
-              borderRadius: "100px",
-              boxShadow: "0 10px 30px rgba(173, 92, 47, 0.3)",
+              borderRadius: "8px",
+              boxShadow: "0 10px 30px rgba(255,255,255, 0.3)",
             }}
           >
             {loading
@@ -149,13 +149,13 @@ const pageStyle: React.CSSProperties = {
   alignItems: "center",
   height: "100%",
   backgroundColor: "var(--bg)",
-  fontFamily: "'Outfit', sans-serif",
+  fontFamily: "'Cinzel', serif",
   position: "relative",
   overflow: "hidden",
 };
 
 const cardStyle: React.CSSProperties = {
-  backgroundColor: "rgba(10, 33, 26, 0.4)",
+  backgroundColor: "rgba(13,13,13, 0.4)",
   backdropFilter: "blur(40px)",
   padding: "3rem",
   borderRadius: "32px",
@@ -171,7 +171,7 @@ const inputStyle: React.CSSProperties = {
   padding: "1.1rem 1.5rem",
   backgroundColor: "rgba(0, 0, 0, 0.3)",
   border: "1px solid var(--border)",
-  borderRadius: "100px",
+  borderRadius: "8px",
   color: "#ffffff",
   fontSize: "14px",
   outline: "none",

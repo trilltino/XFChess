@@ -95,7 +95,7 @@ export default function HetznerSsh() {
   };
 
   return (
-    <div style={{ backgroundColor: "var(--surface)", borderRadius: "24px", padding: "2rem", border: "1px solid var(--border)", backdropFilter: "blur(20px)" }}>
+    <div style={{ backgroundColor: "var(--surface)", borderRadius: "12px", padding: "2rem", border: "1px solid var(--border)", backdropFilter: "blur(20px)" }}>
       {/* Header */}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.5rem" }}>
         <div>
@@ -108,7 +108,7 @@ export default function HetznerSsh() {
           </p>
         </div>
         <button onClick={openNativeTerminal}
-          style={{ padding: "8px 18px", borderRadius: "100px", backgroundColor: "rgba(255,255,255,0.06)", color: "#fff", border: "1px solid var(--border)", fontSize: "12px", fontWeight: "700", cursor: "pointer" }}>
+          style={{ padding: "8px 18px", borderRadius: "8px", backgroundColor: "rgba(255,255,255,0.06)", color: "#fff", border: "1px solid var(--border)", fontSize: "12px", fontWeight: "700", cursor: "pointer" }}>
           OPEN NATIVE TERMINAL ↗
         </button>
       </div>
@@ -122,7 +122,7 @@ export default function HetznerSsh() {
               runSshCommand(qa.cmd);
             }}
             disabled={running}
-            style={{ padding: "6px 14px", borderRadius: "100px", backgroundColor: qa.confirm ? "rgba(239,68,68,0.1)" : "rgba(255,255,255,0.05)", color: qa.confirm ? "#f87171" : "var(--text-dim)", border: "1px solid var(--border)", fontSize: "10px", fontWeight: "800", letterSpacing: "1px", cursor: running ? "default" : "pointer", opacity: running ? 0.5 : 1 }}>
+            style={{ padding: "6px 14px", borderRadius: "8px", backgroundColor: qa.confirm ? "rgba(239,68,68,0.1)" : "rgba(255,255,255,0.05)", color: qa.confirm ? "#f87171" : "var(--text-dim)", border: "1px solid var(--border)", fontSize: "10px", fontWeight: "800", letterSpacing: "1px", cursor: running ? "default" : "pointer", opacity: running ? 0.5 : 1 }}>
             {qa.label}
           </button>
         ))}

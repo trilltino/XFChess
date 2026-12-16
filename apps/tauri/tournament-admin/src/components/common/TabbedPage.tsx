@@ -41,13 +41,13 @@ export default function TabbedPage<T extends string>({ tabs, initial, actions }:
                 onClick={() => open(tab.id)}
                 style={{
                   padding: "0.5rem 1.1rem",
-                  borderRadius: "100px",
+                  borderRadius: "8px",
                   fontSize: "13px",
                   fontWeight: 700,
                   cursor: "pointer",
                   border: selected ? "1px solid rgba(255,255,255,0.1)" : "1px solid var(--border)",
                   background: selected ? "var(--primary)" : "transparent",
-                  color: selected ? "#fff" : "var(--text-dim)",
+                  color: selected ? "#000" : "var(--text-dim)",
                 }}
               >
                 {tab.label}

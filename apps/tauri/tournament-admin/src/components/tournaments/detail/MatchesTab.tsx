@@ -27,7 +27,7 @@ export default function MatchesTab({ tournament, bracket, onChanged }: {
       {isSwiss && sd && sd.current_round > 0 && <SwissRoundBar tournament={tournament} byRound={byRound} onChanged={onChanged} />}
 
       {rounds.length === 0 && (
-        <div style={{ textAlign: "center", padding: "4rem", color: "var(--text-dim)", border: "1px dashed var(--border)", borderRadius: "24px" }}>
+        <div style={{ textAlign: "center", padding: "4rem", color: "var(--text-dim)", border: "1px dashed var(--border)", borderRadius: "12px" }}>
           {isSwiss ? "No pairings yet — round 1 is paired when the tournament starts." : "The bracket is generated when the tournament starts."}
         </div>
       )}

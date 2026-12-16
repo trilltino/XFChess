@@ -4,7 +4,7 @@ import { apiClient } from "../../services/api";
 import { startPolling } from "../../services/poll";
 import { LIGHT_HEX, serverLight, type ServerLight } from "../../services/serverStatus";
 import { networkBadge } from "../../config/environments";
-import { NAV_GROUPS, initials, loadCollapsedGroups, navEntryFor, pageTitle, toggleGroup, type Page } from "../../config/navigation";
+import { NAV_GROUPS, loadCollapsedGroups, loadMenuOpen, navEntryFor, pageTitle, saveMenuOpen, toggleGroup, type Page } from "../../config/navigation";
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -14,7 +14,12 @@ interface LayoutProps {
 
 export default function Layout({ children, currentPage = "dashboard", onPageChange }: LayoutProps) {
   const { logout, authState } = useAuth();
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  // Hidden, the menu takes no room and the page fills the window.
+  const [sidebarOpen, setSidebarOpenState] = useState(loadMenuOpen);
+  const setSidebarOpen = (open: boolean) => {
+    setSidebarOpenState(open);
+    saveMenuOpen(open);
+  };
   const isProd = authState.env === "production";
 
   // One light: green only when the server answers, is healthy and its jobs are ticking.
@@ -51,22 +56,18 @@ export default function Layout({ children, currentPage = "dashboard", onPageChan
       height: "100%",
       width: "100%",
       backgroundColor: "var(--bg)",
-      fontFamily: "'Outfit', sans-serif",
+      fontFamily: "'Cinzel', serif",
       overflowX: "hidden",
       position: "relative",
     }}>
-      <div className="onboarding-bg" />
-      
       {/* Sidebar */}
+      {sidebarOpen && (
       <div style={{
-        width: sidebarOpen ? "250px" : "80px",
+        width: "230px",
         flexShrink: 0,
-        backgroundColor: "rgba(10, 33, 26, 0.85)",
-        backdropFilter: "blur(20px)",
+        backgroundColor: "var(--surface)",
         borderRight: "1px solid var(--border)",
-        transition: "width 0.4s cubic-bezier(0.16, 1, 0.3, 1)",
         overflow: "hidden",
-        zIndex: 10,
         height: "100%",
         display: "flex",
         flexDirection: "column",
@@ -79,13 +80,11 @@ export default function Layout({ children, currentPage = "dashboard", onPageChan
           flex: 1,
         }}>
           {NAV_GROUPS.map((group, index) => {
-            // A folded group stays folded only while the sidebar shows names.
-            const folded = sidebarOpen && collapsedGroups.includes(group.title);
+            const folded = collapsedGroups.includes(group.title);
             const holdsCurrent = group.items.some((item) => item.id === highlighted);
             return (
             <div key={group.title} style={{ marginTop: index === 0 ? 0 : "0.75rem" }}>
-              {sidebarOpen ? (
-                <button
+              <button
                   onClick={() => setCollapsedGroups((prev) => toggleGroup(prev, group.title))}
                   aria-expanded={!folded}
                   title={folded ? `Show ${group.title.toLowerCase()}` : `Hide ${group.title.toLowerCase()}`}
@@ -103,15 +102,12 @@ export default function Layout({ children, currentPage = "dashboard", onPageChan
                     fontSize: "10px",
                     fontWeight: 800,
                     letterSpacing: "1.5px",
-                    color: folded && holdsCurrent ? "var(--primary)" : "rgba(255,255,255,0.3)",
+                    color: folded && holdsCurrent ? "#ffffff" : "rgba(255,255,255,0.35)",
                   }}
                 >
                   <span>{group.title}</span>
                   <span style={{ fontSize: "9px" }}>{folded ? "▸" : "▾"}</span>
                 </button>
-              ) : index > 0 ? (
-                <div style={{ height: "1px", margin: "0 1.25rem 0.5rem", backgroundColor: "var(--border)" }} />
-              ) : null}
               {!folded && group.items.map((item) => {
                 const selected = highlighted === item.id;
                 return (
@@ -122,15 +118,15 @@ export default function Layout({ children, currentPage = "dashboard", onPageChan
                     style={{
                       display: "flex",
                       alignItems: "center",
-                      justifyContent: sidebarOpen ? "flex-start" : "center",
-                      padding: sidebarOpen ? "0.6rem 1rem" : "0.6rem 0",
+                      padding: "0.55rem 1rem",
                       margin: "0.1rem 0.75rem",
                       borderRadius: "6px",
                       cursor: "pointer",
-                      backgroundColor: selected ? "var(--primary)" : "transparent",
-                      color: selected ? "#ffffff" : "var(--text-dim)",
-                      transition: "all 0.2s ease",
-                      border: selected ? "1px solid rgba(255,255,255,0.1)" : "1px solid transparent",
+                      backgroundColor: selected ? "#ffffff" : "transparent",
+                      color: selected ? "#000000" : "var(--text-dim)",
+                      fontWeight: selected ? 700 : 400,
+                      transition: "background-color 0.15s ease",
+                      border: "1px solid transparent",
                     }}
                     onMouseEnter={(e) => {
                       if (!selected) {
@@ -145,9 +141,7 @@ export default function Layout({ children, currentPage = "dashboard", onPageChan
                       }
                     }}
                   >
-                    <span style={{ fontSize: sidebarOpen ? "14px" : "12px", fontWeight: sidebarOpen ? 400 : 800 }}>
-                      {sidebarOpen ? item.label : initials(item.label)}
-                    </span>
+                    <span style={{ fontSize: "13px" }}>{item.label}</span>
                   </div>
                 );
               })}
@@ -156,8 +150,8 @@ export default function Layout({ children, currentPage = "dashboard", onPageChan
           })}
         </nav>
         <button
-          onClick={() => setSidebarOpen(!sidebarOpen)}
-          title={sidebarOpen ? "Narrow the menu" : "Widen the menu"}
+          onClick={() => setSidebarOpen(false)}
+          title="Hide the menu"
           style={{
             background: "none",
             border: "none",
@@ -165,14 +159,15 @@ export default function Layout({ children, currentPage = "dashboard", onPageChan
             borderRadius: 0,
             color: "var(--text-dim)",
             cursor: "pointer",
-            fontSize: "14px",
-            padding: "0.6rem",
-            textAlign: sidebarOpen ? "right" : "center",
+            fontSize: "12px",
+            padding: "0.6rem 1rem",
+            textAlign: "left",
           }}
         >
-          {sidebarOpen ? "◀" : "▶"}
+          ◀ Hide menu
         </button>
       </div>
+      )}
 
       {/* Main Content */}
       <div style={{
@@ -208,7 +203,17 @@ export default function Layout({ children, currentPage = "dashboard", onPageChan
           justifyContent: "space-between",
           alignItems: "center",
         }}>
-          <div>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
+            {!sidebarOpen && (
+              <button
+                onClick={() => setSidebarOpen(true)}
+                title="Show the menu"
+                aria-label="Show the menu"
+                style={{ padding: "0.3rem 0.6rem", fontSize: "16px", lineHeight: 1 }}
+              >
+                ☰
+              </button>
+            )}
             <h1 style={{
               color: "var(--text)",
               margin: 0,
@@ -246,7 +251,7 @@ export default function Layout({ children, currentPage = "dashboard", onPageChan
                 backgroundColor: "rgba(239, 68, 68, 0.12)",
                 color: "#ef4444",
                 border: "1px solid rgba(239, 68, 68, 0.3)",
-                borderRadius: "100px",
+                borderRadius: "8px",
                 padding: "0.5rem 1.1rem",
                 fontSize: "13px",
                 fontWeight: 600,

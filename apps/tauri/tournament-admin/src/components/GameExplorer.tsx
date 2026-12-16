@@ -190,7 +190,7 @@ export default function GameExplorer() {
           placeholder="Game ID, wallet, username, tournament ID, or tx signature"
           style={{ ...inputS, flex: 1 }}
         />
-        <button type="submit" className="primary" style={{ padding: "8px 24px", borderRadius: "100px" }} disabled={loading}>
+        <button type="submit" className="primary" style={{ padding: "8px 24px", borderRadius: "8px" }} disabled={loading}>
           {loading ? "SEARCHING" : "SEARCH"}
         </button>
       </form>
@@ -201,7 +201,7 @@ export default function GameExplorer() {
             <span key={name} style={{
               fontSize: "10px",
               padding: "3px 8px",
-              borderRadius: "100px",
+              borderRadius: "8px",
               border: "1px solid var(--border)",
               color: on ? "#4ade80" : "var(--text-dim)",
               background: on ? "rgba(74,222,128,0.08)" : "rgba(255,255,255,0.03)",
@@ -274,8 +274,8 @@ export default function GameExplorer() {
                 <div><span style={{ color: "var(--text-dim)" }}>Stake </span><span style={{ color: "var(--accent)" }}>{selectedGame.stake_amount || 0} SOL</span></div>
               </div>
               <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginTop: "1rem" }}>
-                {(bundle.available_sections || []).map((s: string) => <span key={s} style={{ fontSize: "10px", color: "#4ade80", background: "rgba(74,222,128,0.08)", borderRadius: "100px", padding: "3px 8px" }}>{s.toUpperCase()}</span>)}
-                {(bundle.missing_sections || []).map((s: string) => <span key={s} style={{ fontSize: "10px", color: "var(--text-dim)", background: "rgba(255,255,255,0.04)", borderRadius: "100px", padding: "3px 8px" }}>{s.toUpperCase()} MISSING</span>)}
+                {(bundle.available_sections || []).map((s: string) => <span key={s} style={{ fontSize: "10px", color: "#4ade80", background: "rgba(74,222,128,0.08)", borderRadius: "8px", padding: "3px 8px" }}>{s.toUpperCase()}</span>)}
+                {(bundle.missing_sections || []).map((s: string) => <span key={s} style={{ fontSize: "10px", color: "var(--text-dim)", background: "rgba(255,255,255,0.04)", borderRadius: "8px", padding: "3px 8px" }}>{s.toUpperCase()} MISSING</span>)}
               </div>
             </div>
 

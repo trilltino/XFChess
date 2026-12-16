@@ -117,7 +117,7 @@ export default function Dashboard({ onOpenDisputes }: { onOpenDisputes?: () => v
     background: "none", border: "none", fontSize: "11px", fontWeight: "bold" as const, letterSpacing: "1px",
     cursor: "pointer", padding: "4px 8px", borderRadius: "4px",
     color: activeTab === t ? "var(--primary)" : "var(--text-dim)",
-    backgroundColor: activeTab === t ? "rgba(173,92,47,0.1)" : "transparent",
+    backgroundColor: activeTab === t ? "rgba(255,255,255,0.1)" : "transparent",
   });
 
   return (
@@ -148,7 +148,7 @@ export default function Dashboard({ onOpenDisputes }: { onOpenDisputes?: () => v
       </div>
 
       <div style={{ display: "grid", gridTemplateColumns: "3fr 1fr", gap: "1.5rem", flex: 1, minHeight: 0 }}>
-        <div style={{ display: "flex", flexDirection: "column", backgroundColor: "rgba(10,33,26,0.4)", backdropFilter: "blur(20px)", border: "1px solid var(--border)", borderRadius: "24px", overflow: "hidden" }}>
+        <div style={{ display: "flex", flexDirection: "column", backgroundColor: "rgba(13,13,13,0.4)", backdropFilter: "blur(20px)", border: "1px solid var(--border)", borderRadius: "12px", overflow: "hidden" }}>
           {/* Tab bar */}
           <div style={{ padding: "0.75rem 1.25rem", backgroundColor: "rgba(255,255,255,0.05)", borderBottom: "1px solid var(--border)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <div style={{ display: "flex", gap: "0.5rem" }}>
@@ -192,7 +192,7 @@ export default function Dashboard({ onOpenDisputes }: { onOpenDisputes?: () => v
           {activeTab === "AUDIT" && (
             <div style={{ flex: 1, overflowY: "auto" }}>
               <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "11px" }}>
-                <thead style={{ position: "sticky", top: 0, backgroundColor: "rgba(10,33,26,0.95)" }}>
+                <thead style={{ position: "sticky", top: 0, backgroundColor: "rgba(13,13,13,0.95)" }}>
                   <tr>{["TIME", "ACTOR", "ACTION", "TARGET", "RESULT"].map(h => (
                     <th key={h} style={{ padding: "10px 12px", textAlign: "left", color: "var(--text-dim)", fontWeight: "800", fontSize: "10px", letterSpacing: "1px", borderBottom: "1px solid var(--border)" }}>{h}</th>
                   ))}</tr>
@@ -262,16 +262,16 @@ export default function Dashboard({ onOpenDisputes }: { onOpenDisputes?: () => v
 
         {/* Sidebar */}
         <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
-          <div style={{ padding: "1.5rem", backgroundColor: "var(--surface)", borderRadius: "24px", border: "1px solid var(--border)", backdropFilter: "blur(10px)", display: "flex", flexDirection: "column", gap: "1rem" }}>
+          <div style={{ padding: "1.5rem", backgroundColor: "var(--surface)", borderRadius: "12px", border: "1px solid var(--border)", backdropFilter: "blur(10px)", display: "flex", flexDirection: "column", gap: "1rem" }}>
             <h3 style={{ color: "var(--primary)", margin: 0, fontSize: "12px", letterSpacing: "2px", fontWeight: "800" }}>OPERATIONS</h3>
             <button onClick={showDeploymentCommand} className="primary"
-              style={{ width: "100%", padding: "1rem", borderRadius: "100px", fontSize: "13px", boxShadow: "0 4px 15px rgba(173,92,47,0.3)" }}>
+              style={{ width: "100%", padding: "1rem", borderRadius: "8px", fontSize: "13px", boxShadow: "0 4px 15px rgba(255,255,255,0.3)" }}>
               DEPLOYMENT COMMAND
             </button>
             <div>
               <div style={{ fontSize: "10px", color: "var(--text-dim)", letterSpacing: "1px" }}>SERVER HEALTH</div>
-              <div style={{ width: "100%", height: "6px", backgroundColor: "rgba(0,0,0,0.3)", borderRadius: "100px", marginTop: "8px", overflow: "hidden" }}>
-                <div style={{ width: `${cpuUsage ?? 0}%`, height: "100%", backgroundColor: (cpuUsage ?? 0) > 80 ? "#ef4444" : "var(--primary)", borderRadius: "100px", transition: "width 0.5s" }} />
+              <div style={{ width: "100%", height: "6px", backgroundColor: "rgba(0,0,0,0.3)", borderRadius: "8px", marginTop: "8px", overflow: "hidden" }}>
+                <div style={{ width: `${cpuUsage ?? 0}%`, height: "100%", backgroundColor: (cpuUsage ?? 0) > 80 ? "#ef4444" : "var(--primary)", borderRadius: "8px", transition: "width 0.5s" }} />
               </div>
               <div style={{ display: "flex", justifyContent: "space-between", fontSize: "10px", color: "var(--text-dim)", marginTop: "6px", fontWeight: "600" }}>
                 <span>CPU: {cpuUsage === null ? "unavailable" : `${cpuUsage}%`}</span><span>RAM: {ramUsage === null ? "unavailable" : `${ramUsage}%`}</span>
@@ -279,13 +279,13 @@ export default function Dashboard({ onOpenDisputes }: { onOpenDisputes?: () => v
             </div>
           </div>
 
-          <div style={{ padding: "1.5rem", backgroundColor: "rgba(255,255,255,0.02)", borderRadius: "24px", border: "1px solid var(--border)" }}>
+          <div style={{ padding: "1.5rem", backgroundColor: "rgba(255,255,255,0.02)", borderRadius: "12px", border: "1px solid var(--border)" }}>
             <h4 style={{ color: "rgba(255,255,255,0.2)", margin: "0 0 16px", fontSize: "11px", letterSpacing: "1px" }}>ACTIVE NODES</h4>
             <div style={{ display: "flex", flexDirection: "column", gap: "12px", fontSize: "12px", color: "var(--text-dim)" }}>
               {nodeChecks.map(n => (
                 <div key={n.label} style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                   <span>{n.label}</span>
-                  <span style={{ fontSize: "10px", fontWeight: "bold", padding: "2px 8px", borderRadius: "100px",
+                  <span style={{ fontSize: "10px", fontWeight: "bold", padding: "2px 8px", borderRadius: "8px",
                     backgroundColor: n.status === "online" ? "rgba(74,222,128,0.1)" : n.status === "offline" ? "rgba(239,68,68,0.1)" : "rgba(255,255,255,0.04)",
                     color: n.status === "online" ? "#4ade80" : n.status === "offline" ? "#f87171" : "var(--text-dim)",
                     border: `1px solid ${n.status === "online" ? "rgba(74,222,128,0.2)" : n.status === "offline" ? "rgba(239,68,68,0.2)" : "rgba(255,255,255,0.05)"}` }}>
@@ -296,7 +296,7 @@ export default function Dashboard({ onOpenDisputes }: { onOpenDisputes?: () => v
             </div>
           </div>
 
-          <div style={{ padding: "1.5rem", backgroundColor: "rgba(255,255,255,0.02)", borderRadius: "24px", border: "1px solid var(--border)" }}>
+          <div style={{ padding: "1.5rem", backgroundColor: "rgba(255,255,255,0.02)", borderRadius: "12px", border: "1px solid var(--border)" }}>
             <h4 style={{ color: "rgba(255,255,255,0.2)", margin: "0 0 16px", fontSize: "11px", letterSpacing: "1px" }}>PLATFORM WALLETS</h4>
             <div style={{ display: "flex", flexDirection: "column", gap: "12px", fontSize: "12px", color: "var(--text-dim)" }}>
               {(Object.keys(WALLET_LABELS) as WalletKey[]).map(key => (
@@ -305,7 +305,7 @@ export default function Dashboard({ onOpenDisputes }: { onOpenDisputes?: () => v
             </div>
           </div>
 
-          <div style={{ padding: "1.5rem", backgroundColor: "rgba(255,255,255,0.02)", borderRadius: "24px", border: "1px solid var(--border)", flex: 1 }}>
+          <div style={{ padding: "1.5rem", backgroundColor: "rgba(255,255,255,0.02)", borderRadius: "12px", border: "1px solid var(--border)", flex: 1 }}>
             <h4 style={{ color: "rgba(255,255,255,0.2)", margin: "0 0 16px", fontSize: "11px", letterSpacing: "1px" }}>SOL RATES</h4>
             <div style={{ display: "flex", flexDirection: "column", gap: "12px", fontSize: "12px", color: "var(--text-dim)" }}>
               {Object.keys(rates).length === 0 && <div style={{ fontStyle: "italic", opacity: 0.5 }}>Loading…</div>}
@@ -363,11 +363,11 @@ function MetricGroupPanel({ title, group }: { title: string; group?: Record<stri
 
 function MetricCard({ label, value, icon, color }: { label: string; value: string | number; icon: string; color: string }) {
   return (
-    <div style={{ backgroundColor: "var(--surface)", padding: "1.5rem", borderRadius: "24px", border: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: "0.5rem", position: "relative", overflow: "hidden", backdropFilter: "blur(10px)" }}>
+    <div style={{ backgroundColor: "var(--surface)", padding: "1.5rem", borderRadius: "12px", border: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: "0.5rem", position: "relative", overflow: "hidden", backdropFilter: "blur(10px)" }}>
       <div style={{ position: "absolute", top: "-10px", right: "-10px", fontSize: "48px", opacity: 0.05, filter: "grayscale(1)" }}>{icon}</div>
       <div style={{ fontSize: "10px", color: "var(--text-dim)", letterSpacing: "2px", fontWeight: "700" }}>{label}</div>
       <div style={{ fontSize: "28px", fontWeight: "800", color: "#fff" }}>{value}</div>
-      <div style={{ width: "32px", height: "4px", backgroundColor: color, borderRadius: "100px" }} />
+      <div style={{ width: "32px", height: "4px", backgroundColor: color, borderRadius: "8px" }} />
     </div>
   );
 }

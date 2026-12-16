@@ -47,7 +47,7 @@ function PlayerDetail({ wallet, onClose }: PlayerDetailProps) {
 
   return (
     <div style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0,0,0,0.7)", zIndex: 100, display: "flex", alignItems: "center", justifyContent: "center" }} onClick={onClose}>
-      <div style={{ backgroundColor: "var(--bg)", border: "1px solid var(--border)", borderRadius: "24px", padding: "2rem", width: "600px", maxHeight: "80vh", overflowY: "auto" }} onClick={e => e.stopPropagation()}>
+      <div style={{ backgroundColor: "var(--bg)", border: "1px solid var(--border)", borderRadius: "12px", padding: "2rem", width: "600px", maxHeight: "80vh", overflowY: "auto" }} onClick={e => e.stopPropagation()}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.5rem" }}>
           <h3 style={{ color: "#fff", margin: 0, fontSize: "16px" }}>Player Detail</h3>
           <button onClick={onClose} style={{ background: "none", border: "none", color: "var(--text-dim)", cursor: "pointer", fontSize: "18px" }}>✕</button>
@@ -62,7 +62,7 @@ function PlayerDetail({ wallet, onClose }: PlayerDetailProps) {
             : <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
                 {history.map((h, i) => (
                   <span key={i} title={`${h.result}${h.ended_at ? " — " + new Date(h.ended_at * 1000).toLocaleDateString() : ""}`}
-                    style={{ fontSize: "10px", fontWeight: "800", padding: "3px 8px", borderRadius: "100px",
+                    style={{ fontSize: "10px", fontWeight: "800", padding: "3px 8px", borderRadius: "8px",
                       background: `${resultColor[h.result]}22`, color: resultColor[h.result] }}>
                     {h.result.toUpperCase()}
                   </span>
@@ -151,10 +151,10 @@ export default function PlayerList() {
           <p style={{ color: "var(--text-dim)", margin: "0.25rem 0 0" }}>{filtered.length} of {allPlayers.length} players</p>
         </div>
         <div style={{ display: "flex", gap: "8px" }}>
-          <button onClick={exportCsv} style={{ padding: "0.6rem 1.5rem", borderRadius: "100px", background: "rgba(255,255,255,0.06)", color: "var(--text-dim)", border: "1px solid var(--border)", fontSize: "12px", cursor: "pointer" }}>
+          <button onClick={exportCsv} style={{ padding: "0.6rem 1.5rem", borderRadius: "8px", background: "rgba(255,255,255,0.06)", color: "var(--text-dim)", border: "1px solid var(--border)", fontSize: "12px", cursor: "pointer" }}>
             EXPORT CSV
           </button>
-          <button onClick={loadPlayers} className="primary" style={{ padding: "0.6rem 1.5rem", borderRadius: "100px" }}>REFRESH</button>
+          <button onClick={loadPlayers} className="primary" style={{ padding: "0.6rem 1.5rem", borderRadius: "8px" }}>REFRESH</button>
         </div>
       </div>
 
@@ -183,7 +183,7 @@ export default function PlayerList() {
 
       {error && <div style={{ color: "#ef4444", marginBottom: "1rem" }}>{error}</div>}
 
-      <div style={{ backgroundColor: "var(--surface)", borderRadius: "24px", border: "1px solid var(--border)", overflow: "hidden" }}>
+      <div style={{ backgroundColor: "var(--surface)", borderRadius: "12px", border: "1px solid var(--border)", overflow: "hidden" }}>
         <table style={{ width: "100%", borderCollapse: "collapse" }}>
           <thead>
             <tr style={{ textAlign: "left", backgroundColor: "rgba(255,255,255,0.02)", borderBottom: "1px solid var(--border)" }}>
@@ -206,7 +206,7 @@ export default function PlayerList() {
                   <td style={{ padding: "0.9rem 1rem", color: "var(--text-dim)", fontFamily: "monospace", fontSize: "12px" }}>{p.wallet.slice(0, 12)}…</td>
                   <td style={{ padding: "0.9rem 1rem", color: "var(--accent)", fontWeight: "700" }}>{p.elo}</td>
                   <td style={{ padding: "0.9rem 1rem" }}>
-                    <span style={{ fontSize: "10px", padding: "2px 8px", borderRadius: "100px",
+                    <span style={{ fontSize: "10px", padding: "2px 8px", borderRadius: "8px",
                       backgroundColor: p.kyc_status === "verified" ? "rgba(34,197,94,0.1)" : "rgba(234,179,8,0.1)",
                       color: p.kyc_status === "verified" ? "#22c55e" : "#eab308",
                       border: `1px solid ${p.kyc_status === "verified" ? "#22c55e44" : "#eab30844"}` }}>
@@ -215,8 +215,8 @@ export default function PlayerList() {
                   </td>
                   <td style={{ padding: "0.9rem 1rem" }}>
                     {p.banned
-                      ? <span style={{ fontSize: "10px", padding: "2px 8px", borderRadius: "100px", backgroundColor: "rgba(239,68,68,0.15)", color: "#f87171", border: "1px solid rgba(239,68,68,0.3)" }}>BANNED</span>
-                      : <span style={{ fontSize: "10px", padding: "2px 8px", borderRadius: "100px", backgroundColor: "rgba(74,222,128,0.1)", color: "#4ade80", border: "1px solid rgba(74,222,128,0.2)" }}>ACTIVE</span>
+                      ? <span style={{ fontSize: "10px", padding: "2px 8px", borderRadius: "8px", backgroundColor: "rgba(239,68,68,0.15)", color: "#f87171", border: "1px solid rgba(239,68,68,0.3)" }}>BANNED</span>
+                      : <span style={{ fontSize: "10px", padding: "2px 8px", borderRadius: "8px", backgroundColor: "rgba(74,222,128,0.1)", color: "#4ade80", border: "1px solid rgba(74,222,128,0.2)" }}>ACTIVE</span>
                     }
                   </td>
                   <td style={{ padding: "0.9rem 1rem" }}>
