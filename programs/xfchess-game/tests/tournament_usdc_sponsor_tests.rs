@@ -99,8 +99,8 @@ fn tournament(
     t.tournament_id = TID;
     t.authority = authority;
     t.host_treasury = host;
-    t.bump = Pubkey::find_program_address(&[b"tournament", &TID.to_le_bytes()], &xfchess_game::ID)
-        .1;
+    t.bump =
+        Pubkey::find_program_address(&[b"tournament", &TID.to_le_bytes()], &xfchess_game::ID).1;
     t.status = status;
     t.max_players = 2;
     t.elo_max = u32::MAX;
@@ -270,7 +270,10 @@ async fn only_the_authority_or_its_named_sponsor_funds_the_usdc_prize() -> anyho
             program_account(&t, 8 + Tournament::INIT_SPACE)?,
         ),
         (mint, mint_account(2 * PRIZE)?),
-        (token_escrow(&mint), token_account(mint, pda(b"t_usdc_prize"), 0)?),
+        (
+            token_escrow(&mint),
+            token_account(mint, pda(b"t_usdc_prize"), 0)?,
+        ),
         (sponsor_ata, token_account(mint, sponsor.pubkey(), PRIZE)?),
         (stranger_ata, token_account(mint, stranger.pubkey(), PRIZE)?),
         (authority.pubkey(), system_account(1_000_000_000)),
@@ -572,7 +575,12 @@ async fn an_unawarded_remainder_goes_back_to_the_sponsor_once_finished() -> anyh
     let authority_ata = Pubkey::new_unique();
     let authority = Pubkey::new_unique();
     let left = 7;
-    let mut t = tournament(authority, Pubkey::new_unique(), mint, TournamentStatus::Completed)?;
+    let mut t = tournament(
+        authority,
+        Pubkey::new_unique(),
+        mint,
+        TournamentStatus::Completed,
+    )?;
     t.usdc_prize_funded = true;
     t.usdc_prize_pool = PRIZE;
     t.usdc_prize_sponsor = Some(sponsor);

@@ -177,11 +177,7 @@ fn connect_and_login(provider: WalletProvider) -> Result<WalletSession, ConnectF
         Ok(resp) if resp.status().is_success() => true,
         Ok(resp) if resp.status() == reqwest::StatusCode::NOT_FOUND => false,
         Ok(resp) => {
-            return Err(format!(
-                "Could not check your wallet (HTTP {})",
-                resp.status()
-            )
-            .into())
+            return Err(format!("Could not check your wallet (HTTP {})", resp.status()).into())
         }
         Err(e) => return Err(format!("Could not reach XFChess: {e}").into()),
     };
@@ -222,7 +218,9 @@ fn connect_and_login(provider: WalletProvider) -> Result<WalletSession, ConnectF
         .json()
         .map_err(|e| format!("Unreadable sign-in response: {e}"))?;
     if auth.wallet != reply.pubkey {
-        return Err("The backend signed in a different wallet".to_string().into());
+        return Err("The backend signed in a different wallet"
+            .to_string()
+            .into());
     }
 
     let session = WalletSession {

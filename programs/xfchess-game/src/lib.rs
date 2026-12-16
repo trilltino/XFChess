@@ -79,12 +79,12 @@ pub use tournament_ix::{
     AdvanceRound, AdvanceWinner, AuthorizeTournamentSessionArgs, AuthorizeTournamentSessionCtx,
     BindTournamentPass, CancelTournament, ClaimTournamentPrize, CloseTournament,
     CompleteSwissTournament, CreateTournamentGameCore, DistributeTournamentPrizes,
-    DistributeUsdcPrizes, FundSolPrize, FundUsdcPrize, ReturnUsdcPrizeRemainder,
-    SetUsdcPrizeSponsor, InitializeMatch, InitializeShardsMedium, InitializeShardsSmall,
-    InitializeTournament, InitializeTournamentEscrow, InitializeTournamentShards,
-    IssuePassEligibility, LeaveTournament, RecordMatchResult, RecordSwissResult, RegisterPlayer,
-    RevokePassEligibility, RevokeTournamentSessionCtx, SessionCreateGameCore, SessionJoinGameCore,
-    SetPassPaused, StartTournament, SwissMatchResult,
+    DistributeUsdcPrizes, FundSolPrize, FundUsdcPrize, InitializeMatch, InitializeShardsMedium,
+    InitializeShardsSmall, InitializeTournament, InitializeTournamentEscrow,
+    InitializeTournamentShards, IssuePassEligibility, LeaveTournament, RecordMatchResult,
+    RecordSwissResult, RegisterPlayer, ReturnUsdcPrizeRemainder, RevokePassEligibility,
+    RevokeTournamentSessionCtx, SessionCreateGameCore, SessionJoinGameCore, SetPassPaused,
+    SetUsdcPrizeSponsor, StartTournament, SwissMatchResult,
 };
 
 // Anchor-generated client account modules must be reachable from the crate

@@ -224,10 +224,30 @@ mod tests {
         let online_nodes = HashSet::from(["node-1".to_string()]);
         let online_wallets = HashSet::from(["wallet-player".to_string()]);
 
-        assert!(is_present("wallet-player", &HashMap::new(), &HashSet::new(), &online_wallets));
-        assert!(is_present("node-player", &nodes, &online_nodes, &HashSet::new()));
+        assert!(is_present(
+            "wallet-player",
+            &HashMap::new(),
+            &HashSet::new(),
+            &online_wallets
+        ));
+        assert!(is_present(
+            "node-player",
+            &nodes,
+            &online_nodes,
+            &HashSet::new()
+        ));
         // Signed up outside the app and not signed in: absent, so the forfeit clock runs.
-        assert!(!is_present("blink-player", &nodes, &online_nodes, &online_wallets));
-        assert!(!is_present("node-player", &nodes, &HashSet::new(), &HashSet::new()));
+        assert!(!is_present(
+            "blink-player",
+            &nodes,
+            &online_nodes,
+            &online_wallets
+        ));
+        assert!(!is_present(
+            "node-player",
+            &nodes,
+            &HashSet::new(),
+            &HashSet::new()
+        ));
     }
 }

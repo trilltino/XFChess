@@ -166,7 +166,9 @@ pub fn handler<'info>(
         // the sponsor was recorded were funded by the authority.
         require_keys_eq!(
             operator_usdc_ata.owner,
-            tournament.usdc_prize_sponsor.unwrap_or(tournament.authority),
+            tournament
+                .usdc_prize_sponsor
+                .unwrap_or(tournament.authority),
             GameErrorCode::PrizeRefundRecipientMismatch
         );
 

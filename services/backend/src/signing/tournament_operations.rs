@@ -4,7 +4,9 @@ use super::{
         cancel_tournament_ix, make_rpc, tournament_account::fetch_prize_ledger,
         transaction_fetch_config, usdc_prize::create_associated_token_account_idempotent_ix,
     },
-    storage::tournament::{TournamentRecord, TournamentStatus, TournamentStore, TournamentTransaction},
+    storage::tournament::{
+        TournamentRecord, TournamentStatus, TournamentStore, TournamentTransaction,
+    },
 };
 use anyhow::{anyhow, ensure, Context, Result};
 use borsh::BorshDeserialize;
@@ -198,9 +200,9 @@ impl CancellationService {
                         .is_some_and(|m| m.err.is_none()),
                     "Missing successful transaction metadata"
                 );
-                let chain = service
-                    .read_chain(tournament_id)?
-                    .ok_or_else(|| anyhow!("Cancellation landed but the tournament account is gone"))?;
+                let chain = service.read_chain(tournament_id)?.ok_or_else(|| {
+                    anyhow!("Cancellation landed but the tournament account is gone")
+                })?;
                 ensure!(
                     chain.status == 4,
                     "Cancellation landed but tournament is not Cancelled"
@@ -247,7 +249,10 @@ impl CancellationService {
                         .await?;
                     Ok((
                         "pending_reconciliation",
-                        Some("The cancellation transaction never landed; it will be sent again".into()),
+                        Some(
+                            "The cancellation transaction never landed; it will be sent again"
+                                .into(),
+                        ),
                     ))
                 }
             };
@@ -288,7 +293,9 @@ impl CancellationService {
             Ok(Some(tx))
         }).await??;
         let Some(tx) = tx else {
-            return self.cancel_without_chain_account(tournament_id, &record).await;
+            return self
+                .cancel_without_chain_account(tournament_id, &record)
+                .await;
         };
         let signature = tx.signatures[0].to_string();
         sqlx::query("UPDATE tournament_operations SET signature=?,status='submitted',submitted_at=unixepoch(),updated_at=unixepoch() WHERE id=?")
@@ -340,7 +347,10 @@ impl CancellationService {
         // At confirmed commitment: a stored tournament was confirmed on-chain before
         // it was stored, so an account missing here is not one still landing.
         let Some(account) = make_rpc(&self.rpc_url)?
-            .get_account_with_commitment(&pda, solana_commitment_config::CommitmentConfig::confirmed())?
+            .get_account_with_commitment(
+                &pda,
+                solana_commitment_config::CommitmentConfig::confirmed(),
+            )?
             .value
         else {
             return Ok(None);
@@ -429,7 +439,10 @@ mod tests {
         let mut usdc = TournamentRecord::new(3, "t", 0);
         usdc.usdc_mint = Some("mint".into());
         for record in [players, pool, usdc] {
-            assert!(matches!(without_chain_account(&record), MissingAccount::Review(_)));
+            assert!(matches!(
+                without_chain_account(&record),
+                MissingAccount::Review(_)
+            ));
         }
     }
 
@@ -469,15 +482,29 @@ mod tests {
     #[tokio::test]
     async fn an_orphaned_tournament_cancels_without_retrying_forever() -> Result<()> {
         let service = service_with(rpc_without_accounts().await?).await?;
-        service.store.create_checked(TournamentRecord::new(7, "orphan", 0)).await?;
+        service
+            .store
+            .create_checked(TournamentRecord::new(7, "orphan", 0))
+            .await?;
 
-        let operation = service.cancel(7, "tino", "Owner requested tournament cancellation").await?;
+        let operation = service
+            .cancel(7, "tino", "Owner requested tournament cancellation")
+            .await?;
         assert_eq!(operation.status, "resolved");
-        let tournament = service.store.get(7).await.ok_or_else(|| anyhow!("tournament gone"))?;
+        let tournament = service
+            .store
+            .get(7)
+            .await
+            .ok_or_else(|| anyhow!("tournament gone"))?;
         assert_eq!(tournament.status, TournamentStatus::Cancelled);
         // The reconciler has nothing left to retry.
         service.reconcile_pending().await?;
-        assert_eq!(get(service.store.pool(), "cancel_tournament:7").await?.status, "resolved");
+        assert_eq!(
+            get(service.store.pool(), "cancel_tournament:7")
+                .await?
+                .status,
+            "resolved"
+        );
         Ok(())
     }
 
@@ -488,10 +515,18 @@ mod tests {
         record.players.push(Pubkey::new_unique().to_string());
         service.store.create_checked(record).await?;
 
-        let operation = service.cancel(8, "tino", "Owner requested tournament cancellation").await?;
+        let operation = service
+            .cancel(8, "tino", "Owner requested tournament cancellation")
+            .await?;
         assert_eq!(operation.status, "needs_admin_review");
-        assert!(operation.last_error.is_some_and(|why| why.contains("1 player")));
-        let tournament = service.store.get(8).await.ok_or_else(|| anyhow!("tournament gone"))?;
+        assert!(operation
+            .last_error
+            .is_some_and(|why| why.contains("1 player")));
+        let tournament = service
+            .store
+            .get(8)
+            .await
+            .ok_or_else(|| anyhow!("tournament gone"))?;
         assert_eq!(tournament.status, TournamentStatus::Registration);
         Ok(())
     }

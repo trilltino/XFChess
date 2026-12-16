@@ -9,8 +9,8 @@
 //! a changed password ends that account's open sessions.
 
 use anyhow::{bail, Context as _};
-use std::io::{BufRead as _, IsTerminal as _};
 use backend::infrastructure::admin_session::{hash_password, valid_name};
+use std::io::{BufRead as _, IsTerminal as _};
 
 const MIN_PASSWORD_CHARS: usize = 12;
 const MAX_PASSWORD_BYTES: usize = 1024;

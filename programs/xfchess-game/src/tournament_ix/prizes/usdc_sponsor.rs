@@ -140,8 +140,7 @@ pub fn distribute_handler<'info>(
     let decimals = ctx.accounts.usdc_mint.decimals;
     let tournament_id_bytes = tournament_id.to_le_bytes();
     let bump = ctx.bumps.usdc_prize_escrow_authority;
-    let escrow_seeds: &[&[&[u8]]] =
-        &[&[TOURNAMENT_USDC_PRIZE_SEED, &tournament_id_bytes, &[bump]]];
+    let escrow_seeds: &[&[&[u8]]] = &[&[TOURNAMENT_USDC_PRIZE_SEED, &tournament_id_bytes, &[bump]]];
 
     let mut paid = 0usize;
     for (slot, (index, winner)) in unpaid.iter().enumerate() {
@@ -262,7 +261,9 @@ pub fn return_remainder_handler(
     );
     require_keys_eq!(
         ctx.accounts.sponsor_usdc_ata.owner,
-        tournament.usdc_prize_sponsor.unwrap_or(tournament.authority),
+        tournament
+            .usdc_prize_sponsor
+            .unwrap_or(tournament.authority),
         GameErrorCode::PrizeRefundRecipientMismatch
     );
 
@@ -274,8 +275,7 @@ pub fn return_remainder_handler(
 
     let tournament_id_bytes = tournament_id.to_le_bytes();
     let bump = ctx.bumps.usdc_prize_escrow_authority;
-    let escrow_seeds: &[&[&[u8]]] =
-        &[&[TOURNAMENT_USDC_PRIZE_SEED, &tournament_id_bytes, &[bump]]];
+    let escrow_seeds: &[&[&[u8]]] = &[&[TOURNAMENT_USDC_PRIZE_SEED, &tournament_id_bytes, &[bump]]];
     token::transfer_checked(
         CpiContext::new_with_signer(
             Token::id(),
