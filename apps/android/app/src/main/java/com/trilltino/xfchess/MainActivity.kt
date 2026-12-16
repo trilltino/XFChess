@@ -5,6 +5,7 @@ import android.os.Build.VERSION_CODES
 import android.os.Bundle
 import android.view.View
 import android.view.WindowManager
+import androidx.annotation.Keep
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -15,6 +16,7 @@ import com.solana.mobilewalletadapter.clientlib.ActivityResultSender
 class MainActivity : GameActivity() {
 
     lateinit var activityResultSender: ActivityResultSender
+    private lateinit var wallets: WalletBridge
 
     companion object {
         init {
@@ -43,7 +45,17 @@ class MainActivity : GameActivity() {
         // MWA registers an Activity Result launcher in this constructor. It
         // must happen before onStart, otherwise Android rejects registration.
         activityResultSender = ActivityResultSender(this)
+        wallets = WalletBridge(this, activityResultSender)
 
         super.onCreate(savedInstanceState)
     }
+
+    /**
+     * Called by the game (platform/android/mod.rs wallet_request) from a background
+     * thread; blocks until the wallet answers. See WalletReplies for the reply format.
+     */
+    @Keep
+    @Suppress("unused")
+    fun walletRequest(op: Int, provider: Int, payload: ByteArray): ByteArray =
+        wallets.handleBlocking(op, provider, payload)
 }

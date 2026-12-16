@@ -6,7 +6,8 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WalletIntegration {
     TauriBridge,
-    MobileWalletAdapterPending,
+    /// Android: Mobile Wallet Adapter apps and Privy embedded wallets, signed in natively.
+    NativeWallet,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

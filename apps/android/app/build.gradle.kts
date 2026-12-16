@@ -1,13 +1,27 @@
-// Use android-activity native glue from libxfchess_app.so; linking GameActivity
-// prefab adds incompatible glue. AGP 9 provides Kotlin support without a separate plugin.
+// android-activity's native glue is compiled into libxfchess_app.so; linking the
+// GameActivity prefab as well would add a second, incompatible copy.
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
 
+// Release signing comes from the environment (CI secrets). Without it a release
+// build is produced unsigned, which is fine locally and rejected by the store.
+val releaseKeystore: String? = System.getenv("XFCHESS_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+
+// Privy ("Continue with Google") ids from the Privy dashboard: the app id is the same
+// one the desktop wallet uses, the client id belongs to the Android app client. Both
+// are public identifiers. Without them the build simply offers no Google sign-in.
+fun buildSetting(env: String, property: String): String =
+    System.getenv(env)?.takeIf { it.isNotBlank() }
+        ?: providers.gradleProperty(property).orNull?.takeIf { it.isNotBlank() }
+        ?: ""
+val privyAppId = buildSetting("XFCHESS_PRIVY_APP_ID", "xfchess.privyAppId")
+val privyClientId = buildSetting("XFCHESS_PRIVY_CLIENT_ID", "xfchess.privyClientId")
+
 android {
     namespace = "com.trilltino.xfchess"
-    // Match the installed NDK r27c toolchain used by cargo ndk.
+    // Match the NDK r27c toolchain cargo-ndk builds with.
     ndkVersion = "27.2.12479018"
     compileSdk = 35
 
@@ -18,6 +32,8 @@ android {
         targetSdk = 35
         // Release CI passes the tag version (e.g. 0.3.0); versionCode must rise
         // with every store release, so derive it as major*10000 + minor*100 + patch.
+        // Pre-release tags (0.3.0-rc1) share the final release's versionCode, so CI
+        // never sends them to the store.
         val release = System.getenv("XFCHESS_RELEASE_VERSION")?.removePrefix("v")
         val parts = release?.substringBefore('-')?.split('.')?.mapNotNull { it.toIntOrNull() }
         versionName = release ?: "0.1.0"
@@ -26,20 +42,49 @@ android {
         } else {
             1
         }
-        ndk {
-            abiFilters += "arm64-v8a"
+
+        buildConfigField("String", "PRIVY_APP_ID", "\"$privyAppId\"")
+        buildConfigField("String", "PRIVY_CLIENT_ID", "\"$privyClientId\"")
+    }
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = System.getenv("XFCHESS_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("XFCHESS_KEY_ALIAS")
+                keyPassword = System.getenv("XFCHESS_KEY_PASSWORD")
+            }
         }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (releaseKeystore != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+            // The dApp Store requires arm64-v8a; phones are arm64 only.
+            ndk { abiFilters += "arm64-v8a" }
+        }
+        debug {
+            // x86_64 lets the game run natively on the PC emulator.
+            ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         }
     }
 
     packaging {
+        resources {
+            // jspecify and bouncycastle (via Privy) both ship this OSGi manifest.
+            excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
+        }
         jniLibs {
-            // Legacy packaging extracts executable libraries to nativeLibraryDir for child processes.
+            // Legacy packaging extracts executable libraries to nativeLibraryDir,
+            // where Android allows Stockfish to run as a child process.
             useLegacyPackaging = true
         }
     }
@@ -49,10 +94,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
     // The default jniLibs source set already includes the cargo output.
     sourceSets {
         getByName("main") {
@@ -60,11 +101,40 @@ android {
             assets.directories.add("../../xfchess-client/assets")
         }
     }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
 }
 
 androidComponents {
     onVariants { variant ->
         variant.androidResources.ignoreAssetsPatterns.add("stockfish.exe")
+    }
+}
+
+// An APK without the game library installs fine and then dies in
+// System.loadLibrary. Refuse to build one. Pass -Pxfchess.allowMissingNative=true
+// to compile only the Kotlin side (CI's Gradle check does this).
+val jniLibsDir = layout.projectDirectory.dir("src/main/jniLibs")
+val allowMissingNative = providers.gradleProperty("xfchess.allowMissingNative").map { it == "true" }.orElse(false)
+tasks.named("preBuild") {
+    val dir = jniLibsDir.asFile
+    val allow = allowMissingNative
+    doFirst {
+        val found = dir.listFiles()?.any { it.resolve("libxfchess_app.so").isFile } == true
+        if (!found && !allow.get()) {
+            throw GradleException(
+                "libxfchess_app.so is missing from ${dir.path}. Build it first " +
+                    "(just android-emu / just android-phone / just build-android)."
+            )
+        }
     }
 }
 
@@ -76,4 +146,10 @@ dependencies {
     implementation("com.solanamobile:web3-solana:0.2.5")
     implementation("com.solanamobile:rpc-core:0.2.7")
     implementation("io.github.funkatronics:multimult:0.2.3")
+    // Java half of rustls-platform-verifier; the repository is declared in settings.gradle.kts.
+    implementation("rustls:rustls-platform-verifier:0.1.1")
+    // Privy embedded wallets ("Continue with Google").
+    implementation("io.privy:privy-core:0.20.1")
+
+    testImplementation("junit:junit:4.13.2")
 }

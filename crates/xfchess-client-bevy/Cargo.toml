@@ -12,6 +12,8 @@ bevy_fixed_node = []
 sky = []
 allow-unsigned-p2p = []
 templeos = []
+# Tournament screens and polling; left out of public releases.
+tournaments = []
 solana = [
     "dep:xfchess-client-solana",
     "xfchess-client-network/solana",
@@ -105,5 +107,18 @@ rfd = "0.15"
 [dev-dependencies]
 proptest = "1"
 
-[lints]
-workspace = true
+# The workspace lints, plus the two allowances below: Cargo cannot extend an
+# inherited lint table.
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+undocumented_unsafe_blocks = "deny"
+# Bevy systems take one parameter per resource or query and nest query types;
+# Bevy's own lint guidance allows both.
+too_many_arguments = "allow"
+type_complexity = "allow"
+
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+unexpected_cfgs = { level = "allow" }

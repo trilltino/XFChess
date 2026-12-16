@@ -15,6 +15,10 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="solanadappstore" />
         </intent>
+        <!-- Privy opens Google sign-in in a Custom Tab; Android 11+ hides browsers otherwise. -->
+        <intent>
+            <action android:name="android.support.customtabs.action.CustomTabsService" />
+        </intent>
     </queries>
 
     <application
@@ -35,6 +39,20 @@
 
             <!-- The native library name must match System.loadLibrary and the android_main entrypoint. -->
             <meta-data android:name="android.app.lib_name" android:value="xfchess_app" />
+        </activity>
+
+        <!-- Google sign-in (Privy) returns here. The scheme must match
+        WalletBridge.PRIVY_URL_SCHEME and the allowed URL schemes in the Privy dashboard. -->
+        <activity
+            android:name="io.privy.sdk.oAuth.PrivyRedirectActivity"
+            android:exported="true"
+            android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="xfchess-privy" />
+            </intent-filter>
         </activity>
     </application>
 

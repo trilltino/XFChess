@@ -47,6 +47,8 @@ sky = ["xfchess-client-bevy/sky"]
 allow-unsigned-p2p = ["xfchess-client-bevy/allow-unsigned-p2p"]
 # Development-only TempleOS theme; excluded from default builds.
 templeos = ["xfchess-client-bevy/templeos"]
+# Tournament screens and polling; the dev recipes enable it, public releases do not.
+tournaments = ["xfchess-client-bevy/tournaments"]
 solana = [
     "xfchess-client-bevy/solana",
     "xfchess-client-compat",

@@ -11,8 +11,13 @@ pub use xfchess_platform_api::{
 
 #[cfg(target_os = "android")]
 pub mod android;
+pub mod back_button;
 #[cfg(not(target_os = "android"))]
 mod desktop;
+pub mod native_login;
+pub mod native_wallet;
+pub mod soft_keyboard;
+pub mod wallet_session;
 
 static PATHS: OnceLock<PlatformPaths> = OnceLock::new();
 
@@ -41,6 +46,16 @@ impl Plugin for PlatformPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(HostPaths(paths().clone()))
             .insert_resource(HostCapabilities(capabilities()));
+
+        #[cfg(target_os = "android")]
+        app.add_systems(
+            PreUpdate,
+            (
+                back_button::back_as_escape.after(bevy::input::InputSystems),
+                soft_keyboard::soft_keyboard_bridge
+                    .in_set(bevy_egui::EguiInputSet::ReadBevyMessages),
+            ),
+        );
     }
 }
 
