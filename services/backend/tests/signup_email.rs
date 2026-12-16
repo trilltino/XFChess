@@ -62,10 +62,11 @@ async fn mock_resend() -> anyhow::Result<(String, Arc<Mutex<Vec<String>>>)> {
 }
 
 async fn email_jobs(app: &common::TestApp) -> anyhow::Result<Vec<Job>> {
-    let rows: Vec<(i64, String, String, i64)> =
-        sqlx::query_as("SELECT id, kind, payload, attempts FROM jobs WHERE kind = 'email.send' ORDER BY id")
-            .fetch_all(&app.state.store.pool())
-            .await?;
+    let rows: Vec<(i64, String, String, i64)> = sqlx::query_as(
+        "SELECT id, kind, payload, attempts FROM jobs WHERE kind = 'email.send' ORDER BY id",
+    )
+    .fetch_all(&app.state.store.pool())
+    .await?;
     Ok(rows
         .into_iter()
         .map(|(id, kind, payload, attempts)| Job {
@@ -112,7 +113,10 @@ async fn a_signup_queues_one_welcome_that_resend_receives() -> anyhow::Result<()
     let requests = seen.lock().map_err(|e| anyhow::anyhow!("{e}"))?.clone();
     assert_eq!(requests.len(), 1, "exactly one email reaches Resend");
     let request = requests[0].to_ascii_lowercase();
-    assert!(request.contains("authorization: bearer re_test_key"), "{request}");
+    assert!(
+        request.contains("authorization: bearer re_test_key"),
+        "{request}"
+    );
     let (_, payload) = requests[0]
         .split_once("\r\n\r\n")
         .context("request has a body")?;
@@ -121,7 +125,10 @@ async fn a_signup_queues_one_welcome_that_resend_receives() -> anyhow::Result<()
     assert_eq!(payload["from"], "XFChess <hello@example.com>");
     assert_eq!(payload["subject"], "Welcome to XFChess");
     let html = payload["html"].as_str().context("html body")?;
-    assert!(html.contains("&lt;b&gt;Tino&lt;/b&gt;"), "the name is escaped: {html}");
+    assert!(
+        html.contains("&lt;b&gt;Tino&lt;/b&gt;"),
+        "the name is escaped: {html}"
+    );
     assert!(!html.contains("<b>Tino"), "no raw markup from the visitor");
     assert!(html.contains("https://xfchess.com/play"));
 

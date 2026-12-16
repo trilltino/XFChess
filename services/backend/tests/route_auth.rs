@@ -63,6 +63,7 @@ fn table() -> Vec<(String, String, Class)> {
         ("GET", "/stats", Public),
         ("GET", "/region", Public),
         ("GET", "/api/runtime-info", Public),
+        ("GET", "/api/client/policy", Public),
         ("GET", "/api/rates/all", Public),
         ("GET", "/api/rates/platform-fee", Public),
         ("GET", "/api/rates/sol-gbp", Public),
@@ -114,18 +115,11 @@ fn table() -> Vec<(String, String, Class)> {
         ("GET", "/api/actions/tournament/{id}", Public),
         ("GET", "/api/actions/tournament/{id}/check-balance", Public),
         ("GET", "/api/actions/tournament/{id}/claim-prize", Public),
-        (
-            "GET",
-            "/api/actions/tournament/{id}/chain/onboarding",
-            Public,
-        ),
-        (
-            "GET",
-            "/api/actions/tournament/{id}/chain/registration",
-            Public,
-        ),
+        ("GET", "/api/actions/tournament/{id}/fund-prize", Public),
         ("POST", "/api/actions/tournament/{id}/claim-prize", Public),
+        ("POST", "/api/actions/tournament/{id}/fund-prize", Public),
         ("POST", "/api/actions/tournament/{id}/register", Public),
+        // The roster is written only from the on-chain registration it reads back.
         (
             "POST",
             "/api/actions/tournament/{id}/register/confirm",
@@ -375,7 +369,10 @@ async fn admin_routes_require_an_admin_session() -> anyhow::Result<()> {
     for (method, path) in &admin {
         let attempts: [(&str, Vec<(&str, String)>); 5] = [
             ("no credentials", vec![]),
-            ("forged session", vec![("x-admin-session", "not-a-session".into())]),
+            (
+                "forged session",
+                vec![("x-admin-session", "not-a-session".into())],
+            ),
             ("empty session", vec![("x-admin-session", String::new())]),
             ("wallet JWT only", vec![bearer(&wallet_token)]),
             (

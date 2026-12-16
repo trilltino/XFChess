@@ -174,7 +174,6 @@ async fn spawn_live_app(rpc_url: &str) -> anyhow::Result<axum::Router> {
             link_authority_key: None,
             treasury_authority_pubkey: "9jpjASzudVvpbgw5G7zCf7o6EvCw4ejRVcEN1aBLq4Kd".to_string(),
             admin_token: Some("test-admin-token".into()),
-            tournament_fee_recipient: "uLgR6Nx4KqQobj6e2mQUPeWQpMUauDRc2oz6wZg3Y6C".into(),
             usdc_mint_pubkey: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU".into(),
             lichess_client_id: String::new(),
             allowed_origins: vec![],

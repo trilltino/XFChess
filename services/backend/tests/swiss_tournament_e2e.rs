@@ -13,10 +13,11 @@ use tower::ServiceExt; // for `oneshot`
 use backend::infrastructure::{build_app_router, initialize_pools, run_migrations};
 use backend::signing::orchestrator::spawn_orchestrator;
 use backend::signing::storage::tournament::{
-    GameOutcome, TournamentFormat, TournamentRecord, TournamentStore,
+    GameOutcome, TournamentFormat, TournamentRecord, TournamentStatus, TournamentStore,
 };
 use backend::signing::OrchestratorEvent;
 use backend::signing::{AppState, SigningConfig};
+use backend::tasks::tournament_scheduler::TournamentTrigger;
 
 fn unique_db_url(tag: &str) -> String {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -45,7 +46,6 @@ fn test_config() -> SigningConfig {
         link_authority_key: None,
         treasury_authority_pubkey: "9jpjASzudVvpbgw5G7zCf7o6EvCw4ejRVcEN1aBLq4Kd".to_string(),
         admin_token: Some("test-admin-token".into()),
-        tournament_fee_recipient: "uLgR6Nx4KqQobj6e2mQUPeWQpMUauDRc2oz6wZg3Y6C".into(),
         usdc_mint_pubkey: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU".into(),
         lichess_client_id: String::new(),
         allowed_origins: vec![],
@@ -96,7 +96,10 @@ impl TestApp {
                 .uri(uri)
                 .method("POST")
                 .header("content-type", "application/json")
-                .header("X-Admin-Session", common::admin_session(self.router()).await?)
+                .header(
+                    "X-Admin-Session",
+                    common::admin_session(self.router()).await?,
+                )
                 .body(Body::from(
                     serde_json::to_vec(body).context("test setup failed")?,
                 ))
@@ -715,7 +718,10 @@ async fn admin_views_show_swiss_boards_and_hide_private_fields() -> anyhow::Resu
 
 #[tokio::test]
 async fn start_route_explains_partial_brackets_and_starts_swiss() -> anyhow::Result<()> {
-    let app = spawn_app().await?;
+    let mut app = spawn_app().await?;
+    // Stands in for the scheduler, which starts an event on-chain before pairing it.
+    let (trigger, mut queued) = tokio::sync::mpsc::channel(4);
+    app.state.tournament_trigger = Some(trigger);
 
     // A 4-player bracket with 3 registered cannot start on-chain: clear 409.
     let bracket_id = 9400_u64;
@@ -771,12 +777,20 @@ async fn start_route_explains_partial_brackets_and_starts_swiss() -> anyhow::Res
         .post_json_admin(&format!("/admin/tournament/{swiss_id}/start"), &json!({}))
         .await?;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let (_, round) = app
-        .get(&format!("/tournament/{swiss_id}/current-round"))
-        .await?;
-    assert_eq!(round["round"], json!(1));
+    assert_eq!(body["queued"], json!(true));
+    assert!(
+        matches!(
+            queued.try_recv(),
+            Ok(TournamentTrigger::AdminStart { tournament_id }) if tournament_id == swiss_id
+        ),
+        "the start was not handed to the scheduler"
+    );
 
     // A started tournament cannot be started again.
+    app.state
+        .tournament_store
+        .update_status(swiss_id, TournamentStatus::Active)
+        .await;
     let (status, _) = app
         .post_json_admin(&format!("/admin/tournament/{swiss_id}/start"), &json!({}))
         .await?;

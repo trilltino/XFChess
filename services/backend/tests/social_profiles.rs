@@ -1,6 +1,7 @@
 //! Profile principals use the existing signed node-token protocol, while game
 //! transport ownership is proved separately. No live backend or chain is used.
 mod common;
+use anyhow::Context as _;
 use axum::{
     body::Body,
     http::{Request, StatusCode},
@@ -21,7 +22,7 @@ async fn send_request(
 }
 
 async fn accept(app: &common::TestApp, request: &Value, recipient: &Keypair) -> anyhow::Result<()> {
-    let (status, body) = app.as_node(recipient, "PUT", &format!("/friends/requests/{}", request["id"].as_str().unwrap()), Some(&json!({
+    let (status, body) = app.as_node(recipient, "PUT", &format!("/friends/requests/{}", request["id"].as_str().context("id")?), Some(&json!({
         "responder_node_id": recipient.pubkey().to_string(), "responder_display": "Bob", "action": "accept"
     }))).await?;
     anyhow::ensure!(status == StatusCode::OK, "{status}: {body}");
@@ -33,14 +34,14 @@ async fn profiles_are_isolated_and_friend_lifecycle_can_repeat() -> anyhow::Resu
     let app = common::spawn_app().await?;
     let (alice, bob, second_profile) = (Keypair::new(), Keypair::new(), Keypair::new());
     let request = send_request(&app, &alice, &bob).await?;
-    let request_id = request["id"].as_str().unwrap();
+    let request_id = request["id"].as_str().context("id")?;
     let outgoing = format!("/friends/requests?node_id={}&outgoing=true", alice.pubkey());
     assert_eq!(
         app.as_node(&alice, "GET", &outgoing, None)
             .await?
             .1
             .as_array()
-            .unwrap()
+            .context("array")?
             .len(),
         1
     );
@@ -86,7 +87,10 @@ async fn profiles_are_isolated_and_friend_lifecycle_can_repeat() -> anyhow::Resu
         .as_node(
             &bob,
             "PUT",
-            &format!("/friends/requests/{}", request["id"].as_str().unwrap()),
+            &format!(
+                "/friends/requests/{}",
+                request["id"].as_str().context("id")?
+            ),
             Some(&json!({
                 "responder_node_id": bob.pubkey().to_string(), "action": "reject"
             })),
@@ -100,7 +104,7 @@ async fn profiles_are_isolated_and_friend_lifecycle_can_repeat() -> anyhow::Resu
             .await?
             .1
             .as_array()
-            .unwrap()
+            .context("array")?
             .len(),
         1
     );
@@ -162,11 +166,11 @@ async fn invitations_are_owned_durable_deduplicated_and_close_with_host() -> any
     let poll = format!("/social/poll?node_id={}&since_index=999999", bob.pubkey());
     let inbox = app.as_node(&bob, "GET", &poll, None).await?.1;
     assert_eq!(
-        inbox["invites"].as_array().unwrap().len(),
+        inbox["invites"].as_array().context("array")?.len(),
         1,
         "Old array cursors must never hide new invites"
     );
-    let id = inbox["invites"][0]["id"].as_str().unwrap();
+    let id = inbox["invites"][0]["id"].as_str().context("id")?;
     assert_eq!(
         inbox["invites"][0]["direct_node_id"],
         transport.pubkey().to_string()
@@ -233,11 +237,28 @@ async fn switching_profiles_retires_previous_presence_on_the_same_transport() ->
 #[tokio::test]
 async fn invitation_storage_survives_manager_recreation_caps_and_expiry() -> anyhow::Result<()> {
     use backend::signing::{social::routes::LobbyInvite, FriendManager};
-    let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await?;
-    sqlx::raw_sql(include_str!("../migrations/session/015_social_invites.sql")).execute(&pool).await?;
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await?;
+    sqlx::raw_sql(include_str!("../migrations/session/015_social_invites.sql"))
+        .execute(&pool)
+        .await?;
     let store = FriendManager::new(pool.clone());
     for index in 0..55 {
-        store.save_invite("recipient", &LobbyInvite { id: index.to_string(), game_id: format!("room-{index}"), from_node_id: "sender".into(), from_display: "Alice".into(), direct_node_id: None, received_at: chrono::Utc::now() }).await?;
+        store
+            .save_invite(
+                "recipient",
+                &LobbyInvite {
+                    id: index.to_string(),
+                    game_id: format!("room-{index}"),
+                    from_node_id: "sender".into(),
+                    from_display: "Alice".into(),
+                    direct_node_id: None,
+                    received_at: chrono::Utc::now(),
+                },
+            )
+            .await?;
     }
     let reopened = FriendManager::new(pool.clone());
     let inbox = reopened.invites("recipient").await?;
@@ -247,7 +268,9 @@ async fn invitation_storage_survives_manager_recreation_caps_and_expiry() -> any
     assert_eq!(reopened.invites("recipient").await?.len(), 50);
     reopened.dismiss_invite("recipient", "54").await?;
     assert_eq!(reopened.invites("recipient").await?.len(), 49);
-    sqlx::query("UPDATE social_invites SET expires_at = 0").execute(&pool).await?;
+    sqlx::query("UPDATE social_invites SET expires_at = 0")
+        .execute(&pool)
+        .await?;
     assert!(reopened.invites("recipient").await?.is_empty());
     Ok(())
 }
@@ -327,7 +350,7 @@ async fn wallet_accept(
         node,
         Some(wallet),
         "PUT",
-        &format!("/friends/requests/{}", request["id"].as_str().unwrap()),
+        &format!("/friends/requests/{}", request["id"].as_str().context("id")?),
         Some(json!({
             "responder_node_id": node.pubkey().to_string(), "responder_display": "Bob", "action": "accept"
         })),
@@ -366,8 +389,20 @@ async fn wallet_friendships_follow_the_wallet_to_a_new_device() -> anyhow::Resul
     let (_, anonymous) = call_as(&app, &tablet, None, "GET", &tablet_path, None).await?;
     assert_eq!(anonymous, json!([]));
     // The laptop contact exists because the wallet synced it; routing now points the tablet at Bob.
-    let (_, tablet_list) = call_as(&app, &tablet, Some(&alice_wallet), "GET", &tablet_path, None).await?;
-    assert_eq!(tablet_list.as_array().map(Vec::len), Some(1), "{tablet_list}");
+    let (_, tablet_list) = call_as(
+        &app,
+        &tablet,
+        Some(&alice_wallet),
+        "GET",
+        &tablet_path,
+        None,
+    )
+    .await?;
+    assert_eq!(
+        tablet_list.as_array().map(Vec::len),
+        Some(1),
+        "{tablet_list}"
+    );
 
     // Bob contact for Alice follows her to her newest device the next time he looks.
     let bob_path = format!("/friends?node_id={}", bob_node.pubkey());
@@ -394,9 +429,22 @@ async fn wallet_friendships_follow_the_wallet_to_a_new_device() -> anyhow::Resul
     assert_eq!(body["error"], "This lobby has closed");
 
     // Removing the friend removes the wallet relationship, so it does not come back.
-    let remove = format!("/friends/{}?node_id={}", bob_node.pubkey(), alice_laptop.pubkey());
+    let remove = format!(
+        "/friends/{}?node_id={}",
+        bob_node.pubkey(),
+        alice_laptop.pubkey()
+    );
     assert_eq!(
-        call_as(&app, &alice_laptop, Some(&alice_wallet), "DELETE", &remove, None).await?.0,
+        call_as(
+            &app,
+            &alice_laptop,
+            Some(&alice_wallet),
+            "DELETE",
+            &remove,
+            None
+        )
+        .await?
+        .0,
         StatusCode::OK
     );
     let (_, after) = call_as(&app, &alice_laptop, Some(&alice_wallet), "GET", &path, None).await?;
@@ -404,39 +452,63 @@ async fn wallet_friendships_follow_the_wallet_to_a_new_device() -> anyhow::Resul
     assert!(
         !app.state
             .friends
-            .wallets_are_friends(&alice_wallet.pubkey().to_string(), &bob_wallet.pubkey().to_string())
+            .wallets_are_friends(
+                &alice_wallet.pubkey().to_string(),
+                &bob_wallet.pubkey().to_string()
+            )
             .await?
     );
     Ok(())
 }
 
 #[tokio::test]
-async fn blocking_removes_the_friendship_and_stops_requests_and_invitations() -> anyhow::Result<()> {
+async fn blocking_removes_the_friendship_and_stops_requests_and_invitations() -> anyhow::Result<()>
+{
     let app = common::spawn_app().await?;
     let (alice, bob, transport) = (Keypair::new(), Keypair::new(), Keypair::new());
     let request = send_request(&app, &alice, &bob).await?;
     accept(&app, &request, &bob).await?;
     profile_presence(&app, &alice, &transport, Some("room")).await?;
-    assert_eq!(invite(&app, &alice, &transport, &bob, "room").await?.0, StatusCode::OK);
+    assert_eq!(
+        invite(&app, &alice, &transport, &bob, "room").await?.0,
+        StatusCode::OK
+    );
 
     let block = json!({
         "blocker_node_id": bob.pubkey().to_string(), "blocked_node_id": alice.pubkey().to_string()
     });
     // Only the blocker own node can block on its behalf.
     assert_eq!(
-        app.as_node(&alice, "POST", "/friends/blocks", Some(&block)).await?.0,
+        app.as_node(&alice, "POST", "/friends/blocks", Some(&block))
+            .await?
+            .0,
         StatusCode::FORBIDDEN
     );
     assert_eq!(
-        app.as_node(&bob, "POST", "/friends/blocks", Some(&block)).await?.0,
+        app.as_node(&bob, "POST", "/friends/blocks", Some(&block))
+            .await?
+            .0,
         StatusCode::OK
     );
     // The friendship and the invitation Bob already held are gone.
     for node in [&alice, &bob] {
-        let list = app.as_node(node, "GET", &format!("/friends?node_id={}", node.pubkey()), None).await?.1;
+        let list = app
+            .as_node(
+                node,
+                "GET",
+                &format!("/friends?node_id={}", node.pubkey()),
+                None,
+            )
+            .await?
+            .1;
         assert_eq!(list, json!([]));
     }
-    assert!(app.state.friends.invites(&bob.pubkey().to_string()).await?.is_empty());
+    assert!(app
+        .state
+        .friends
+        .invites(&bob.pubkey().to_string())
+        .await?
+        .is_empty());
 
     // Alice can neither re-request nor invite; Bob cannot request her without unblocking.
     let (status, body) = app.as_node(&alice, "POST", "/friends/requests", Some(&json!({
@@ -447,13 +519,31 @@ async fn blocking_removes_the_friendship_and_stops_requests_and_invitations() ->
         "from_node_id": bob.pubkey().to_string(), "from_display": "Bob", "to_node_id": alice.pubkey().to_string()
     }))).await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert_eq!(invite(&app, &alice, &transport, &bob, "room").await?.0, StatusCode::FORBIDDEN);
+    assert_eq!(
+        invite(&app, &alice, &transport, &bob, "room").await?.0,
+        StatusCode::FORBIDDEN
+    );
 
-    let listed = app.as_node(&bob, "GET", &format!("/friends/blocks?node_id={}", bob.pubkey()), None).await?.1;
+    let listed = app
+        .as_node(
+            &bob,
+            "GET",
+            &format!("/friends/blocks?node_id={}", bob.pubkey()),
+            None,
+        )
+        .await?
+        .1;
     assert_eq!(listed[0]["blocked_node_id"], alice.pubkey().to_string());
 
-    let lift = format!("/friends/blocks/{}?node_id={}", alice.pubkey(), bob.pubkey());
-    assert_eq!(app.as_node(&bob, "DELETE", &lift, None).await?.0, StatusCode::OK);
+    let lift = format!(
+        "/friends/blocks/{}?node_id={}",
+        alice.pubkey(),
+        bob.pubkey()
+    );
+    assert_eq!(
+        app.as_node(&bob, "DELETE", &lift, None).await?.0,
+        StatusCode::OK
+    );
     let request = send_request(&app, &alice, &bob).await?;
     accept(&app, &request, &bob).await?;
     Ok(())
@@ -485,7 +575,10 @@ async fn a_block_holds_against_the_blocked_wallet_on_another_device() -> anyhow:
     assert!(
         !app.state
             .friends
-            .wallets_are_friends(&alice_wallet.pubkey().to_string(), &bob_wallet.pubkey().to_string())
+            .wallets_are_friends(
+                &alice_wallet.pubkey().to_string(),
+                &bob_wallet.pubkey().to_string()
+            )
             .await?
     );
 

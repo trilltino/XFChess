@@ -26,7 +26,7 @@ async fn export_real_backend_route_inventory() -> anyhow::Result<()> {
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
             std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../target/coverage/application/surfaces")
+                .join("../../target/coverage/application/surfaces")
         });
     std::fs::create_dir_all(&out)?;
     let rows: Vec<_> = rows

@@ -960,6 +960,97 @@ async fn offchain_username_does_not_imply_onchain_profile() -> anyhow::Result<()
     Ok(())
 }
 
+async fn siws_token(app: &TestApp, kp: &Keypair) -> anyhow::Result<String> {
+    let wallet = kp.pubkey().to_string();
+    let (status, body) = app
+        .post_json("/api/auth/siws-challenge", &json!({ "wallet": wallet }))
+        .await?;
+    assert_eq!(status, StatusCode::OK, "challenge: {body}");
+    let nonce = body["nonce"].as_str().context("nonce")?.to_string();
+    let sig = kp
+        .sign_message(format!("xfchess:siws:{nonce}").as_bytes())
+        .to_string();
+    let (status, body) = app
+        .post_json(
+            "/api/auth/siws-verify",
+            &json!({ "wallet": wallet, "signature": sig, "nonce": nonce }),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "verify: {body}");
+    Ok(body["token"].as_str().context("token")?.to_string())
+}
+
+// The wallet popup saves an email on sign-up or before a first wager; the game
+// reads it back through /me and /api/user/status to decide whether to ask again.
+#[tokio::test(flavor = "multi_thread")]
+async fn add_email_normalises_validates_and_is_idempotent_per_wallet() -> anyhow::Result<()> {
+    let app = spawn_app().await?;
+    let owner = Keypair::new();
+    let other = Keypair::new();
+    let owner_token = siws_token(&app, &owner).await?;
+    let other_token = siws_token(&app, &other).await?;
+    let owner_wallet = owner.pubkey().to_string();
+
+    let (status, body) = app.get(&format!("/api/user/status/{owner_wallet}")).await?;
+    assert_eq!(status, StatusCode::OK, "status: {body}");
+    assert_eq!(
+        body["has_email"], false,
+        "a fresh wallet account has no email"
+    );
+
+    let (status, _) = app
+        .send_auth(
+            "POST",
+            "/api/auth/add-email",
+            Some(&owner_token),
+            Some(&json!({ "email": "not-an-email" })),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, body) = app
+        .send_auth(
+            "POST",
+            "/api/auth/add-email",
+            Some(&owner_token),
+            Some(&json!({ "email": "  Player@Example.COM " })),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "add-email: {body}");
+
+    let (status, body) = app
+        .send_auth("GET", "/api/auth/me", Some(&owner_token), None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "me: {body}");
+    assert_eq!(body["email"], "player@example.com");
+    let (_, body) = app.get(&format!("/api/user/status/{owner_wallet}")).await?;
+    assert_eq!(body["has_email"], true);
+
+    // The same wallet re-saving its own address (a retried form) succeeds.
+    let (status, body) = app
+        .send_auth(
+            "POST",
+            "/api/auth/add-email",
+            Some(&owner_token),
+            Some(&json!({ "email": "player@example.com" })),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "idempotent add-email: {body}");
+
+    // Another wallet cannot claim it, whatever the casing.
+    let (status, _) = app
+        .send_auth(
+            "POST",
+            "/api/auth/add-email",
+            Some(&other_token),
+            Some(&json!({ "email": "PLAYER@example.com" })),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    Ok(())
+}
+
 static RELAY_TEST_LOCK: Mutex<()> = Mutex::const_new(());
 
 struct RelaySharedSecretGuard {

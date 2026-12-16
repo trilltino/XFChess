@@ -38,8 +38,7 @@ fn set_users(value: &str) {
 
 // One test: the accounts live in the process environment, so the steps run in order.
 #[tokio::test]
-async fn an_admin_signs_in_with_a_password_and_every_other_path_is_refused() -> anyhow::Result<()>
-{
+async fn an_admin_signs_in_with_a_password_and_every_other_path_is_refused() -> anyhow::Result<()> {
     let first = hash_password("correct horse battery").map_err(anyhow::Error::msg)?;
     let second = hash_password("a different password").map_err(anyhow::Error::msg)?;
     std::env::set_var("JWT_SECRET", JWT_SECRET);
