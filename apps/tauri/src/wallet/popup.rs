@@ -1,6 +1,7 @@
 use super::*;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
+#[cfg(windows)]
 use std::process::Command;
 
 struct PopupSession {
@@ -31,6 +32,7 @@ fn begin_session(step: &str) -> String {
   id
 }
 
+#[cfg(windows)]
 fn log_window_event(event: &str) {
   let guard = current_session_cell().lock();
   if let Some(s) = guard.as_ref() {
@@ -268,19 +270,15 @@ fn show_and_foreground_wallet_popup() -> bool {
   false
 }
 
+// The Chromium --app popup and the watcher that sizes it exist only on Windows.
+#[cfg(windows)]
 const WALLET_POPUP_WIDTH: i32 = 460;
+#[cfg(windows)]
 const WALLET_POPUP_HEIGHT: i32 = 720;
 
+#[cfg(windows)]
 fn resize_wallet_popup_window(width: i32, height: i32) -> bool {
-  #[cfg(windows)]
-  {
-    super::native::position(width, height)
-  }
-  #[cfg(not(windows))]
-  {
-    let _ = (width, height);
-    false
-  }
+  super::native::position(width, height)
 }
 
 pub(super) fn window_title() -> Option<String> {
@@ -304,9 +302,12 @@ pub(super) fn current_step() -> Option<String> {
     .map(|session| session.step.clone())
 }
 
+#[cfg(windows)]
 const POPUP_WINDOW_POLL_INTERVAL_MS: u64 = 200;
+#[cfg(windows)]
 const POPUP_WINDOW_POLL_ATTEMPTS: u32 = 150;
 
+#[cfg(windows)]
 fn spawn_wallet_popup_resize_watcher() {
   let sid = current_session_cell()
     .lock()

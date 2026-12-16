@@ -1,9 +1,14 @@
 use super::{PendingTx, PendingTxNotify};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+#[cfg(windows)]
+use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+// Only the Windows bridge attaches to a game process.
+#[cfg(windows)]
 static GAME_PID: AtomicU32 = AtomicU32::new(0);
 static STOPPED: AtomicBool = AtomicBool::new(false);
 
+#[cfg(windows)]
 pub(super) fn game_pid() -> u32 {
   GAME_PID.load(Ordering::Acquire)
 }
