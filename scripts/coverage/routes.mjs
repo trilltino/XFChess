@@ -5,7 +5,7 @@ import { root, readJson, writeJson, checkedDocument, rustTests } from './lib.mjs
 const surface = process.argv[2];
 if (!['backend', 'bridge'].includes(surface)) throw new Error('Usage: routes.mjs backend|bridge [--runtime FILE] [--hits DIRECTORY] [--bootstrap] [--check]');
 const option = (name) => { const at = process.argv.indexOf(name); return at < 0 ? null : process.argv[at + 1]; };
-const snapshot = `docs/coverage/${surface}-routes.json`;
+const snapshot = `scripts/coverage/manifests/${surface}-routes.json`;
 const runtime = option('--runtime');
 if (process.argv.includes('--bootstrap')) {
   if (!runtime || fs.existsSync(path.join(root, snapshot))) throw new Error('Bootstrap needs runtime output and a missing snapshot');
@@ -44,4 +44,4 @@ if (hitsDir) writeJson(`target/coverage/${surface}-observed.json`, rows.map((row
   method: row.method, path: row.path,
   observations: hits.filter((hit) => key(hit) === key(row)),
 })));
-checkedDocument(`docs/coverage/${surface}-routes.md`, `# ${surface === 'backend' ? 'Backend HTTP' : 'Tauri bridge HTTP'} matrix\n\nRuntime Axum inventory, including mounted aliases and explicit methods. \`ANY\` denotes a nested service. Implicit HEAD fallback is not a separate registration. Reviewed evidence is separate from observed statuses; a 2xx alone does not prove behavior.\n\n| Method | Matched path | Success test | Failure/authorization test |\n|---|---|---|---|\n${rows.map((row) => `| ${row.method} | \`${row.path}\` | ${row.success.map((ref) => `\`${ref}\``).join('<br>') || 'gap'} | ${row.failure.map((ref) => `\`${ref}\``).join('<br>') || 'gap'} |`).join('\n')}\n`);
+checkedDocument(`scripts/coverage/manifests/${surface}-routes.md`, `# ${surface === 'backend' ? 'Backend HTTP' : 'Tauri bridge HTTP'} matrix\n\nRuntime Axum inventory, including mounted aliases and explicit methods. \`ANY\` denotes a nested service. Implicit HEAD fallback is not a separate registration. Reviewed evidence is separate from observed statuses; a 2xx alone does not prove behavior.\n\n| Method | Matched path | Success test | Failure/authorization test |\n|---|---|---|---|\n${rows.map((row) => `| ${row.method} | \`${row.path}\` | ${row.success.map((ref) => `\`${ref}\``).join('<br>') || 'gap'} | ${row.failure.map((ref) => `\`${ref}\``).join('<br>') || 'gap'} |`).join('\n')}\n`);

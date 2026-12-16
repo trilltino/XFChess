@@ -1,0 +1,1886 @@
+[
+  {
+    "method": "DELETE",
+    "path": "/admin/tournament-templates/{name}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/admin/tournament/{id}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/admin/tournament/{id}/forbidden-pair",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/admin/tournament/{id}/manual-pair",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/global-session/{wallet}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/friends/blocks/{blocked_node_id}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/friends/invites/{id}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/friends/requests/{id}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/friends/{contact_id}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/active-sessions",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/anti-cheat/game/{game_id}/eval",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/anti-cheat/reports",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/archive/download/games",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/archive/download/wallets",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/archive/stats",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/audit-log",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/db/stats",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/debug/capabilities",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/debug/games",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/debug/games/{game_id}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/debug/games/{game_id}/transactions",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/debug/tx/{signature}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/feepayer-balance",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/logs/stream",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/metrics/summary",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/moderation/ip-bans",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/money-actions/by-scope",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/offline-tournaments",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/offline-tournaments/{id}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/operator-affordability",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/players",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/players/{wallet}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/players/{wallet}/history",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/puzzles",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/puzzles/bounties",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/puzzles/{id}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/pvp/summary",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/tasks/status",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/tls/expiry",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/tournament-templates",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/tournament/{id}/escrow-balance",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/tournament/{id}/gossip-status",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/tournament/{id}/operations",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/tournament/{id}/registration-reconciliation",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/tournament/{id}/transactions",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/treasury/fee-report",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/treasury/payouts",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/wallet-balances",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/actions/tournament/{id}",
+    "success": [
+      "services/backend/tests/blinks_actions.rs::a_join_card_loads_from_any_site_and_offers_registration"
+    ],
+    "failure": [
+      "services/backend/tests/blinks_actions.rs::a_missing_tournament_answers_with_a_message"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/actions/tournament/{id}/check-balance",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/actions/tournament/{id}/claim-prize",
+    "success": [
+      "services/backend/tests/blinks_actions.rs::the_claim_card_waits_for_the_end_of_the_tournament"
+    ],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/actions/tournament/{id}/fund-prize",
+    "success": [
+      "services/backend/tests/tournament_live.rs::bracket_swiss_and_cancelled_tournaments_run_to_the_payout"
+    ],
+    "failure": [
+      "services/backend/tests/blinks_actions.rs::the_funding_card_exists_only_for_a_sponsored_prize"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/anticheat/stats/{pubkey}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/anticheat/verdict/{game_id}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/auth/check-username/{username}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/auth/check-wallet/{wallet}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/auth/lichess/callback",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/auth/lichess/init",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/auth/me",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/client/policy",
+    "success": [
+      "services/backend/src/signing/routes/debug.rs::min_client_versions_keep_only_well_formed_entries"
+    ],
+    "failure": [
+      "services/backend/src/signing/routes/debug.rs::min_client_versions_keep_only_well_formed_entries"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/debug/tx/{signature}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/external-elo/status/{pubkey}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/global-session/{wallet}/verify",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/money-actions/by-scope",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/money-actions/{id}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/rates/all",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/rates/platform-fee",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/rates/sol-gbp",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/runtime-info",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/tournament/{id}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/tournament/{id}/bootstrap-peers",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/tournament/{id}/bracket",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/tournament/{id}/build-register-tx",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/tournament/{id}/current-round",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/tournament/{id}/games",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/tournament/{id}/my-match",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/tournament/{id}/my-status",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/tournament/{id}/pairings/{round}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/tournament/{id}/registration-info",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/tournament/{id}/schedule-status",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/tournament/{id}/standings",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/tournaments",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/tournaments/my",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/user/status/{pubkey}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/wallet/balance/{pubkey}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/braid/{*res}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/dispute/{game_id}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/friends",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/friends/blocks",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/friends/requests",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/game/{game_id}/chat",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/game/{game_id}/er-endpoint",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/game/{game_id}/moves",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/game/{game_id}/nodes",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/game/{game_id}/nonce",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/game/{game_id}/participants",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/game/{game_id}/seat",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/games/active/{wallet}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/games/history/username/{username}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/games/history/{wallet}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/games/moves/{game_id}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/games/{game_id}/broadcast-delay",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/games/{game_id}/pgn",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/health",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/health/detailed",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/identity/status/{pubkey}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/matchmaking/status/{pubkey}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/metrics",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/offline-tournaments",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/offline-tournaments/{id}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/p2p/games",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/player/{pubkey}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/presence",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/presence/summary",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/presence/{node_id}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/puzzle/daily",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/puzzle/next",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/puzzle/rating/{wallet}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/puzzle/themes",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/ratings/history/{wallet}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/readyz",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/region",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/session/status/{game_id}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/social/poll",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/spectate/{game_id}/moves",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/stats",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/tournament/{id}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/tournament/{id}/bootstrap-peers",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/tournament/{id}/bracket",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/tournament/{id}/build-register-tx",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/tournament/{id}/current-round",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/tournament/{id}/games",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/tournament/{id}/my-match",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/tournament/{id}/my-status",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/tournament/{id}/pairings/{round}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/tournament/{id}/registration-info",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/tournament/{id}/schedule-status",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/tournament/{id}/standings",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/tournaments",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/tournaments/my",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/ws/auth",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/auth/username",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/auth/login",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/dispute/recover_stuck_delegation",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/dispute/resolve",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/disputes/{game_id}/assign",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/games/{game_id}/flag",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/games/{game_id}/force-resign",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/moderation/ip-ban",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/money-actions/{id}/mark-review",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/money-actions/{id}/retry-reconcile",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/offline-tournaments",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/offline-tournaments/{id}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/players/{wallet}/ban",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/players/{wallet}/elo-override",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/puzzles/bounties/{id}/close",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/puzzles/fund",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/puzzles/{id}/enable",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/puzzles/{id}/feature",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/puzzles/{id}/name",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/tournament-templates",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/tournament/create",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/tournament/predict-cost",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/tournament/{id}/absent",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/tournament/{id}/advance-round",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/tournament/{id}/approve-prize-release",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/tournament/{id}/cancel",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/tournament/{id}/fill-bots",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/tournament/{id}/forbidden-pair",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/tournament/{id}/fund-prize",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/tournament/{id}/initialize-swiss",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/tournament/{id}/manual-pair",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/tournament/{id}/record-result",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/tournament/{id}/rejoin",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/tournament/{id}/reseed",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/tournament/{id}/result",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/tournament/{id}/round",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/tournament/{id}/set-match-game-id",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/tournament/{id}/set-round-deadline",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/tournament/{id}/start",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/tournament/{id}/sync-status",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/tournament/{id}/withdraw",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/admin/treasury/refund",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/actions/admin/tournament/{id}/start",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/actions/tournament/{id}/claim-prize",
+    "success": [],
+    "failure": [
+      "services/backend/tests/blinks_actions.rs::the_claim_card_waits_for_the_end_of_the_tournament"
+    ],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/actions/tournament/{id}/fund-prize",
+    "success": [
+      "services/backend/tests/tournament_live.rs::bracket_swiss_and_cancelled_tournaments_run_to_the_payout"
+    ],
+    "failure": [
+      "services/backend/tests/blinks_actions.rs::the_funding_card_exists_only_for_a_sponsored_prize"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/actions/tournament/{id}/register",
+    "success": [
+      "services/backend/tests/tournament_live.rs::bracket_swiss_and_cancelled_tournaments_run_to_the_payout"
+    ],
+    "failure": [
+      "services/backend/tests/blinks_actions.rs::registration_is_refused_before_any_transaction_is_built"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/actions/tournament/{id}/register/confirm",
+    "success": [
+      "services/backend/tests/tournament_live.rs::bracket_swiss_and_cancelled_tournaments_run_to_the_payout"
+    ],
+    "failure": [
+      "services/backend/tests/blinks_actions.rs::the_callback_admits_nobody_the_chain_has_not_confirmed"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/actions/tournament/{id}/validate",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/add-email",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/broadcast-tx",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/delete",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/init-profile-sponsored-tx",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/init-profile-tx",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/lichess/exchange",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/link-wallet",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/login",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/login-email",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/logout",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/privy-login",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/register",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/register-email",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/siws-challenge",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/siws-verify",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/sync-profile",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/client-events",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/external-elo/link/confirm",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/external-elo/link/start",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/external-elo/sync",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/games/casual",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/global-session/register",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/global-session/track-game",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/kyc/submit",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/money-actions",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/rpc",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/rpc/mainnet",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/signup",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/tournament/{id}/build-leave-tx",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/tournament/{id}/confirm-join",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/tournament/{id}/join",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/tournament/{id}/leave",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/tournament/{id}/register-node",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/tournament/{id}/session-create-game",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/tournament/{id}/session-join-game",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/tournament/{id}/subscribe-node",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/dispute/notify",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/friends/blocks",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/friends/invite",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/friends/requests",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/game/delegate",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/game/finalize",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/game/undelegate",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/game/{game_id}/recover",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/game/{game_id}/seat/claim",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/identity/delete",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/identity/register",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/matchmaking/join",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/matchmaking/leave",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/move/record",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/p2p/accept",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/p2p/announce",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/p2p/heartbeat",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/p2p/join",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/p2p/leave",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/p2p/message",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/p2p/poll",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/puzzle/hint",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/puzzle/move",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/ratings/update",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/session/abandon/{game_id}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/session/activate",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/session/create",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/telemetry/blur",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/tournament/{id}/build-leave-tx",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/tournament/{id}/confirm-join",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/tournament/{id}/join",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/tournament/{id}/leave",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/tournament/{id}/register-node",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/tournament/{id}/session-create-game",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/tournament/{id}/session-join-game",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/tournament/{id}/subscribe-node",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "PUT",
+    "path": "/admin/tournament/{id}/result",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "PUT",
+    "path": "/friends/requests/{id}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "PUT",
+    "path": "/game/{game_id}/chat",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "PUT",
+    "path": "/game/{game_id}/moves",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "PUT",
+    "path": "/presence",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  }
+]

@@ -1,6 +1,6 @@
 # Coverage and surface inventory
 
-Phase 0 of [the coverage plan](../../docs/TEST_COVERAGE_PLAN.md) measures
+This tooling measures
 the existing suite before new behavior tests. The committed baseline separates
 measured packages from pending ones; missing data is never reported as 0% or 100%.
 HTML and LCOV reports are build/CI artifacts, not committed files.
@@ -17,7 +17,7 @@ node scripts/coverage/run-rust.mjs desktop
 ```
 
 The contract lane needs `target/deploy/xfchess_game.so` and the two hash-verified
-fixtures fetched by `docs/security/fetch_{pass,dlp}_fixture.py`, exactly as in CI.
+fixtures fetched by `scripts/ci/fetch_{pass,dlp}_fixture.py`, exactly as in CI.
 The desktop lane needs both Tauri frontend builds. Each group has its own target
 directory to avoid mixing features or overwriting instrumentation. The `coverage`
 Cargo profile retains debug symbols and disables dependency optimization, overriding
@@ -52,7 +52,7 @@ node --test scripts/coverage/tooling.test.mjs
 The ratchet compares exact covered/total ratios. Rust floors are keyed by OS and
 feature group; Windows results cannot establish Linux floors. First measurements
 are informational until their reviewed rows are committed in
-`docs/coverage-baseline.json`. Subsequent PRs are compared to the **base commit's**
+`scripts/coverage/manifests/baseline.json`. Subsequent PRs are compared to the **base commit's**
 baseline as well as the proposed baseline, preventing a PR from silently lowering
 its own floor. Maintainers can apply `coverage-allow-decrease` for an intentional
 removal; test or instrumentation failures still fail the job.
@@ -104,4 +104,3 @@ evidence of flakes. A passing soak has to be recorded before Phase 0 is complete
 
 Do not mark M0 complete until all package reports, both runtime HTTP snapshots,
 reviewed matrix counts, the ignore audit and the ten-run flake report exist.
-See `docs/coverage/EXECUTION.md` for measured results and outstanding milestones.

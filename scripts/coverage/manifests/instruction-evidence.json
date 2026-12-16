@@ -6,7 +6,7 @@
     "wrong_state": [],
     "arithmetic_edge": []
   },
-  "accept_friend_request": {
+  "admin_close_account": {
     "success": [],
     "wrong_signer": [],
     "wrong_account": [],
@@ -55,13 +55,6 @@
     "wrong_state": [],
     "arithmetic_edge": []
   },
-  "block_user": {
-    "success": [],
-    "wrong_signer": [],
-    "wrong_account": [],
-    "wrong_state": [],
-    "arithmetic_edge": []
-  },
   "cancel_game": {
     "success": [
       "programs/xfchess-game/tests/lifecycle_race_tests.rs::join_wins_the_race_then_creator_cancel_refunds_both_and_names_no_winner"
@@ -87,6 +80,22 @@
   "cancel_tournament": {
     "success": [],
     "wrong_signer": [],
+    "wrong_account": [
+      "programs/xfchess-game/tests/tournament_usdc_sponsor_tests.rs::a_cancelled_tournament_refunds_the_sponsor_not_the_authority"
+    ],
+    "wrong_state": [],
+    "arithmetic_edge": []
+  },
+  "claim_fifty_move_draw": {
+    "success": [],
+    "wrong_signer": [],
+    "wrong_account": [],
+    "wrong_state": [],
+    "arithmetic_edge": []
+  },
+  "claim_repetition_draw": {
+    "success": [],
+    "wrong_signer": [],
     "wrong_account": [],
     "wrong_state": [],
     "arithmetic_edge": []
@@ -110,13 +119,6 @@
     "arithmetic_edge": []
   },
   "claim_tournament_prize": {
-    "success": [],
-    "wrong_signer": [],
-    "wrong_account": [],
-    "wrong_state": [],
-    "arithmetic_edge": []
-  },
-  "close_friendship": {
     "success": [],
     "wrong_signer": [],
     "wrong_account": [],
@@ -151,13 +153,6 @@
     "wrong_state": [],
     "arithmetic_edge": []
   },
-  "create_game_v2": {
-    "success": [],
-    "wrong_signer": [],
-    "wrong_account": [],
-    "wrong_state": [],
-    "arithmetic_edge": []
-  },
   "create_session": {
     "success": [],
     "wrong_signer": [],
@@ -172,21 +167,7 @@
     "wrong_state": [],
     "arithmetic_edge": []
   },
-  "create_tournament_game_v2": {
-    "success": [],
-    "wrong_signer": [],
-    "wrong_account": [],
-    "wrong_state": [],
-    "arithmetic_edge": []
-  },
   "delegate_game": {
-    "success": [],
-    "wrong_signer": [],
-    "wrong_account": [],
-    "wrong_state": [],
-    "arithmetic_edge": []
-  },
-  "delegate_game_v2": {
     "success": [],
     "wrong_signer": [],
     "wrong_account": [],
@@ -205,6 +186,19 @@
     "wrong_signer": [],
     "wrong_account": [],
     "wrong_state": [],
+    "arithmetic_edge": []
+  },
+  "distribute_usdc_prizes": {
+    "success": [
+      "programs/xfchess-game/tests/tournament_usdc_sponsor_tests.rs::usdc_prizes_are_paid_automatically_and_only_once"
+    ],
+    "wrong_signer": [],
+    "wrong_account": [
+      "programs/xfchess-game/tests/tournament_usdc_sponsor_tests.rs::usdc_prizes_are_paid_automatically_and_only_once"
+    ],
+    "wrong_state": [
+      "programs/xfchess-game/tests/tournament_usdc_sponsor_tests.rs::usdc_prizes_are_paid_automatically_and_only_once"
+    ],
     "arithmetic_edge": []
   },
   "finalize_game": {
@@ -233,8 +227,12 @@
     "arithmetic_edge": []
   },
   "fund_usdc_prize": {
-    "success": [],
-    "wrong_signer": [],
+    "success": [
+      "programs/xfchess-game/tests/tournament_usdc_sponsor_tests.rs::only_the_authority_or_its_named_sponsor_funds_the_usdc_prize"
+    ],
+    "wrong_signer": [
+      "programs/xfchess-game/tests/tournament_usdc_sponsor_tests.rs::only_the_authority_or_its_named_sponsor_funds_the_usdc_prize"
+    ],
     "wrong_account": [],
     "wrong_state": [],
     "arithmetic_edge": []
@@ -246,21 +244,7 @@
     "wrong_state": [],
     "arithmetic_edge": []
   },
-  "global_create_game_v2": {
-    "success": [],
-    "wrong_signer": [],
-    "wrong_account": [],
-    "wrong_state": [],
-    "arithmetic_edge": []
-  },
   "global_join_game": {
-    "success": [],
-    "wrong_signer": [],
-    "wrong_account": [],
-    "wrong_state": [],
-    "arithmetic_edge": []
-  },
-  "global_join_game_v2": {
     "success": [],
     "wrong_signer": [],
     "wrong_account": [],
@@ -348,13 +332,6 @@
     ],
     "arithmetic_edge": []
   },
-  "join_game_v2": {
-    "success": [],
-    "wrong_signer": [],
-    "wrong_account": [],
-    "wrong_state": [],
-    "arithmetic_edge": []
-  },
   "leave_tournament": {
     "success": [],
     "wrong_signer": [],
@@ -411,18 +388,13 @@
     "wrong_state": [],
     "arithmetic_edge": []
   },
-  "recover_stuck_delegation_v2": {
-    "success": [],
-    "wrong_signer": [],
-    "wrong_account": [],
-    "wrong_state": [],
-    "arithmetic_edge": []
-  },
   "register_player": {
     "success": [],
     "wrong_signer": [],
     "wrong_account": [],
-    "wrong_state": [],
+    "wrong_state": [
+      "programs/xfchess-game/tests/tournament_usdc_sponsor_tests.rs::registration_waits_for_the_usdc_prize"
+    ],
     "arithmetic_edge": []
   },
   "request_force_undelegate": {
@@ -448,6 +420,19 @@
     "wrong_signer": [],
     "wrong_account": [],
     "wrong_state": [],
+    "arithmetic_edge": []
+  },
+  "return_usdc_prize_remainder": {
+    "success": [
+      "programs/xfchess-game/tests/tournament_usdc_sponsor_tests.rs::an_unawarded_remainder_goes_back_to_the_sponsor_once_finished"
+    ],
+    "wrong_signer": [],
+    "wrong_account": [
+      "programs/xfchess-game/tests/tournament_usdc_sponsor_tests.rs::an_unawarded_remainder_goes_back_to_the_sponsor_once_finished"
+    ],
+    "wrong_state": [
+      "programs/xfchess-game/tests/tournament_usdc_sponsor_tests.rs::an_unawarded_remainder_goes_back_to_the_sponsor_once_finished"
+    ],
     "arithmetic_edge": []
   },
   "revoke_global_session": {
@@ -492,21 +477,7 @@
     "wrong_state": [],
     "arithmetic_edge": []
   },
-  "send_friend_request": {
-    "success": [],
-    "wrong_signer": [],
-    "wrong_account": [],
-    "wrong_state": [],
-    "arithmetic_edge": []
-  },
   "session_create_game": {
-    "success": [],
-    "wrong_signer": [],
-    "wrong_account": [],
-    "wrong_state": [],
-    "arithmetic_edge": []
-  },
-  "session_create_game_v2": {
     "success": [],
     "wrong_signer": [],
     "wrong_account": [],
@@ -520,18 +491,24 @@
     "wrong_state": [],
     "arithmetic_edge": []
   },
-  "session_join_game_v2": {
+  "set_pass_paused": {
     "success": [],
     "wrong_signer": [],
     "wrong_account": [],
     "wrong_state": [],
     "arithmetic_edge": []
   },
-  "set_pass_paused": {
-    "success": [],
-    "wrong_signer": [],
+  "set_usdc_prize_sponsor": {
+    "success": [
+      "programs/xfchess-game/tests/tournament_usdc_sponsor_tests.rs::only_the_authority_or_its_named_sponsor_funds_the_usdc_prize"
+    ],
+    "wrong_signer": [
+      "programs/xfchess-game/tests/tournament_usdc_sponsor_tests.rs::only_the_authority_or_its_named_sponsor_funds_the_usdc_prize"
+    ],
     "wrong_account": [],
-    "wrong_state": [],
+    "wrong_state": [
+      "programs/xfchess-game/tests/tournament_usdc_sponsor_tests.rs::only_the_authority_or_its_named_sponsor_funds_the_usdc_prize"
+    ],
     "arithmetic_edge": []
   },
   "set_username": {

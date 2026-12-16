@@ -1,0 +1,296 @@
+[
+  {
+    "method": "GET",
+    "path": "/api/auth/check-wallet/{pubkey}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/auth/me",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/backend-url",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/consent",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/fresh-blockhash",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/needs-profile-step",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/pending",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/pending/stream",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/status",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/token",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/tournament-admin",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/tournament-admin/",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/tournament-admin/{*path}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/wallet-ui",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/wallet-ui/",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/wallet-ui/{*path}",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/auth/username",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/add-email",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/broadcast-tx",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/init-profile-tx",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/link-wallet",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/login",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/login-email",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/register",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/register-email",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/sync-profile",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/consent",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/debug-log",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/game/launch",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/open-email-step",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/open-profile-step",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/ready",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/set-backend-url",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/simulate-tx",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/wallet/open",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/cancel",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/close",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/hide",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/resolved",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/token",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/wallet",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/wallet/disconnect",
+    "success": [],
+    "failure": [],
+    "legacy_gap": true
+  }
+]

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { root, filesUnder, readJson, writeJson, checkedDocument } from './lib.mjs';
 
 const found = [];
-for (const dir of ['backend', 'libs', 'programs', 'src', 'tests', 'tauri', 'tools']) for (const file of filesUnder(dir, '.rs')) {
+for (const dir of ['apps', 'crates', 'programs', 'services', 'tools']) for (const file of filesUnder(dir, '.rs')) {
   const source = fs.readFileSync(path.join(root, file), 'utf8');
   for (const match of source.matchAll(/#\[ignore(?:\s*=\s*"([^"]*)")?\]/g)) {
     const name = source.slice(match.index + match[0].length).match(/\b(?:async\s+)?fn\s+(\w+)/)?.[1];
@@ -12,7 +12,7 @@ for (const dir of ['backend', 'libs', 'programs', 'src', 'tests', 'tauri', 'tool
   }
 }
 found.sort((a,b) => a.id.localeCompare(b.id, 'en'));
-const manifest = 'docs/coverage/ignored-tests.json';
+const manifest = 'scripts/coverage/manifests/ignored-tests.json';
 if (process.argv.includes('--bootstrap')) {
   if (fs.existsSync(path.join(root, manifest))) throw new Error('Ignore audit already exists');
   writeJson(manifest, found.map((row) => ({...row,
@@ -33,4 +33,4 @@ for (const row of audit) {
   if (!current || current.reason !== row.reason) throw new Error(`Stale ignore audit: ${row.id}`);
 }
 for (const row of found) if (!ids.has(row.id)) throw new Error(`Unaudited ignored test: ${row.id}`);
-checkedDocument('docs/coverage/ignored-tests.md', `# Ignored-test audit\n\n${audit.length} ignored tests. Owners below are component ownership roles; no individual assignment is implied. Fixtures must never be run by a blanket \`--ignored\` job. Live runs need explicit secrets and funding.\n\n| Test | Reason / prerequisites | Owner | Disposition |\n|---|---|---|---|\n${audit.map((row) => `| \`${row.id}\` | ${row.reason.replaceAll('|', '\\|')} | ${row.owner} | ${row.disposition}${row.review_by ? ` (review ${row.review_by})` : ''} |`).join('\n')}\n`);
+checkedDocument('scripts/coverage/manifests/ignored-tests.md', `# Ignored-test audit\n\n${audit.length} ignored tests. Owners below are component ownership roles; no individual assignment is implied. Fixtures must never be run by a blanket \`--ignored\` job. Live runs need explicit secrets and funding.\n\n| Test | Reason / prerequisites | Owner | Disposition |\n|---|---|---|---|\n${audit.map((row) => `| \`${row.id}\` | ${row.reason.replaceAll('|', '\\|')} | ${row.owner} | ${row.disposition}${row.review_by ? ` (review ${row.review_by})` : ''} |`).join('\n')}\n`);

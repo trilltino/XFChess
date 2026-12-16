@@ -4,10 +4,10 @@ import { root, readJson } from './lib.mjs';
 const ref = process.env.COVERAGE_BASE_REF;
 if (ref && !/^[a-f0-9]{40}$/.test(ref)) throw new Error('Invalid base commit');
 const specs = [
-  ['docs/coverage/instruction-evidence.json', false],
-  ['docs/coverage/ipc-evidence.json', false],
-  ['docs/coverage/backend-routes.json', true],
-  ['docs/coverage/bridge-routes.json', true],
+  ['scripts/coverage/manifests/instruction-evidence.json', false],
+  ['scripts/coverage/manifests/ipc-evidence.json', false],
+  ['scripts/coverage/manifests/backend-routes.json', true],
+  ['scripts/coverage/manifests/bridge-routes.json', true],
 ];
 for (const [file, routes] of specs) {
   const current = readJson(file);

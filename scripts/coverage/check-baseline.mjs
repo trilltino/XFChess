@@ -3,14 +3,14 @@ import { root, readJson } from './lib.mjs';
 import { decreases } from './ratchet.mjs';
 
 const report = readJson(process.argv[2]);
-const proposed = readJson('docs/coverage-baseline.json');
+const proposed = readJson('scripts/coverage/manifests/baseline.json');
 let baseline = proposed;
 const ref = process.env.COVERAGE_BASE_REF;
 if (ref) {
   if (!/^[a-f0-9]{40}$/.test(ref)) throw new Error('Invalid baseline commit');
-  const exists = spawnSync('git', ['cat-file', '-e', `${ref}:docs/coverage-baseline.json`], {cwd: root});
+  const exists = spawnSync('git', ['cat-file', '-e', `${ref}:scripts/coverage/manifests/baseline.json`], {cwd: root});
   if (exists.status === 0) {
-    const result = spawnSync('git', ['show', `${ref}:docs/coverage-baseline.json`], {cwd: root, encoding: 'utf8'});
+    const result = spawnSync('git', ['show', `${ref}:scripts/coverage/manifests/baseline.json`], {cwd: root, encoding: 'utf8'});
     if (result.status !== 0) throw new Error('Cannot read base coverage baseline');
     baseline = JSON.parse(result.stdout);
   }
