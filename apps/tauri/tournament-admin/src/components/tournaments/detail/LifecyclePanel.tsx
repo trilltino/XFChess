@@ -62,9 +62,8 @@ export default function LifecyclePanel({ tournament, onChainPrizeLamports, onCha
     await onChanged();
   };
 
-  const blinkUrl = `https://dial.to/?action=solana-action:${apiClient.getBaseUrl().replace("http://", "https://")}/api/actions/tournament/${id}`;
   const copyBlink = async () => {
-    await navigator.clipboard.writeText(blinkUrl).catch(() => {});
+    await navigator.clipboard.writeText(apiClient.blinkUrl(id)).catch(() => {});
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };

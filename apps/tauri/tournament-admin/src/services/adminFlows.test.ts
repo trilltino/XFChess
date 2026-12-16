@@ -59,4 +59,7 @@ describe("cancellation reconciliation", () => {
     expect(cancellationState("failed")).toEqual({ pending: false, label: "Cancellation failed: review recovery evidence" });
     expect(cancellationState("resolved")).toEqual({ pending: false, label: "Cancellation resolved" });
   });
+  it("stops checking once the server hands it to an admin", () => {
+    expect(cancellationState("needs_admin_review")).toEqual({ pending: false, label: "Cancellation needs your review" });
+  });
 });

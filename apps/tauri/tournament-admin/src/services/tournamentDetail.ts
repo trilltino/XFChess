@@ -30,6 +30,15 @@ export interface TournamentDetail {
   prize_release_approved?: boolean;
   /** A join password exists; the hash itself is never served. */
   is_private?: boolean;
+  /** A sponsored USDC prize and whether its sponsor has funded it yet. */
+  usdc_prize?: {
+    mint: string;
+    sponsor: string | null;
+    amount: string;
+    funded: boolean;
+    funded_amount: string;
+    fund_action: string;
+  } | null;
   swiss_data?: {
     current_round: number;
     total_rounds: number;

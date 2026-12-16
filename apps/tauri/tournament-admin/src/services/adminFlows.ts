@@ -2,7 +2,7 @@ import type { CreateTournamentRequest, TournamentDetail } from "./api";
 
 export type ResultChoice = "white" | "black" | "draw";
 export type Side = "white" | "black";
-export type OperationStatus = "requested" | "submitted" | "pending_reconciliation" | "resolved" | "failed";
+export type OperationStatus = "requested" | "submitted" | "pending_reconciliation" | "resolved" | "failed" | "needs_admin_review";
 export interface TournamentOperation {
   id: string; tournament_id: string; actor: string; reason: string;
   status: OperationStatus; signature: string | null; last_error: string | null;
@@ -11,9 +11,12 @@ export interface TournamentOperation {
 export interface CancellationResponse {
   ok: boolean; status: OperationStatus; signature: string | null; operation: TournamentOperation;
 }
+/** pending: the server is still working on it, so the panel keeps checking. */
 export function cancellationState(status?: OperationStatus) {
-  return { pending: status !== "resolved" && status !== "failed",
-    label: status === "resolved" ? "Cancellation resolved" : status === "failed" ? "Cancellation failed: review recovery evidence" : `Cancellation pending (${status ?? "unconfirmed"})` };
+  if (status === "resolved") return { pending: false, label: "Cancellation resolved" };
+  if (status === "failed") return { pending: false, label: "Cancellation failed: review recovery evidence" };
+  if (status === "needs_admin_review") return { pending: false, label: "Cancellation needs your review" };
+  return { pending: true, label: `Cancellation pending (${status ?? "unconfirmed"})` };
 }
 export interface SwissResultRequest {
   round: number;

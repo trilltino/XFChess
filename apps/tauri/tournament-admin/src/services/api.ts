@@ -31,6 +31,38 @@ function invalidMoney(value: unknown): boolean {
       : invalidMoney(amount));
 }
 
+/**
+ * The sponsor page lives on the website, which shares the backend's origin in
+ * production; a local backend on :8090 pairs with the Vite site on :5173.
+ */
+export function sponsorPageUrl(backendUrl: string, tournamentId: number): string {
+  let origin = "https://xfchess.com";
+  try {
+    const url = new URL(backendUrl);
+    origin = url.port === "8090" ? `${url.protocol}//${url.hostname}:5173` : url.origin;
+  } catch {
+    // Keep the production site for an unparsable URL.
+  }
+  return `${origin}/sponsor/${tournamentId}`;
+}
+
+/**
+ * A dial.to link that renders one of a tournament's Solana Actions as a Blink, e.g.
+ * `blinkUrl(base, 7)` for the Join card or `blinkUrl(base, 7, "fund-prize")`.
+ * Blink clients only load actions over HTTPS, so a local backend's link will not render.
+ */
+export function blinkUrl(backendUrl: string, tournamentId: number, action = ""): string {
+  let origin = "https://xfchess.com";
+  try {
+    origin = new URL(backendUrl).origin.replace(/^http:/, "https:");
+  } catch {
+    // Keep the production site for an unparsable URL.
+  }
+  const path = action ? `/${action}` : "";
+  const actionUrl = `${origin}/api/actions/tournament/${tournamentId}${path}`;
+  return `https://dial.to/?action=${encodeURIComponent(`solana-action:${actionUrl}`)}`;
+}
+
 class ApiClient {
   private baseUrl: string;
   private token: string | null = null;
@@ -51,6 +83,16 @@ class ApiClient {
   clearCredentials() {
     this.generation++;
     this.token = null;
+  }
+
+  /** The website page where a tournament's sponsor funds its USDC prize. */
+  sponsorPageUrl(tournamentId: number): string {
+    return sponsorPageUrl(this.baseUrl, tournamentId);
+  }
+
+  /** A shareable Blink for one of a tournament's Solana Actions. */
+  blinkUrl(tournamentId: number, action = ""): string {
+    return blinkUrl(this.baseUrl, tournamentId, action);
   }
 
   private async request<T>(
@@ -468,6 +510,10 @@ class ApiClient {
 
   // Infrastructure
   async getHealth() { return this.request<{ status: string; git_sha: string; version: string }>("/health"); }
+  /** Which Solana network and program the server runs on. */
+  async getRuntimeInfo() {
+    return this.request<{ environment: string; cluster: string; program_id: string; git_sha: string }>("/api/runtime-info");
+  }
   async getTasksStatus() { return this.request<any>("/admin/tasks/status"); }
   async getDbStats() { return this.request<any>("/admin/db/stats"); }
   async getTlsExpiry() { return this.request<any>("/admin/tls/expiry"); }
@@ -739,4 +785,10 @@ export interface CreateTournamentRequest {
   kyc_required?: boolean;
   /** Set to make the tournament private — players must supply it to register. */
   password?: string;
+  /** Mint of a sponsored USDC prize; send all three USDC fields or none. */
+  usdc_mint?: string;
+  /** The wallet that funds the USDC prize from its own balance. */
+  usdc_sponsor?: string;
+  /** The USDC prize as a decimal amount, such as "500". */
+  usdc_prize?: string;
 }

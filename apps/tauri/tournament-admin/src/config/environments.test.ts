@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { envById, getOpsConfig, isInsecureRemoteUrl, opsConfigProblem } from './environments';
+import { ENV_IDS, envById, getOpsConfig, isInsecureRemoteUrl, networkBadge, opsConfigProblem } from './environments';
 
 const store = new Map<string, string>();
 beforeEach(() => {
@@ -23,6 +23,20 @@ describe('envById', () => {
     expect(env.isProduction).toBe(true);
     expect(env.tunnel?.sshHost).toBe('10.0.0.5');
     expect(env.tunnel?.sshKey).toBe('~/.ssh/ops');
+  });
+});
+
+describe('live server first', () => {
+  it('lists the live server before a server on this PC', () => {
+    expect(ENV_IDS[0]).toBe('production');
+    expect(envById('production').label).toBe('LIVE SERVER');
+  });
+
+  it('names the network and whether its money is real', () => {
+    expect(networkBadge('devnet')).toEqual({ text: 'DEVNET · PLAY MONEY', realMoney: false });
+    expect(networkBadge('mainnet')).toEqual({ text: 'MAINNET · REAL MONEY', realMoney: true });
+    expect(networkBadge('custom')).toEqual({ text: 'UNKNOWN NETWORK · CHECK BEFORE MOVING MONEY', realMoney: true });
+    expect(networkBadge(undefined)).toBeNull();
   });
 });
 

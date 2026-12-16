@@ -11,6 +11,11 @@ interface CreateTournamentProps {
 }
 
 const STEPS = ["Basics", "Money", "Rules", "Review"] as const;
+/** Circle's USDC on devnet, the cluster the backend runs on today. */
+export const DEVNET_USDC_MINT = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU";
+const BASE58_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+/** A positive USDC amount with at most six decimals. */
+export const isUsdcAmount = (raw: string): boolean => /^\d+(\.\d{1,6})?$/.test(raw.trim()) && Number(raw) > 0;
 const CAPACITIES = [2, 4, 8, 16, 32, 64, 128, 256] as const;
 
 export const suggestedName = (format: CreateTournamentRequest["format"], maxPlayers: number, swissRounds?: number) =>
@@ -45,6 +50,8 @@ export default function CreateTournament({ onTournamentCreated, onCancel, initia
     kyc_required: false,
   });
   const [prizeLamports, setPrizeLamports] = useState(0);
+  const [usdcEnabled, setUsdcEnabled] = useState(Boolean(initialConfig?.usdc_mint));
+  const usdcMint = form.usdc_mint ?? DEVNET_USDC_MINT;
 
   // USD text is kept separately so partial input such as "0." survives typing.
   const [entryUsd, setEntryUsd] = useState("");
@@ -99,6 +106,11 @@ export default function CreateTournament({ onTournamentCreated, onCancel, initia
         if (![form.entry_fee_lamports, form.platform_fee_lamports ?? 0, prizeLamports].every(value => Number.isSafeInteger(value) && value >= 0)) return "Amounts must be finite whole lamports within the supported range.";
         if (prizeShareTotalBps(form.prize_shares) > 10000) return "Prize split exceeds 100%.";
         if (form.entry_fee_lamports > 0 && prizeLamports <= 0) return "Paid tournaments need a guaranteed prize — players cannot register until one is locked.";
+        if (usdcEnabled) {
+          if (!BASE58_ADDRESS.test(form.usdc_sponsor?.trim() ?? "")) return "Enter the sponsor's wallet address.";
+          if (!isUsdcAmount(form.usdc_prize ?? "")) return "Enter the USDC prize, with at most 6 decimals.";
+          if (!BASE58_ADDRESS.test(usdcMint.trim())) return "The USDC mint is not a valid address.";
+        }
         return null;
       case 3:
         if (preflightLoading) return "Checking costs…";
@@ -115,9 +127,14 @@ export default function CreateTournament({ onTournamentCreated, onCancel, initia
     setSubmitting(true);
     setError("");
     try {
-      const { tournament_id: _ignored, ...config } = form;
+      const { tournament_id: _ignored, usdc_mint: _mint, usdc_sponsor: _sponsor, usdc_prize: _usdc, ...config } = form;
       const created = await apiClient.createTournament({
         ...config,
+        ...(usdcEnabled ? {
+          usdc_mint: usdcMint.trim(),
+          usdc_sponsor: form.usdc_sponsor?.trim(),
+          usdc_prize: form.usdc_prize?.trim(),
+        } : {}),
         name,
         min_players: form.format === "Swiss" ? form.min_players : undefined,
         // The fee field is hidden for free events; never send a fee nobody saw.
@@ -218,9 +235,31 @@ export default function CreateTournament({ onTournamentCreated, onCancel, initia
                 style={{ ...inputStyle, padding: "0.5rem" }} placeholder={`#${i + 1}`} />
             ))}
           </div>
-          <Hint>Ranks 1–5. Total {(prizeShareTotalBps(form.prize_shares) / 100).toFixed(2)}%; the remainder goes to the treasury.</Hint>
+          <Hint>Ranks 1–5. Total {(prizeShareTotalBps(form.prize_shares) / 100).toFixed(2)}%; the remainder goes to the treasury{usdcEnabled ? " (for USDC, back to the sponsor)" : ""}.</Hint>
         </div>
       )}
+      <label style={{ ...labelStyle, display: "flex", alignItems: "center", cursor: "pointer" }}>
+        <input type="checkbox" checked={usdcEnabled} onChange={e => setUsdcEnabled(e.target.checked)} style={{ marginRight: "0.75rem", accentColor: "var(--primary)" }} />
+        SPONSORED USDC PRIZE
+      </label>
+      {usdcEnabled && <>
+        <div>
+          <label style={labelStyle}>SPONSOR WALLET</label>
+          <input value={form.usdc_sponsor ?? ""} onChange={e => set("usdc_sponsor", e.target.value)} placeholder="The wallet that puts up the USDC" style={inputStyle} aria-label="Sponsor wallet" />
+          <Hint>Only this wallet can fund the prize. If the tournament is cancelled, the USDC goes back to it, as does any share nobody wins.</Hint>
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 2fr", gap: "1rem" }}>
+          <div>
+            <label style={labelStyle}>USDC PRIZE</label>
+            <input type="text" inputMode="decimal" value={form.usdc_prize ?? ""} onChange={e => set("usdc_prize", e.target.value)} placeholder="500" style={inputStyle} aria-label="USDC prize" />
+          </div>
+          <div>
+            <label style={labelStyle}>USDC MINT</label>
+            <input value={usdcMint} onChange={e => set("usdc_mint", e.target.value)} style={inputStyle} aria-label="USDC mint" />
+          </div>
+        </div>
+        <Hint>Split like the prize above and paid to winners automatically. Registration stays closed until the sponsor funds it from the tournament page.</Hint>
+      </>}
     </>,
 
     // Rules
@@ -261,6 +300,7 @@ export default function CreateTournament({ onTournamentCreated, onCancel, initia
         <Metric label="PLAYERS" value={form.format === "Swiss" ? `${form.min_players ?? Math.min(form.max_players, 8)}–${form.max_players}` : `${form.max_players} (starts when full)`} />
         <Metric label="ENTRY FEE" value={form.entry_fee_lamports > 0 ? sol(form.entry_fee_lamports) : "Free"} />
         <Metric label="GUARANTEED PRIZE" value={prizeLamports > 0 ? sol(prizeLamports) : "None"} />
+        {usdcEnabled && <Metric label="USDC PRIZE" value={`${form.usdc_prize?.trim()} USDC · sponsor ${shortAddress(form.usdc_sponsor ?? "")}`} />}
         <Metric label="START" value={form.scheduled_at ? new Date(form.scheduled_at * 1000).toLocaleString() : "When ready"} />
       </div>
       {preflightLoading && <div style={{ color: "var(--text-dim)" }}>Checking costs…</div>}
@@ -338,6 +378,11 @@ const FeeEquivalent = ({ lamports, solUsdRate }: { lamports: number; solUsdRate:
       {sol(lamports)}{usd != null ? ` · ≈ $${usd.toFixed(2)}` : ""}
     </div>
   );
+};
+
+const shortAddress = (address: string): string => {
+  const trimmed = address.trim();
+  return trimmed.length > 10 ? `${trimmed.slice(0, 4)}…${trimmed.slice(-4)}` : trimmed;
 };
 
 /** Wire prize shares use basis points (10000 = 100%); the UI edits percentages. */

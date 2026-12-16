@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 const { fetchMock } = vi.hoisted(() => ({ fetchMock: vi.fn() }));
 vi.mock("@tauri-apps/plugin-http", () => ({ fetch: fetchMock }));
-import { apiClient } from "./api";
+import { apiClient, blinkUrl, sponsorPageUrl } from "./api";
 afterEach(() => { apiClient.clearCredentials(); fetchMock.mockReset(); vi.useRealTimers(); });
 
 it("rejects unsafe monetary values before making a request", async () => {
@@ -43,4 +43,20 @@ it("aborts stalled requests at the deadline", async () => {
   await vi.advanceTimersByTimeAsync(30000);
   expect((await pending).ok).toBe(false);
   expect(fetchMock.mock.calls[0][1].signal.aborted).toBe(true);
+});
+
+it("links the sponsor to the website that sits beside the backend", () => {
+  expect(sponsorPageUrl("https://xfchess.com", 7)).toBe("https://xfchess.com/sponsor/7");
+  expect(sponsorPageUrl("http://127.0.0.1:8090", 7)).toBe("http://127.0.0.1:5173/sponsor/7");
+  expect(sponsorPageUrl("not a url", 7)).toBe("https://xfchess.com/sponsor/7");
+});
+
+it("Blink links wrap the HTTPS action URL for dial.to", () => {
+  expect(blinkUrl("https://xfchess.com", 7)).toBe(
+    "https://dial.to/?action=solana-action%3Ahttps%3A%2F%2Fxfchess.com%2Fapi%2Factions%2Ftournament%2F7",
+  );
+  expect(decodeURIComponent(blinkUrl("http://example.test:8090", 7, "fund-prize"))).toBe(
+    "https://dial.to/?action=solana-action:https://example.test:8090/api/actions/tournament/7/fund-prize",
+  );
+  expect(blinkUrl("not a url", 3)).toContain(encodeURIComponent("https://xfchess.com/api/actions/tournament/3"));
 });

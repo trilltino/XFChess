@@ -3,23 +3,20 @@ import { AuthProvider, useAuth } from "./hooks/useAuth";
 import TokenAuth from "./components/TokenAuth";
 import Layout from "./components/common/Layout";
 import TitleBar from "./components/common/TitleBar";
-import TournamentList from "./components/tournaments/TournamentList";
+import TournamentsPage from "./components/tournaments/TournamentsPage";
 import CreateTournament from "./components/tournaments/CreateTournament";
 import TournamentDetail from "./components/tournaments/TournamentDetail";
-import OfflineTournamentAdmin from "./components/tournaments/OfflineTournamentAdmin";
-import HetznerSsh from "./components/HetznerSsh";
 import GameExplorer from "./components/GameExplorer";
-import PlayerList from "./components/PlayerList";
+import PlayersPage from "./components/PlayersPage";
 import MatchManagement from "./components/MatchManagement";
-import KycStatus from "./components/KycStatus";
+import Moderation from "./components/Moderation";
 import Dashboard from "./components/Dashboard";
-import DeploymentManager from "./components/DeploymentManager";
+import ServerPage from "./components/ServerPage";
 import Treasury from "./components/Treasury";
 import Puzzles from "./components/Puzzles";
 import Settings from "./components/Settings";
 import TransactionDebugger from "./components/TransactionDebugger";
-
-type Page = "login" | "tournaments" | "create" | "offline" | "detail" | "dashboard" | "hetzner" | "deploy" | "explorer" | "players" | "matches" | "kyc" | "treasury" | "puzzles" | "tx-debug" | "settings";
+import type { Page } from "./config/navigation";
 
 function AppContent() {
   const { authState, loading } = useAuth();
@@ -67,7 +64,7 @@ function AppContent() {
   const renderPage = () => {
     switch (currentPage) {
       case "tournaments":
-        return <TournamentList onTournamentSelect={openTournament} />;
+        return <TournamentsPage onTournamentSelect={openTournament} onCreate={() => setCurrentPage("create")} />;
       case "create":
         return (
           <CreateTournament
@@ -75,8 +72,6 @@ function AppContent() {
             onCancel={handleBack}
           />
         );
-      case "offline":
-        return <OfflineTournamentAdmin />;
       case "detail":
         return selectedTournamentId ? (
           <TournamentDetail
@@ -86,19 +81,17 @@ function AppContent() {
           />
         ) : null;
       case "dashboard":
-        return <Dashboard />;
-      case "hetzner":
-        return <HetznerSsh />;
-      case "deploy":
-        return <DeploymentManager />;
+        return <Dashboard onOpenDisputes={() => setCurrentPage("moderation")} />;
+      case "live-games":
+        return <MatchManagement />;
       case "explorer":
         return <GameExplorer />;
       case "players":
-        return <PlayerList />;
-      case "matches":
-        return <MatchManagement />;
-      case "kyc":
-        return <KycStatus />;
+        return <PlayersPage />;
+      case "moderation":
+        return <Moderation />;
+      case "server":
+        return <ServerPage />;
       case "treasury":
         return <Treasury />;
       case "puzzles":
@@ -114,7 +107,7 @@ function AppContent() {
 
   return (
     <AppShell>
-      <Layout currentPage={currentPage} onPageChange={(p) => setCurrentPage(p)}>
+      <Layout currentPage={currentPage} onPageChange={setCurrentPage}>
         {renderPage()}
       </Layout>
     </AppShell>

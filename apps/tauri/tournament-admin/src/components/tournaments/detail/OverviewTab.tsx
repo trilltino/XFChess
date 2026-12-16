@@ -47,6 +47,8 @@ export default function OverviewTab({ tournament, escrowSol, reconciliation, aud
         ) : null)}
       </InfoCard>
 
+      {tournament.usdc_prize && <UsdcPrizeCard tournament={tournament} prize={tournament.usdc_prize} />}
+
       <InfoCard title="ADMIN AUDIT">
         {auditEntries.length === 0
           ? <div style={{ color: "var(--text-dim)", fontSize: "12px" }}>No recorded admin actions.</div>
@@ -63,7 +65,9 @@ export default function OverviewTab({ tournament, escrowSol, reconciliation, aud
           <div key={operation.id} style={{ padding: "8px 0", overflowWrap: "anywhere", fontSize: "11px" }}>
             <strong>{cancellationState(operation.status).label}</strong>
             <div style={{ color: "var(--text-dim)" }}>{operation.actor} · {operation.reason || "no reason"} · {fmtTs(operation.updated_at)}</div>
-            {operation.last_error && <p role="alert" style={{ color: "#f87171" }}>{operation.last_error}</p>}
+            {operation.last_error && (operation.status === "resolved"
+              ? <p style={{ color: "var(--text-dim)" }}>{operation.last_error}</p>
+              : <p role="alert" style={{ color: "#f87171" }}>{operation.last_error}</p>)}
             {operation.signature && <button onClick={() => onAnalyze(operation.signature!)} style={ghostButtonStyle}>ANALYZE TX</button>}
           </div>
         ))}
@@ -80,6 +84,35 @@ export default function OverviewTab({ tournament, escrowSol, reconciliation, aud
 
       <TemplateCard tournament={tournament} />
     </div>
+  );
+}
+
+function UsdcPrizeCard({ tournament, prize }: { tournament: TournamentDetail; prize: NonNullable<TournamentDetail["usdc_prize"]> }) {
+  const [copied, setCopied] = useState<"page" | "blink" | null>(null);
+  const link = apiClient.sponsorPageUrl(tournament.tournament_id);
+  const copy = async (which: "page" | "blink") => {
+    const text = which === "page" ? link : apiClient.blinkUrl(tournament.tournament_id, "fund-prize");
+    await navigator.clipboard.writeText(text);
+    setCopied(which);
+  };
+  return (
+    <InfoCard title="USDC PRIZE">
+      <Row label="PRIZE" value={`${prize.amount} USDC`} />
+      <Row label="STATUS" value={prize.funded ? `FUNDED · ${prize.funded_amount} USDC HELD` : "WAITING FOR SPONSOR"}
+        color={prize.funded ? "#4ade80" : "var(--accent)"} />
+      <Row label="SPONSOR" value={prize.sponsor ?? "—"} />
+      <Row label="MINT" value={prize.mint} />
+      {!prize.funded && <>
+        <p style={{ color: "var(--text-dim)", fontSize: "12px", margin: "12px 0 8px" }}>
+          Registration stays closed until the sponsor funds the prize. Send them this page, or the Blink to share where they are; either way they connect the sponsor wallet and approve one transfer.
+        </p>
+        <div style={{ fontFamily: "monospace", fontSize: "11px", overflowWrap: "anywhere", marginBottom: "8px" }}>{link}</div>
+        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+          <button onClick={() => void copy("page")} style={ghostButtonStyle}>{copied === "page" ? "COPIED" : "COPY SPONSOR LINK"}</button>
+          <button onClick={() => void copy("blink")} style={ghostButtonStyle}>{copied === "blink" ? "COPIED" : "COPY FUNDING BLINK"}</button>
+        </div>
+      </>}
+    </InfoCard>
   );
 }
 

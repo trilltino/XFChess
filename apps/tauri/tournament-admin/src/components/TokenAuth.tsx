@@ -1,11 +1,26 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useAuth } from "../hooks/useAuth";
 import { ENV_IDS, envById, type EnvId } from "../config/environments";
 import { savedUsername } from "../services/adminLogin";
+import { localServerRunning } from "../services/localServer";
 
 export default function TokenAuth() {
   const { login, lastError } = useAuth();
-  const [env, setEnv] = useState<EnvId>(() => localStorage.getItem("admin_last_env") === "production" ? "production" : "local");
+  // The live server unless a server on this PC answers and was the last one used.
+  const [env, setEnv] = useState<EnvId>("production");
+  const [localAvailable, setLocalAvailable] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    void localServerRunning().then((running) => {
+      if (cancelled) return;
+      setLocalAvailable(running);
+      if (running && localStorage.getItem("admin_last_env") === "local") setEnv("local");
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const choices = ENV_IDS.filter((id) => id === "production" || localAvailable);
   const [username, setUsername] = useState(savedUsername);
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -16,7 +31,7 @@ export default function TokenAuth() {
   const cfg = envById(env);
   const fallback = cfg.isProduction
     ? "Could not sign in. Is the tunnel up? Check the 'tunnel' SSH user and key."
-    : "Could not sign in. Is the backend running on 127.0.0.1:8090?";
+    : "Could not sign in. Is the server on this PC still running (127.0.0.1:8090)?";
   const message = failed ? lastError || fallback : error;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -46,7 +61,7 @@ export default function TokenAuth() {
 
         {/* Environment selector */}
         <div style={{ display: "flex", gap: "10px", marginBottom: "1.25rem" }}>
-          {ENV_IDS.map((id) => {
+          {choices.map((id) => {
             const active = env === id;
             const prod = id === "production";
             return (

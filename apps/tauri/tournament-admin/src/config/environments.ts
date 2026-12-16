@@ -1,5 +1,7 @@
-// LOCAL uses the local backend. PRODUCTION reaches the private admin API
-// through an SSH forward to backend loopback; nginx blocks public admin routes.
+// PRODUCTION is the live server, reached through an SSH forward to its loopback because
+// nginx blocks public admin routes. Its Solana network (devnet today) is whatever the
+// server runs on; the banner shows it. LOCAL is a server on this PC, offered only while
+// one answers (see services/localServer.ts).
 //
 // The production VPS host and SSH key are built in, so nobody types them to sign in.
 // A build can point elsewhere with VITE_XFCHESS_VPS_HOST / VITE_XFCHESS_SSH_KEY
@@ -67,7 +69,7 @@ export function envById(id: EnvId, ops: OpsConfig = getOpsConfig()): EnvConfig {
   }
   return {
     id,
-    label: "PRODUCTION",
+    label: "LIVE SERVER",
     backendUrl: "http://127.0.0.1:8091",
     isProduction: true,
     tunnel: {
@@ -81,7 +83,25 @@ export function envById(id: EnvId, ops: OpsConfig = getOpsConfig()): EnvConfig {
   };
 }
 
-export const ENV_IDS: EnvId[] = ["local", "production"];
+export const ENV_IDS: EnvId[] = ["production", "local"];
+
+/** Banner text for the Solana network a server reports, and whether its money is real. */
+export function networkBadge(cluster: string | undefined): { text: string; realMoney: boolean } | null {
+  switch (cluster) {
+    case undefined:
+    case "":
+      return null;
+    case "mainnet":
+      return { text: "MAINNET · REAL MONEY", realMoney: true };
+    case "devnet":
+    case "testnet":
+    case "localnet":
+      return { text: `${cluster.toUpperCase()} · PLAY MONEY`, realMoney: false };
+    default:
+      // The server does not say which network it is on: treat it as real money.
+      return { text: "UNKNOWN NETWORK · CHECK BEFORE MOVING MONEY", realMoney: true };
+  }
+}
 
 /** The ops console's SSH login: restricted deploy user, sudo limited to systemctl. */
 export function opsSsh(ops: OpsConfig = getOpsConfig()) {

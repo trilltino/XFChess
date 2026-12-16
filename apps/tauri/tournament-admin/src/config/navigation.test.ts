@@ -1,0 +1,66 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { NAV_GROUPS, initials, loadCollapsedGroups, navEntryFor, pageTitle, toggleGroup, type Page } from './navigation';
+
+const store = new Map<string, string>();
+beforeEach(() => {
+  store.clear();
+  (globalThis as any).localStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => void store.set(k, v),
+    removeItem: (k: string) => void store.delete(k),
+  };
+});
+
+describe('collapsible groups', () => {
+  it('folds and unfolds a group and remembers it', () => {
+    const folded = toggleGroup([], 'GAMES');
+    expect(folded).toEqual(['GAMES']);
+    expect(loadCollapsedGroups()).toEqual(['GAMES']);
+    expect(toggleGroup(folded, 'GAMES')).toEqual([]);
+    expect(loadCollapsedGroups()).toEqual([]);
+  });
+
+  it('ignores saved names that are no longer groups, and bad data', () => {
+    store.set('admin_nav_collapsed_groups', JSON.stringify(['GAMES', 'OLD', 3]));
+    expect(loadCollapsedGroups()).toEqual(['GAMES']);
+    store.set('admin_nav_collapsed_groups', '{not json');
+    expect(loadCollapsedGroups()).toEqual([]);
+  });
+});
+
+describe('sidebar', () => {
+  it('lists every page once, in six groups', () => {
+    const ids = NAV_GROUPS.flatMap((group) => group.items.map((item) => item.id));
+    expect(NAV_GROUPS.map((group) => group.title)).toEqual(['OVERVIEW', 'EVENTS', 'GAMES', 'PLAYERS', 'MONEY', 'SYSTEM']);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toHaveLength(11);
+  });
+
+  it('keeps creating and opening a tournament under Tournaments', () => {
+    expect(navEntryFor('create')).toBe('tournaments');
+    expect(navEntryFor('detail')).toBe('tournaments');
+    expect(navEntryFor('treasury')).toBe('treasury');
+  });
+});
+
+describe('pageTitle', () => {
+  it('uses the sidebar name, so a page has one name', () => {
+    for (const group of NAV_GROUPS) {
+      for (const item of group.items) expect(pageTitle(item.id)).toBe(item.label);
+    }
+  });
+
+  it('names the pages opened from Tournaments', () => {
+    expect(pageTitle('create')).toBe('New tournament');
+    expect(pageTitle('detail')).toBe('Tournament');
+    expect(pageTitle('nowhere' as Page)).toBe('Dashboard');
+  });
+});
+
+describe('initials', () => {
+  it('takes up to two words and skips symbols', () => {
+    expect(initials('Disputes & Bans')).toBe('DB');
+    expect(initials('Transaction Debugger')).toBe('TD');
+    expect(initials('Dashboard')).toBe('D');
+  });
+});

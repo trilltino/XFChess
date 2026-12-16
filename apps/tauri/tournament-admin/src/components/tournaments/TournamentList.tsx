@@ -31,6 +31,9 @@ export default function TournamentList({ onTournamentSelect }: TournamentListPro
     return () => { mounted.current = false; };
   }, []);
 
+  // Keep the list current: the scheduler starts, completes and cancels events on its own.
+  useEffect(() => startPolling(async () => { await loadTournaments(true); }, 30000, false), []);
+
   useEffect(() => {
     const pendingIds = Object.entries(cancellations).filter(([, status]) => cancellationState(status).pending).map(([id]) => Number(id));
     if (!pendingIds.length) return;
@@ -40,16 +43,20 @@ export default function TournamentList({ onTournamentSelect }: TournamentListPro
         if (!active()) return;
         if (!r.ok) { setLoadError("Could not refresh cancellation operations. Retry to refresh the list."); continue; }
         const latest = [...(r.data?.operations ?? [])].sort((a, b) => b.created_at - a.created_at)[0];
-        if (latest) setCancellations(p => ({ ...p, [id]: latest.status }));
+        if (!latest) continue;
+        setCancellations(p => ({ ...p, [id]: latest.status }));
+        // Finished: reload, so the row shows the tournament's new status.
+        if (!cancellationState(latest.status).pending) await loadTournaments(true);
       }
     }, 10000, false);
   }, [cancellations]);
 
-  const loadTournaments = async () => {
+  /** quiet: a background refresh, which keeps the list on screen while it loads. */
+  const loadTournaments = async (quiet = false) => {
     if (loadingList.current) return;
     loadingList.current = true;
     try {
-      setLoading(true);
+      if (!quiet) setLoading(true);
       setLoadError(null);
       const response = await apiClient.getTournaments();
       if (!mounted.current) return;
@@ -68,10 +75,10 @@ export default function TournamentList({ onTournamentSelect }: TournamentListPro
         }
         setCancellations(statuses);
       } else {
-        setLoadError("Failed to load tournaments. Retry to refresh the list.");
+        if (!quiet) setLoadError("Failed to load tournaments. Retry to refresh the list.");
       }
     } catch (err) {
-      if (mounted.current) setLoadError("Network error loading tournaments.");
+      if (mounted.current && !quiet) setLoadError("Network error loading tournaments.");
     } finally {
       loadingList.current = false;
       if (mounted.current) setLoading(false);
@@ -112,7 +119,7 @@ export default function TournamentList({ onTournamentSelect }: TournamentListPro
       const r = await apiClient.cancelTournament(tournament.tournament_id);
       if (r.ok && r.data) {
         setCancellations(p => ({ ...p, [tournament.tournament_id]: r.data!.status }));
-        if (r.data.status === "resolved") await loadTournaments();
+        if (!cancellationState(r.data.status).pending) await loadTournaments(true);
       } else setLoadError(`Cancellation request failed: ${r.error?.message || "Unknown error"}`);
     } catch { setLoadError("Cancellation response unavailable. Check tournament operations before retrying."); }
     finally { setCancellingId(null); }
@@ -143,7 +150,7 @@ export default function TournamentList({ onTournamentSelect }: TournamentListPro
     }
   };
 
-  if (loadError) return <div role="alert">{loadError} <button onClick={loadTournaments}>Retry</button></div>;
+  if (loadError) return <div role="alert">{loadError} <button onClick={() => loadTournaments()}>Retry</button></div>;
   if (loading) {
     return (
       <div style={{
@@ -212,7 +219,7 @@ export default function TournamentList({ onTournamentSelect }: TournamentListPro
         </select>
 
         <button
-          onClick={loadTournaments}
+          onClick={() => loadTournaments()}
           className="primary"
           style={{
             padding: "0.85rem 2rem",

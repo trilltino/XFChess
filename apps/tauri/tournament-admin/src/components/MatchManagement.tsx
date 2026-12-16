@@ -40,7 +40,7 @@ export default function MatchManagement() {
     <div style={{ padding: "1.5rem" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "2rem" }}>
         <div>
-          <h1 style={{ margin: 0, color: "white", fontSize: "1.5rem" }}>LIVE <span style={{ color: "var(--primary)" }}>MATCHES</span></h1>
+          <h1 style={{ margin: 0, color: "white", fontSize: "1.5rem" }}>LIVE <span style={{ color: "var(--primary)" }}>GAMES</span></h1>
           <p style={{ color: "var(--text-dim)", margin: "0.25rem 0 0 0" }}>Real-time monitoring of active game sessions</p>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: "1rem" }}>

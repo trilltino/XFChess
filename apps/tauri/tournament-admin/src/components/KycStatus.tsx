@@ -52,7 +52,7 @@ export default function KycStatus() {
         backdropFilter: "blur(20px)",
         boxShadow: "0 20px 60px rgba(0,0,0,0.4)"
       }}>
-        <h1 style={{ margin: "0 0 0.5rem 0", fontSize: "2rem", color: "white" }}>KYC <span style={{ color: "var(--primary)" }}>CLEARANCE</span></h1>
+        <h1 style={{ margin: "0 0 0.5rem 0", fontSize: "2rem", color: "white" }}>IDENTITY <span style={{ color: "var(--primary)" }}>(KYC)</span></h1>
         <p style={{ color: "var(--text-dim)", marginBottom: "2rem" }}>Verify player identities and manage on-chain KYC status</p>
 
         <form onSubmit={checkStatus} style={{ display: "flex", gap: "1rem", marginBottom: "2rem" }}>
