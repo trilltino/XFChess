@@ -335,7 +335,7 @@ mod tests {
         );
     }
 
-    /// The node key is process-global, so tests that set it take turns.
+    /// The node key is process-global, so tests that set it or rely on it take turns.
     static NODE_KEY_TESTS: Mutex<()> = Mutex::new(());
 
     /// Issued at t=1000 for the key `[7; 32]`. Ed25519 is deterministic, so this is exact.
@@ -386,6 +386,9 @@ mod tests {
     #[test]
     fn pool_reuses_connections_and_replaces_auth_on_login_and_logout(
     ) -> Result<(), Box<dyn std::error::Error>> {
+        // The node key is part of every request's headers: a node-key test changing it
+        // mid-run would rebuild the pool and open a connection this fixture never accepts.
+        let _turn = NODE_KEY_TESTS.lock();
         let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
         let url = format!("http://{}", listener.local_addr()?);
         let server = std::thread::spawn(

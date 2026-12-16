@@ -288,12 +288,13 @@ if [[ ${*: -1} == */health ]]; then printf '{"status":"ok","git_sha":"%s"}' "$sh
         incoming = self.root / "incoming" / release
         incoming.mkdir(parents=True)
         src = self.fixture / release
-        shutil.copytree(OPS, src / "ops")
+        # Releases unpack the repository tree, so the scripts live under infra/ops.
+        shutil.copytree(OPS, src / "infra/ops")
         if broken:
             with (src / "infra/ops/nginx/nginx.conf").open("a") as config:
                 config.write("\nbroken\n")
         with tarfile.open(incoming / "source.tar.gz", "w:gz") as archive:
-            archive.add(src / "ops", arcname="ops")
+            archive.add(src / "infra", arcname="infra")
         web = self.fixture / f"web-{release}"
         web.mkdir()
         (web / "index.html").write_text(sha)
@@ -325,11 +326,11 @@ if [[ ${*: -1} == */health ]]; then printf '{"status":"ok","git_sha":"%s"}' "$sh
 
     def test_legacy_rollback_keeps_recovery_tools_and_preserves_old_ops(self):
         (self.root / "ops").mkdir()
-        (self.root / "infra/ops/old-script").write_text("operator tooling")
+        (self.root / "ops/old-script").write_text("operator tooling")
         first = self.deploy("a" * 40)
         run("bash", str(OPS / "scripts/rollback.sh"), env=self.env)
         self.assertEqual((self.root / "web/index.html").read_text(), "legacy website")
-        self.assertTrue((self.root / "infra/ops/backup/restore-db.sh").is_file())
+        self.assertTrue((self.root / "ops/backup/restore-db.sh").is_file())
         self.assertEqual((self.root / f"ops.before-{first}/old-script").read_text(), "operator tooling")
 
     def test_release_lock_blocks_a_second_deployment(self):

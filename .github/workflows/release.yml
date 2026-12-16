@@ -428,6 +428,9 @@ jobs:
 
       - name: Install Android SDK + NDK
         uses: android-actions/setup-android@v3
+        with:
+          # The default also asks for 'tools', which Google's SDK no longer has.
+          packages: platform-tools
       - name: Install NDK r27c
         run: sdkmanager --install "ndk;27.2.12479018"
 

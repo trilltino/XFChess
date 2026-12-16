@@ -1,6 +1,6 @@
 # Ignored-test audit
 
-25 ignored tests. Owners below are component ownership roles; no individual assignment is implied. Fixtures must never be run by a blanket `--ignored` job. Live runs need explicit secrets and funding.
+26 ignored tests. Owners below are component ownership roles; no individual assignment is implied. Fixtures must never be run by a blanket `--ignored` job. Live runs need explicit secrets and funding.
 
 | Test | Reason / prerequisites | Owner | Disposition |
 |---|---|---|---|
@@ -28,4 +28,5 @@
 | `services/backend/tests/e2e_rpc_live.rs::fallback_url_is_independently_reachable` | hits a live RPC endpoint (Triton in prod/staging) — opt in with --ignored | backend maintainers | nightly-live |
 | `services/backend/tests/e2e_rpc_live.rs::init_profile_flow_flips_onchain_username_set` | hits a live RPC endpoint and spends real devnet SOL (airdrop) — opt in with --ignored | backend maintainers | nightly-live |
 | `services/backend/tests/e2e_rpc_live.rs::primary_rpc_reports_healthy` | hits a live RPC endpoint (Triton in prod/staging) — opt in with --ignored | backend maintainers | nightly-live |
+| `services/backend/tests/tournament_live.rs::bracket_swiss_and_cancelled_tournaments_run_to_the_payout` | live devnet: needs ~1 SOL and the tournament authority key; see the module doc | backend maintainers | nightly-live |
 | `services/backend/tests/wagered_settlement_live.rs::wallet_signed_resign_and_agreed_draw_pay_out_after_the_rollup` | live devnet: needs ~0.15 SOL; set XFCHESS_LIVE_FUNDER and pass --ignored | backend maintainers | nightly-live |

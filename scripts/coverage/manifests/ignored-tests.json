@@ -169,6 +169,13 @@
     "prerequisites": "hits a live RPC endpoint (Triton in prod/staging) — opt in with --ignored"
   },
   {
+    "id": "services/backend/tests/tournament_live.rs::bracket_swiss_and_cancelled_tournaments_run_to_the_payout",
+    "reason": "live devnet: needs ~1 SOL and the tournament authority key; see the module doc",
+    "owner": "backend maintainers",
+    "disposition": "nightly-live",
+    "prerequisites": "live devnet: needs ~1 SOL and the tournament authority key; see the module doc"
+  },
+  {
     "id": "services/backend/tests/wagered_settlement_live.rs::wallet_signed_resign_and_agreed_draw_pay_out_after_the_rollup",
     "reason": "live devnet: needs ~0.15 SOL; set XFCHESS_LIVE_FUNDER and pass --ignored",
     "owner": "backend maintainers",
