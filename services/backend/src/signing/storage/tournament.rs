@@ -280,6 +280,15 @@ pub struct TournamentRecord {
     /// A settled game is closed on-chain, so existence alone cannot say "done".
     #[serde(default)]
     pub provisioned_game_ids: Vec<u64>,
+    /// Mint of the sponsored USDC prize, when the tournament has one.
+    #[serde(default)]
+    pub usdc_mint: Option<String>,
+    /// The wallet allowed to fund that prize.
+    #[serde(default)]
+    pub usdc_sponsor: Option<String>,
+    /// The USDC prize the sponsor is asked to fund, in base units (6 decimals).
+    #[serde(default)]
+    pub usdc_prize_units: u64,
 }
 
 impl TournamentRecord {
@@ -1132,6 +1141,9 @@ impl Default for TournamentRecord {
             prize_release_approved: false,
             broadcast_delay_secs: 0,
             provisioned_game_ids: Vec::new(),
+            usdc_mint: None,
+            usdc_sponsor: None,
+            usdc_prize_units: 0,
         }
     }
 }

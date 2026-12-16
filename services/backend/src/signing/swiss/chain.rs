@@ -27,9 +27,9 @@ use crate::signing::storage::tournament::{
 
 use super::state::SwissStorageData;
 
-/// Anchor code for `GameErrorCode::BoardAlreadyRecorded` (6000 + variant index): the
-/// board landed on an earlier attempt whose confirmation was lost.
-const BOARD_ALREADY_RECORDED: &str = "custom program error: 0x17cf";
+/// `GameErrorCode::BoardAlreadyRecorded` as `sign_and_submit` reports it: the board
+/// landed on an earlier attempt whose confirmation was lost.
+const BOARD_ALREADY_RECORDED: &str = "Custom(6093)";
 
 /// Brings the on-chain tournament up to the store: record every decided board of
 /// the on-chain round, advance once all are in, and complete after the last round.
@@ -211,11 +211,7 @@ fn mirror_to_chain(
             );
             match sign_and_submit(&rpc, authority, &[ix]) {
                 Ok(_) => progress.recorded.push(key),
-                Err(e)
-                    if e.to_string()
-                        .to_lowercase()
-                        .contains(BOARD_ALREADY_RECORDED) =>
-                {
+                Err(e) if e.to_string().contains(BOARD_ALREADY_RECORDED) => {
                     progress.recorded.push(key)
                 }
                 Err(e) => {
@@ -273,6 +269,13 @@ fn mirror_to_chain(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_board_that_already_landed_is_recognised_by_the_programs_own_code() {
+        let code = u32::from(xfchess_game::errors::GameErrorCode::BoardAlreadyRecorded);
+        let error = solana_sdk::instruction::InstructionError::Custom(code);
+        assert_eq!(format!("{error:?}"), BOARD_ALREADY_RECORDED);
+    }
 
     #[test]
     fn every_scored_result_maps_to_a_chain_variant() {

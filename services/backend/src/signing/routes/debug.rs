@@ -46,6 +46,14 @@ pub struct RuntimeInfoResponse {
     pub git_sha: String,
 }
 
+/// The oldest client version each platform may use for wagered play, from `MIN_CLIENT_VERSIONS`.
+/// Store reviews delay phone releases, so an older app can still be installed after a backend
+/// change it cannot handle. A client below its platform's minimum keeps casual and offline play.
+#[derive(Serialize)]
+pub struct ClientPolicyResponse {
+    pub min_versions: std::collections::BTreeMap<String, String>,
+}
+
 #[derive(Serialize)]
 pub struct DebugTxResponse {
     pub signature: String,
@@ -78,23 +86,68 @@ pub async fn readiness_check(State(state): State<AppState>) -> impl IntoResponse
     }
 }
 
-pub async fn runtime_info(State(state): State<AppState>) -> impl IntoResponse {
-    let rpc_url = state.config.solana_rpc_url.to_ascii_lowercase();
-    let cluster = if rpc_url.contains("mainnet") {
+/// The Solana network a server runs on: `SOLANA_CLUSTER` when it names one, else read from
+/// the RPC URL. "custom" means neither says; the admin panel then warns before money moves.
+pub fn cluster_name(setting: Option<&str>, rpc_url: &str) -> &'static str {
+    match setting
+        .map(|value| value.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("mainnet" | "mainnet-beta") => return "mainnet",
+        Some("devnet") => return "devnet",
+        Some("testnet") => return "testnet",
+        Some("localnet") => return "localnet",
+        _ => {}
+    }
+    let rpc_url = rpc_url.to_ascii_lowercase();
+    if rpc_url.contains("mainnet") {
         "mainnet"
     } else if rpc_url.contains("devnet") {
         "devnet"
+    } else if rpc_url.contains("testnet") {
+        "testnet"
     } else if rpc_url.contains("localhost") || rpc_url.contains("127.0.0.1") {
         "localnet"
     } else {
         "custom"
-    };
+    }
+}
+
+pub async fn runtime_info(State(state): State<AppState>) -> impl IntoResponse {
+    let cluster = cluster_name(
+        std::env::var("SOLANA_CLUSTER").ok().as_deref(),
+        &state.config.solana_rpc_url,
+    );
 
     Json(RuntimeInfoResponse {
         environment: std::env::var("APP_ENV").unwrap_or_else(|_| "development".to_string()),
         cluster: cluster.to_string(),
         program_id: state.program_id.to_string(),
         git_sha: option_env!("GIT_SHA").unwrap_or("unknown").to_string(),
+    })
+}
+
+/// Parses `MIN_CLIENT_VERSIONS`, such as `android=0.2.0,windows=0.1.1`. Entries without a
+/// platform or a numeric `x.y.z` version are skipped, so a typo cannot block every client.
+pub fn parse_min_client_versions(raw: &str) -> std::collections::BTreeMap<String, String> {
+    raw.split(',')
+        .filter_map(|entry| {
+            let (platform, version) = entry.split_once('=')?;
+            let platform = platform.trim().to_ascii_lowercase();
+            let version = version.trim();
+            let numeric = version.split('.').count() == 3
+                && version
+                    .split('.')
+                    .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()));
+            (!platform.is_empty() && numeric).then(|| (platform, version.to_string()))
+        })
+        .collect()
+}
+
+pub async fn client_policy() -> impl IntoResponse {
+    let raw = std::env::var("MIN_CLIENT_VERSIONS").unwrap_or_default();
+    Json(ClientPolicyResponse {
+        min_versions: parse_min_client_versions(&raw),
     })
 }
 
@@ -266,6 +319,7 @@ pub fn debug_routes() -> Router<AppState> {
         .route("/health", get(health_check))
         .route("/readyz", get(readiness_check))
         .route("/api/runtime-info", get(runtime_info))
+        .route("/api/client/policy", get(client_policy))
         .route("/health/detailed", get(detailed_health_check))
         .route("/api/debug/tx/{signature}", get(debug_transaction_endpoint))
 }
@@ -426,6 +480,35 @@ async fn check_memory() -> (Option<String>, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn min_client_versions_keep_only_well_formed_entries() {
+        let parsed = parse_min_client_versions(
+            " Android=0.2.0 , windows=1.0, linux=0.1.x,=1.2.3,macos=0.3.1",
+        );
+        assert_eq!(parsed.get("android").map(String::as_str), Some("0.2.0"));
+        assert_eq!(parsed.get("macos").map(String::as_str), Some("0.3.1"));
+        assert_eq!(parsed.len(), 2, "{parsed:?}");
+        assert!(parse_min_client_versions("").is_empty());
+    }
+
+    #[test]
+    fn the_network_comes_from_the_setting_then_the_rpc_url() {
+        assert_eq!(
+            cluster_name(Some("Mainnet-Beta"), "https://x.devnet.y"),
+            "mainnet"
+        );
+        assert_eq!(
+            cluster_name(Some("devnet"), "https://rpc.example"),
+            "devnet"
+        );
+        assert_eq!(
+            cluster_name(None, "https://api.devnet.solana.com"),
+            "devnet"
+        );
+        assert_eq!(cluster_name(Some(""), "https://x.mainnet.y"), "mainnet");
+        assert_eq!(cluster_name(None, "https://rpc.example/token"), "custom");
+    }
 
     #[tokio::test]
     async fn test_health_check() {

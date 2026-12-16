@@ -3,10 +3,13 @@
 //!   cargo run -p backend --bin admin_password -- <name>
 //!
 //! Asks for the password twice without showing it, then prints a line for the backend's `.env`.
+//! A password piped in (`... | admin_password <name>`) is read once from stdin instead, so a
+//! script can set one without a terminal; nothing is echoed either way.
 //! Several accounts share one value, separated by `;`. Restart the backend after changing it;
 //! a changed password ends that account's open sessions.
 
 use anyhow::{bail, Context as _};
+use std::io::{BufRead as _, IsTerminal as _};
 use backend::infrastructure::admin_session::{hash_password, valid_name};
 
 const MIN_PASSWORD_CHARS: usize = 12;
@@ -20,13 +23,23 @@ fn main() -> anyhow::Result<()> {
         bail!("an admin name is 1-32 letters, digits, '_', '-' or '.'");
     }
 
-    let term = console::Term::stderr();
-    term.write_str("Password: ")?;
-    let password = term.read_secure_line()?;
-    term.write_str("Repeat it: ")?;
-    if term.read_secure_line()? != password {
-        bail!("the two passwords are different");
-    }
+    let password = if std::io::stdin().is_terminal() {
+        let term = console::Term::stderr();
+        term.write_str("Password: ")?;
+        let password = term.read_secure_line()?;
+        term.write_str("Repeat it: ")?;
+        if term.read_secure_line()? != password {
+            bail!("the two passwords are different");
+        }
+        password
+    } else {
+        let mut line = String::new();
+        std::io::stdin()
+            .lock()
+            .read_line(&mut line)
+            .context("read the password from stdin")?;
+        line.trim_end_matches(['\r', '\n']).to_string()
+    };
     if password.chars().count() < MIN_PASSWORD_CHARS {
         bail!("use at least {MIN_PASSWORD_CHARS} characters");
     }

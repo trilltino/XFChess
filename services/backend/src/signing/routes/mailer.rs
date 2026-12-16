@@ -159,7 +159,7 @@ fn append_jsonl(file: &str, value: &impl Serialize) {
     }
 }
 
-fn valid_email(email: &str) -> bool {
+pub(crate) fn valid_email(email: &str) -> bool {
     let e = email.trim();
     e.len() >= 3
         && e.len() <= 254

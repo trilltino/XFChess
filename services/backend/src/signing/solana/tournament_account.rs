@@ -1,8 +1,10 @@
-//! Minimal reader for the on-chain `Tournament` account: just the fields the Swiss
-//! chain reconciler needs (`status`, `current_round`, `total_rounds`).
+//! Minimal reader for the on-chain `Tournament` account: just the fields the
+//! scheduler, the chain mirrors and the prize distributor need.
 
+pub const TOURNAMENT_STATUS_REGISTRATION: u8 = 0;
 pub const TOURNAMENT_STATUS_ACTIVE: u8 = 1;
 pub const TOURNAMENT_STATUS_COMPLETED: u8 = 2;
+pub const TOURNAMENT_STATUS_CLOSED: u8 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SwissChainProgress {
@@ -48,6 +50,20 @@ impl<'a> Cursor<'a> {
         Ok(u16::from_le_bytes(bytes))
     }
 
+    fn u32(&mut self) -> Result<u32, String> {
+        let bytes: [u8; 4] = self.take(4)?.try_into().map_err(|_| "short u32")?;
+        Ok(u32::from_le_bytes(bytes))
+    }
+
+    fn u64(&mut self) -> Result<u64, String> {
+        let bytes: [u8; 8] = self.take(8)?.try_into().map_err(|_| "short u64")?;
+        Ok(u64::from_le_bytes(bytes))
+    }
+
+    fn pubkey(&mut self) -> Result<solana_sdk::pubkey::Pubkey, String> {
+        solana_sdk::pubkey::Pubkey::try_from(self.take(32)?).map_err(|e| format!("bad pubkey: {e}"))
+    }
+
     fn option_pubkey(&mut self) -> Result<Option<solana_sdk::pubkey::Pubkey>, String> {
         match self.u8()? {
             0 => Ok(None),
@@ -69,15 +85,49 @@ impl<'a> Cursor<'a> {
     }
 }
 
-pub fn parse_swiss_progress(data: &[u8]) -> Result<SwissChainProgress, String> {
-    let mut c = Cursor { data, at: 0 };
+/// Reads up to and including `Tournament.status`.
+fn read_status(c: &mut Cursor<'_>) -> Result<u8, String> {
     c.take(8)?; // Anchor discriminator
     c.take(8)?; // tournament_id
     c.take(32)?; // authority
     c.skip_string()?; // name
     c.take(8 * 3)?; // entry_fee, platform_fee, prize_pool
     c.take(2 * 3)?; // max_players, player_count, num_registered_players
-    let status = c.u8()?;
+    c.u8()
+}
+
+fn fetch_tournament_data(
+    rpc: &solana_client::rpc_client::RpcClient,
+    program_id: &solana_sdk::pubkey::Pubkey,
+    tournament_id: u64,
+) -> Result<Vec<u8>, String> {
+    let pda = solana_sdk::pubkey::Pubkey::find_program_address(
+        &[super::TOURNAMENT_SEED, &tournament_id.to_le_bytes()],
+        program_id,
+    )
+    .0;
+    let account = rpc
+        .get_account(&pda)
+        .map_err(|e| format!("fetch tournament {tournament_id}: {e}"))?;
+    if account.owner != *program_id {
+        return Err(format!("tournament {tournament_id} has the wrong owner"));
+    }
+    Ok(account.data)
+}
+
+/// The on-chain `Tournament.status` of either format.
+pub fn fetch_tournament_status(
+    rpc: &solana_client::rpc_client::RpcClient,
+    program_id: &solana_sdk::pubkey::Pubkey,
+    tournament_id: u64,
+) -> Result<u8, String> {
+    let data = fetch_tournament_data(rpc, program_id, tournament_id)?;
+    read_status(&mut Cursor { data: &data, at: 0 })
+}
+
+pub fn parse_swiss_progress(data: &[u8]) -> Result<SwissChainProgress, String> {
+    let mut c = Cursor { data, at: 0 };
+    let status = read_status(&mut c)?;
     c.skip_option(8)?; // start_time
     c.skip_option(8)?; // end_time
     c.take(8)?; // fees_advanced
@@ -101,13 +151,31 @@ pub fn parse_swiss_progress(data: &[u8]) -> Result<SwissChainProgress, String> {
 /// The prize fields of an on-chain `Tournament`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrizeLedger {
+    pub authority: solana_sdk::pubkey::Pubkey,
+    pub prize_pool: u64,
+    pub num_registered_players: u16,
     pub status: u8,
     pub places: [Option<solana_sdk::pubkey::Pubkey>; 10],
     pub prize_shares: [u16; 10],
     pub prizes_claimed: u16,
+    pub usdc_prize_mint: Option<solana_sdk::pubkey::Pubkey>,
+    pub usdc_prize_pool: u64,
+    pub usdc_prize_funded: bool,
+    pub usdc_prize_sponsor: Option<solana_sdk::pubkey::Pubkey>,
 }
 
 impl PrizeLedger {
+    /// Who a cancelled or unawarded USDC prize goes back to: the wallet that
+    /// funded it, or the authority for a prize funded before sponsors were recorded.
+    pub fn usdc_refund_recipient(&self) -> solana_sdk::pubkey::Pubkey {
+        self.usdc_prize_sponsor.unwrap_or(self.authority)
+    }
+
+    /// Whether this tournament pays a USDC prize that is sitting in escrow.
+    pub fn has_funded_usdc_prize(&self) -> bool {
+        self.usdc_prize_mint.is_some() && self.usdc_prize_funded && self.usdc_prize_pool > 0
+    }
+
     /// The wallets `distribute_tournament_prizes` requires, in place order:
     /// every placed, funded place not yet claimed. The program rejects any
     /// other list, so a place cannot be skipped or added.
@@ -128,10 +196,12 @@ pub fn parse_prize_ledger(data: &[u8]) -> Result<PrizeLedger, String> {
     let mut c = Cursor { data, at: 0 };
     c.take(8)?; // Anchor discriminator
     c.take(8)?; // tournament_id
-    c.take(32)?; // authority
+    let authority = c.pubkey()?;
     c.skip_string()?; // name
-    c.take(8 * 3)?; // entry_fee, platform_fee, prize_pool
-    c.take(2 * 3)?; // max_players, player_count, num_registered_players
+    c.take(8 * 2)?; // entry_fee, platform_fee
+    let prize_pool = c.u64()?;
+    c.take(2 * 2)?; // max_players, player_count
+    let num_registered_players = c.u16()?;
     let status = c.u8()?;
     c.skip_option(8)?; // start_time
     c.skip_option(8)?; // end_time
@@ -159,11 +229,24 @@ pub fn parse_prize_ledger(data: &[u8]) -> Result<PrizeLedger, String> {
     c.skip_option(8)?; // completed_at
     c.take(1)?; // bump
     let prizes_claimed = c.u16()?;
+    c.take(8)?; // platform_fee_pool
+    let usdc_prize_mint = c.option_pubkey()?;
+    let usdc_prize_pool = c.u64()?;
+    let usdc_prize_funded = c.u8()? != 0;
+    c.take(32)?; // host_treasury
+    let usdc_prize_sponsor = c.option_pubkey()?;
     Ok(PrizeLedger {
+        authority,
+        prize_pool,
+        num_registered_players,
         status,
         places,
         prize_shares,
         prizes_claimed,
+        usdc_prize_mint,
+        usdc_prize_pool,
+        usdc_prize_funded,
+        usdc_prize_sponsor,
     })
 }
 
@@ -172,18 +255,87 @@ pub fn fetch_prize_ledger(
     program_id: &solana_sdk::pubkey::Pubkey,
     tournament_id: u64,
 ) -> Result<PrizeLedger, String> {
-    let pda = solana_sdk::pubkey::Pubkey::find_program_address(
-        &[super::TOURNAMENT_SEED, &tournament_id.to_le_bytes()],
+    parse_prize_ledger(&fetch_tournament_data(rpc, program_id, tournament_id)?)
+}
+
+/// One wallet on a tournament's on-chain roster, with the rating the program
+/// recorded for it at registration (display scale, read from its profile).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RegisteredPlayer {
+    pub wallet: solana_sdk::pubkey::Pubkey,
+    pub elo: u32,
+}
+
+/// Most wallets one `TournamentPlayersShard` holds (`SHARD_CAPACITY` in the program).
+const SHARD_CAPACITY: usize = 64;
+
+/// Reads the players of one `TournamentPlayersShard`, in registration order.
+pub fn parse_players_shard(data: &[u8]) -> Result<Vec<RegisteredPlayer>, String> {
+    let mut c = Cursor { data, at: 0 };
+    c.take(8)?; // Anchor discriminator
+    c.take(8)?; // tournament_id
+    c.take(1)?; // shard_id
+    let count = c.u32()? as usize;
+    if count > SHARD_CAPACITY {
+        return Err(format!("shard lists {count} players, over its capacity"));
+    }
+    let wallets = (0..count)
+        .map(|_| c.pubkey())
+        .collect::<Result<Vec<_>, _>>()?;
+    let elo_count = c.u32()? as usize;
+    if elo_count != count {
+        return Err(format!(
+            "shard lists {count} players but {elo_count} ratings"
+        ));
+    }
+    wallets
+        .into_iter()
+        .map(|wallet| {
+            Ok(RegisteredPlayer {
+                wallet,
+                elo: c.u32()?,
+            })
+        })
+        .collect()
+}
+
+/// The PDA of a tournament's roster shard `shard`.
+pub fn players_shard_pda(
+    program_id: &solana_sdk::pubkey::Pubkey,
+    tournament_id: u64,
+    shard: u8,
+) -> solana_sdk::pubkey::Pubkey {
+    solana_sdk::pubkey::Pubkey::find_program_address(
+        &[b"tourney_players", &[shard], &tournament_id.to_le_bytes()],
         program_id,
     )
-    .0;
-    let account = rpc
-        .get_account(&pda)
-        .map_err(|e| format!("fetch tournament {tournament_id}: {e}"))?;
-    if account.owner != *program_id {
-        return Err(format!("tournament {tournament_id} has the wrong owner"));
+    .0
+}
+
+/// Every wallet registered on-chain for a tournament: the source of truth for who
+/// signed up, whichever client sent the registration.
+pub fn fetch_registered_players(
+    rpc: &solana_client::rpc_client::RpcClient,
+    program_id: &solana_sdk::pubkey::Pubkey,
+    tournament_id: u64,
+    max_players: u16,
+) -> Result<Vec<RegisteredPlayer>, String> {
+    let shards: Vec<_> = (0..super::required_shards(max_players))
+        .map(|shard| players_shard_pda(program_id, tournament_id, shard))
+        .collect();
+    let accounts = rpc
+        .get_multiple_accounts(&shards)
+        .map_err(|e| super::redact_urls_in(&e.to_string()))?;
+    let mut players = Vec::new();
+    for (pda, account) in shards.iter().zip(accounts) {
+        let account =
+            account.ok_or_else(|| format!("roster shard {pda} of {tournament_id} is missing"))?;
+        if account.owner != *program_id {
+            return Err(format!("roster shard {pda} is not owned by the program"));
+        }
+        players.extend(parse_players_shard(&account.data)?);
     }
-    parse_prize_ledger(&account.data)
+    Ok(players)
 }
 
 pub fn fetch_swiss_progress(
@@ -191,18 +343,7 @@ pub fn fetch_swiss_progress(
     program_id: &solana_sdk::pubkey::Pubkey,
     tournament_id: u64,
 ) -> Result<SwissChainProgress, String> {
-    let pda = solana_sdk::pubkey::Pubkey::find_program_address(
-        &[super::TOURNAMENT_SEED, &tournament_id.to_le_bytes()],
-        program_id,
-    )
-    .0;
-    let account = rpc
-        .get_account(&pda)
-        .map_err(|e| format!("fetch tournament {tournament_id}: {e}"))?;
-    if account.owner != *program_id {
-        return Err(format!("tournament {tournament_id} has the wrong owner"));
-    }
-    parse_swiss_progress(&account.data)
+    parse_swiss_progress(&fetch_tournament_data(rpc, program_id, tournament_id)?)
 }
 
 /// On-chain `MatchStatus::Completed`.
@@ -249,13 +390,13 @@ pub fn parse_bracket_match(data: &[u8]) -> Result<BracketMatchOnChain, String> {
     })
 }
 
-pub fn fetch_bracket_match(
-    rpc: &solana_client::rpc_client::RpcClient,
+/// The account of match `match_index`.
+pub fn match_pda(
     program_id: &solana_sdk::pubkey::Pubkey,
     tournament_id: u64,
     match_index: u16,
-) -> Result<BracketMatchOnChain, String> {
-    let pda = solana_sdk::pubkey::Pubkey::find_program_address(
+) -> solana_sdk::pubkey::Pubkey {
+    solana_sdk::pubkey::Pubkey::find_program_address(
         &[
             super::instructions::TOURNAMENT_MATCH_SEED,
             &tournament_id.to_le_bytes(),
@@ -263,7 +404,16 @@ pub fn fetch_bracket_match(
         ],
         program_id,
     )
-    .0;
+    .0
+}
+
+pub fn fetch_bracket_match(
+    rpc: &solana_client::rpc_client::RpcClient,
+    program_id: &solana_sdk::pubkey::Pubkey,
+    tournament_id: u64,
+    match_index: u16,
+) -> Result<BracketMatchOnChain, String> {
+    let pda = match_pda(program_id, tournament_id, match_index);
     let account = rpc
         .get_account(&pda)
         .map_err(|e| format!("fetch match {match_index} of tournament {tournament_id}: {e}"))?;
@@ -277,6 +427,7 @@ pub fn fetch_bracket_match(
 mod tests {
     use super::*;
     use anyhow::Context as _;
+    use solana_sdk::pubkey::Pubkey;
 
     #[test]
     fn reads_bracket_match_seats_winner_and_status() -> anyhow::Result<()> {
@@ -402,7 +553,7 @@ mod tests {
             usdc_prize_pool: 0,
             usdc_prize_funded: false,
             host_treasury: Pubkey::new_unique(),
-            prize_token_mint: None,
+            usdc_prize_sponsor: None,
             payout_type: PayoutType::LumpSum,
             vesting_params: Some(VestingParams {
                 start_time: 0,
@@ -425,6 +576,11 @@ mod tests {
         assert_eq!(ledger.status, TOURNAMENT_STATUS_COMPLETED);
         assert_eq!(ledger.prize_shares, tournament.prize_shares);
         assert_eq!(ledger.prizes_claimed, 0b10);
+        assert_eq!(ledger.authority, tournament.authority);
+        assert_eq!(ledger.prize_pool, 3);
+        assert_eq!(ledger.num_registered_players, 4);
+        assert_eq!(ledger.usdc_prize_mint, None);
+        assert_eq!(ledger.usdc_refund_recipient(), tournament.authority);
         // Fourth place is placed but unfunded; second has claimed already.
         assert_eq!(ledger.unpaid_wallets(), vec![players[0], players[2]]);
         Ok(())
@@ -434,5 +590,61 @@ mod tests {
     fn rejects_truncated_accounts() {
         let data = account("x", 1, None, 0, 3);
         assert!(parse_swiss_progress(&data[..60]).is_err());
+    }
+
+    fn shard(players: &[(Pubkey, u32)]) -> Vec<u8> {
+        let mut data = vec![0u8; 8]; // discriminator
+        data.extend_from_slice(&7u64.to_le_bytes());
+        data.push(0);
+        data.extend_from_slice(&(players.len() as u32).to_le_bytes());
+        for (wallet, _) in players {
+            data.extend_from_slice(wallet.as_ref());
+        }
+        data.extend_from_slice(&(players.len() as u32).to_le_bytes());
+        for (_, elo) in players {
+            data.extend_from_slice(&elo.to_le_bytes());
+        }
+        data.extend_from_slice(&0u32.to_le_bytes()); // swiss_standings
+        data.resize(data.len() + 64, 0); // the account's unused tail
+        data
+    }
+
+    #[test]
+    fn reads_roster_shard_wallets_with_their_ratings() -> anyhow::Result<()> {
+        let (a, b) = (Pubkey::new_unique(), Pubkey::new_unique());
+        let players =
+            parse_players_shard(&shard(&[(a, 1510), (b, 1200)])).map_err(anyhow::Error::msg)?;
+        assert_eq!(
+            players,
+            vec![
+                RegisteredPlayer {
+                    wallet: a,
+                    elo: 1510
+                },
+                RegisteredPlayer {
+                    wallet: b,
+                    elo: 1200
+                },
+            ]
+        );
+        assert!(parse_players_shard(&shard(&[]))
+            .map_err(anyhow::Error::msg)?
+            .is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_inconsistent_roster_shards() {
+        let a = Pubkey::new_unique();
+        let mut mismatched = shard(&[(a, 1500)]);
+        // The rating count sits after the one wallet; claim two ratings for one wallet.
+        let at = 8 + 8 + 1 + 4 + 32;
+        mismatched[at..at + 4].copy_from_slice(&2u32.to_le_bytes());
+        assert!(parse_players_shard(&mismatched).is_err());
+
+        let mut oversized = shard(&[]);
+        oversized[17..21].copy_from_slice(&65u32.to_le_bytes());
+        assert!(parse_players_shard(&oversized).is_err());
+        assert!(parse_players_shard(&shard(&[(a, 1500)])[..40]).is_err());
     }
 }

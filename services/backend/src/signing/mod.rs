@@ -73,7 +73,6 @@ pub struct AppState {
     pub swiss_service: Arc<SwissService>,
     pub elimination_service: EliminationService,
     pub tournament_gossip: Arc<TournamentGossipService>,
-    pub tournament_fee_recipient: Pubkey,
     pub usdc_mint_pubkey: Pubkey,
     pub rate_cache: crate::signing::routes::rates::RateCache,
     pub tournament_trigger: Option<tokio::sync::mpsc::Sender<TournamentTrigger>>,
@@ -224,7 +223,6 @@ impl AppState {
             None,
         ));
 
-        let tournament_fee_recipient = Pubkey::from_str(&config.tournament_fee_recipient)?;
         let usdc_mint_pubkey = Pubkey::from_str(&config.usdc_mint_pubkey)?;
 
         // Refresh fee exchange rates in the background so payment requests do not wait on external feeds.
@@ -267,7 +265,6 @@ impl AppState {
             swiss_service,
             elimination_service,
             tournament_gossip,
-            tournament_fee_recipient,
             usdc_mint_pubkey,
             rate_cache,
             tournament_trigger: None,

@@ -37,6 +37,8 @@ pub struct TournamentInit<'a> {
     pub prize_shares: [u16; 10],
     pub winner_takes_all: bool,
     pub host_treasury: &'a Pubkey,
+    /// The mint of a sponsored token prize; `None` for a SOL-only tournament.
+    pub usdc_mint: Option<&'a Pubkey>,
 }
 
 pub struct MatchInit<'a> {
@@ -660,6 +662,7 @@ pub fn initialize_tournament_ix(
         prize_shares,
         winner_takes_all,
         host_treasury,
+        usdc_mint,
     } = input;
     let tournament_pda =
         Pubkey::find_program_address(&[TOURNAMENT_SEED, &tournament_id.to_le_bytes()], program_id)
@@ -689,8 +692,13 @@ pub fn initialize_tournament_ix(
     data.push(if winner_takes_all { 1 } else { 0 });
     data.extend_from_slice(host_treasury.as_ref());
 
-    // Optional usdc_mint (None = 0)
-    data.push(0);
+    match usdc_mint {
+        Some(mint) => {
+            data.push(1);
+            data.extend_from_slice(mint.as_ref());
+        }
+        None => data.push(0),
+    }
 
     // Default time controls
     data.extend_from_slice(&600u64.to_le_bytes()); // 10 mins
@@ -712,8 +720,14 @@ pub fn initialize_tournament_ix(
         accounts: vec![
             AccountMeta::new(tournament_pda, false),
             AccountMeta::new_readonly(usdc_prize_escrow_authority, false),
-            AccountMeta::new_readonly(*program_id, false),
-            AccountMeta::new_readonly(*program_id, false),
+            match usdc_mint {
+                Some(mint) => AccountMeta::new(
+                    super::usdc_prize::associated_token_address(&usdc_prize_escrow_authority, mint),
+                    false,
+                ),
+                None => AccountMeta::new_readonly(*program_id, false),
+            },
+            AccountMeta::new_readonly(usdc_mint.copied().unwrap_or(*program_id), false),
             AccountMeta::new(*admin, true),
             AccountMeta::new_readonly(token_program, false),
             AccountMeta::new_readonly(associated_token_program, false),
@@ -927,6 +941,8 @@ pub fn start_tournament_ix(
     }
 }
 
+/// `usdc_refund` is `(mint, sponsor)` for a tournament whose USDC prize was
+/// funded: the prize goes back to the sponsor's token account for that mint.
 pub fn cancel_tournament_ix(
     program_id: &Pubkey,
     tournament_id: u64,
@@ -934,6 +950,7 @@ pub fn cancel_tournament_ix(
     authority: &Pubkey,
     host_treasury: &Pubkey,
     players: &[Pubkey],
+    usdc_refund: Option<(&Pubkey, &Pubkey)>,
 ) -> Instruction {
     let tournament_pda =
         Pubkey::find_program_address(&[TOURNAMENT_SEED, &tournament_id.to_le_bytes()], program_id)
@@ -978,15 +995,32 @@ pub fn cancel_tournament_ix(
         shard(2),
         shard(3),
         AccountMeta::new_readonly(usdc_prize_escrow_authority, false),
-        AccountMeta::new_readonly(*program_id, false), // usdc_prize_escrow: None
-        AccountMeta::new_readonly(*program_id, false), // operator_usdc_ata: None
-        AccountMeta::new_readonly(*program_id, false), // usdc_mint: None
+    ];
+    match usdc_refund {
+        Some((mint, sponsor)) => accounts.extend([
+            AccountMeta::new(
+                super::usdc_prize::associated_token_address(&usdc_prize_escrow_authority, mint),
+                false,
+            ),
+            AccountMeta::new(
+                super::usdc_prize::associated_token_address(sponsor, mint),
+                false,
+            ),
+            AccountMeta::new_readonly(*mint, false),
+        ]),
+        // Program ID = Anchor's None for the escrow, refund account and mint.
+        None => accounts.extend(std::iter::repeat_n(
+            AccountMeta::new_readonly(*program_id, false),
+            3,
+        )),
+    }
+    accounts.extend([
         AccountMeta::new(escrow_pda, false),
         AccountMeta::new(*host_treasury, true),
         AccountMeta::new(*authority, true),
         AccountMeta::new_readonly(token_program, false),
         AccountMeta::new_readonly(solana_system_interface::program::id(), false),
-    ];
+    ]);
     accounts.extend(players.iter().map(|p| AccountMeta::new(*p, false)));
 
     Instruction {
@@ -1061,8 +1095,10 @@ pub fn register_player_ix(
     data.extend_from_slice(&tournament_id.to_le_bytes());
     data.extend_from_slice(&elo.to_le_bytes());
 
-    let shard_meta = |shard: u8, present: bool| {
-        if present {
+    // The program refuses a registration that omits any shard the tournament uses.
+    let shards = required_shards(max_players);
+    let shard_meta = |shard: u8| {
+        if shard < shards {
             AccountMeta::new(shard_pda(shard), false)
         } else {
             AccountMeta::new_readonly(*program_id, false)
@@ -1074,9 +1110,9 @@ pub fn register_player_ix(
         AccountMeta::new(*player, true),
         AccountMeta::new(escrow_pda, false),
         AccountMeta::new(shard_pda(0), false),
-        shard_meta(1, max_players >= 128),
-        shard_meta(2, max_players >= 256),
-        shard_meta(3, max_players >= 256),
+        shard_meta(1),
+        shard_meta(2),
+        shard_meta(3),
         AccountMeta::new(*host_treasury, false),
         AccountMeta::new_readonly(solana_system_interface::program::id(), false),
         // Pass accounts. The binding PDA is always required (empty and system-owned for a
@@ -1463,7 +1499,14 @@ pub fn advance_winner_ix(
     }
 }
 
-pub fn claim_prize_ix(program_id: &Pubkey, tournament_id: u64, claimant: &Pubkey) -> Instruction {
+/// `usdc_mint` is the prize mint for a tournament with a funded USDC prize;
+/// the claimant then receives their share in their token account for it.
+pub fn claim_prize_ix(
+    program_id: &Pubkey,
+    tournament_id: u64,
+    claimant: &Pubkey,
+    usdc_mint: Option<&Pubkey>,
+) -> Instruction {
     let tournament_pda =
         Pubkey::find_program_address(&[TOURNAMENT_SEED, &tournament_id.to_le_bytes()], program_id)
             .0;
@@ -1479,14 +1522,36 @@ pub fn claim_prize_ix(program_id: &Pubkey, tournament_id: u64, claimant: &Pubkey
     let mut data = anchor_discriminator("claim_tournament_prize").to_vec();
     data.extend_from_slice(&tournament_id.to_le_bytes());
 
+    // Optional accounts cannot be left out: Anchor reads them by position, so a
+    // missing one is passed as the program ID.
+    let [usdc_escrow, claimant_usdc_ata, mint] = match usdc_mint {
+        Some(mint) => [
+            AccountMeta::new(
+                super::usdc_prize::associated_token_address(&usdc_prize_authority, mint),
+                false,
+            ),
+            AccountMeta::new(
+                super::usdc_prize::associated_token_address(claimant, mint),
+                false,
+            ),
+            AccountMeta::new_readonly(*mint, false),
+        ],
+        None => [
+            AccountMeta::new_readonly(*program_id, false),
+            AccountMeta::new_readonly(*program_id, false),
+            AccountMeta::new_readonly(*program_id, false),
+        ],
+    };
+
     Instruction {
         program_id: *program_id,
+        // Account order matches `ClaimTournamentPrize`.
         accounts: vec![
             AccountMeta::new(tournament_pda, false),
             AccountMeta::new_readonly(usdc_prize_authority, false),
-            // usdc_prize_escrow — None (SOL-only path), omit optional accounts
-            // claimant_usdc_ata — None
-            // usdc_mint — None
+            usdc_escrow,
+            claimant_usdc_ata,
+            mint,
             AccountMeta::new(escrow_pda, false),
             AccountMeta::new(*claimant, false),
             AccountMeta::new(*claimant, true), // claimant signer
@@ -1711,6 +1776,28 @@ mod swiss_instruction_layout_tests {
                 absent,
                 "{max_players} players"
             );
+        }
+    }
+
+    #[test]
+    fn registration_passes_every_shard_the_program_requires() {
+        let program_id = Pubkey::new_unique();
+        let any = Pubkey::new_unique();
+        // Shards 1–3 sit at accounts 5–7; an unused one is the program-ID placeholder.
+        for (max_players, used) in [
+            (8u16, 0usize),
+            (64, 0),
+            (100, 1),
+            (128, 1),
+            (200, 3),
+            (256, 3),
+        ] {
+            let ix = register_player_ix(&program_id, 1, 0, &any, max_players, &any);
+            let present = ix.accounts[5..8]
+                .iter()
+                .filter(|meta| meta.pubkey != program_id)
+                .count();
+            assert_eq!(present, used, "{max_players} players");
         }
     }
 

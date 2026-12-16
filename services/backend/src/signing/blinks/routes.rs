@@ -1,24 +1,38 @@
+//! The public Solana Actions ("Blinks") for tournaments: join, claim a prize, fund a
+//! sponsored prize. Blink clients on other sites call these, so `actions_cors`
+//! (infrastructure) opens them to every origin; errors are `ActionError` JSON.
+
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
-    response::Json,
+    response::{IntoResponse, Json, Response},
     routing::{get, post},
     Router,
 };
+use solana_sdk::pubkey::Pubkey;
+use solana_sdk::signature::{Signature, Signer as _};
 use std::collections::HashMap;
 use std::str::FromStr;
-use tracing::info;
+use std::time::Duration;
+use tracing::{info, warn};
 
-use crate::signing::blinks::{Action, ActionLinks};
+use crate::signing::routes::tournament::{
+    admit_registered_player, instruction_discriminator, landed_transaction,
+    transaction_has_instruction, AdmissionRefusal, JoinPassword,
+};
+use crate::signing::solana::tournament_account::{
+    fetch_prize_ledger, fetch_registered_players, RegisteredPlayer,
+};
+use crate::signing::solana::usdc_prize::format_usdc_amount;
+use crate::signing::storage::tournament::TournamentStatus;
 use crate::signing::{
-    blinks::chains::{create_onboarding_chain, create_registration_chain, ActionChain},
     blinks::core::{
-        build_claim_prize_transaction, build_register_transaction,
-        build_start_tournament_transactions, check_wallet_balance, get_action_metadata,
-        validate_registration, ActionMetadata, BalanceResult, RegisterTransactionRequest,
-        TransactionResponse, ValidationResult,
+        build_claim_prize_transaction, build_fund_usdc_prize_transaction,
+        build_register_transaction, build_start_tournament_transactions, check_wallet_balance,
+        format_sol, join_card, validate_registration, ActionMetadata, BalanceResult,
+        RegisterTransactionRequest, TransactionResponse, ValidationResult,
     },
-    AppState,
+    AppState, TournamentTrigger,
 };
 use serde::Deserialize;
 
@@ -40,20 +54,74 @@ pub fn blinks_routes() -> Router<AppState> {
             "/tournament/{id}/claim-prize",
             post(claim_prize_transaction),
         )
-        .route(
-            "/tournament/{id}/chain/registration",
-            get(get_registration_chain),
-        )
-        .route(
-            "/tournament/{id}/chain/onboarding",
-            get(get_onboarding_chain),
-        )
+        .route("/tournament/{id}/fund-prize", get(get_fund_prize_action))
+        .route("/tournament/{id}/fund-prize", post(fund_prize_transaction))
 }
 
 /// Returns authority-signed transactions, so the caller must mount it behind the admin
 /// middleware (`build_app_router` does). It must not join `blinks_routes`, which is public.
 pub fn blinks_admin_routes() -> Router<AppState> {
     Router::new().route("/admin/tournament/{id}/start", post(start_tournament))
+}
+
+/// An `ActionError`: a status, and a message the Blink client shows the player.
+#[derive(Debug)]
+pub struct ActionFailure {
+    status: StatusCode,
+    message: String,
+}
+
+impl IntoResponse for ActionFailure {
+    fn into_response(self) -> Response {
+        (
+            self.status,
+            Json(serde_json::json!({ "message": self.message })),
+        )
+            .into_response()
+    }
+}
+
+fn fail(status: StatusCode, message: impl Into<String>) -> ActionFailure {
+    ActionFailure {
+        status,
+        message: message.into(),
+    }
+}
+
+impl From<AdmissionRefusal> for ActionFailure {
+    fn from(refusal: AdmissionRefusal) -> Self {
+        fail(refusal.status(), refusal.message())
+    }
+}
+
+fn wallet(account: &str) -> Result<Pubkey, ActionFailure> {
+    Pubkey::from_str(account).map_err(|_| fail(StatusCode::BAD_REQUEST, "Invalid wallet address"))
+}
+
+async fn stored_tournament(
+    state: &AppState,
+    id: u64,
+) -> Result<crate::signing::storage::tournament::TournamentRecord, ActionFailure> {
+    state
+        .tournament_store
+        .get(id)
+        .await
+        .ok_or_else(|| fail(StatusCode::NOT_FOUND, "Tournament not found"))
+}
+
+/// Whether a USDC prize sits in escrow; `None` when the chain cannot be read.
+async fn usdc_prize_funded(state: &AppState, id: u64) -> Option<bool> {
+    let rpc_url = state.config.solana_rpc_url.clone();
+    let program_id = state.program_id;
+    tokio::task::spawn_blocking(move || {
+        let rpc = crate::signing::solana::make_rpc(&rpc_url).ok()?;
+        fetch_prize_ledger(&rpc, &program_id, id)
+            .ok()
+            .map(|ledger| ledger.usdc_prize_funded)
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 #[derive(Deserialize)]
@@ -65,45 +133,229 @@ struct ConfirmRegistrationRequest {
 async fn get_tournament_action(
     Path(id): Path<u64>,
     State(state): State<AppState>,
-) -> Result<Json<ActionMetadata>, StatusCode> {
-    let metadata = get_action_metadata(id, &state.tournament_store)
-        .await
-        .map_err(|_| StatusCode::NOT_FOUND)?;
-
-    Ok(Json(metadata))
+) -> Result<Json<ActionMetadata>, ActionFailure> {
+    let tournament = stored_tournament(&state, id).await?;
+    let funded = if tournament.usdc_mint.is_some() {
+        usdc_prize_funded(&state, id).await
+    } else {
+        None
+    };
+    Ok(Json(join_card(&tournament, funded)))
 }
 
 async fn register_transaction(
     Path(id): Path<u64>,
     State(state): State<AppState>,
     Json(req): Json<RegisterTransactionRequest>,
-) -> Result<Json<TransactionResponse>, StatusCode> {
-    let wallet_pubkey =
-        solana_sdk::pubkey::Pubkey::from_str(&req.account).map_err(|_| StatusCode::BAD_REQUEST)?;
+) -> Result<Json<TransactionResponse>, ActionFailure> {
+    let player = wallet(&req.account)?;
+    let tournament = stored_tournament(&state, id).await?;
 
-    let program_id = std::str::FromStr::from_str(&state.config.program_id)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    // The roster applies these again when it records the sign-up. They run first too,
+    // so nobody is asked to pay into a tournament whose roster would refuse them.
+    let refusal = if tournament.status != TournamentStatus::Registration {
+        Some(AdmissionRefusal::NotInRegistration)
+    } else if tournament.players.contains(&req.account) {
+        Some(AdmissionRefusal::AlreadyRegistered)
+    } else if tournament.is_full() {
+        Some(AdmissionRefusal::Full)
+    } else if tournament.password_hash.is_some() {
+        Some(AdmissionRefusal::PasswordRequired)
+    } else {
+        None
+    };
+    if let Some(refusal) = refusal {
+        return Err(refusal.into());
+    }
+    let bans = crate::db::repository::BanRepository::new(state.store.pool());
+    if bans.is_banned(&req.account).await.unwrap_or(false) {
+        return Err(AdmissionRefusal::Banned.into());
+    }
+    let validation = validate_registration(
+        id,
+        &player,
+        &state.tournament_store,
+        &state.elo_cache,
+        &state.identity_vault,
+        None,
+    )
+    .await
+    .map_err(|e| fail(StatusCode::NOT_FOUND, e.to_string()))?;
+    if !validation.valid {
+        return Err(fail(
+            StatusCode::FORBIDDEN,
+            validation
+                .error
+                .unwrap_or_else(|| "You cannot register for this tournament".into()),
+        ));
+    }
 
     let tx_response = build_register_transaction(
         id,
-        &wallet_pubkey,
+        &player,
         &state.tournament_store,
-        &program_id,
+        &state.program_id,
         state.feepayer.next(),
-        &state.tournament_fee_recipient,
+        &state.vps_authority.pubkey(),
     )
     .await
     .map_err(|e| {
-        tracing::error!("Failed to build transaction: {:?}", e);
-        StatusCode::INTERNAL_SERVER_ERROR
+        warn!("[blinks] registration refused for tournament {id} wallet {player}: {e}");
+        fail(StatusCode::CONFLICT, e.to_string())
     })?;
 
-    info!(
-        "[blinks] Built registration transaction for tournament {} wallet {}",
-        id, req.account
-    );
-
+    info!("[blinks] Built registration transaction for tournament {id} wallet {player}");
     Ok(Json(tx_response))
+}
+
+/// How long the callback waits for its RPC node to see a transaction the wallet's
+/// node already confirmed.
+const CONFIRM_ATTEMPTS: u32 = 10;
+const CONFIRM_RETRY: Duration = Duration::from_secs(2);
+
+/// Reads `player`'s registration back from the chain: the transaction must be that
+/// wallet's `register_player` for this tournament, and the wallet must be on the
+/// tournament's on-chain roster, which also gives the rating the program recorded.
+fn verify_on_chain_registration(
+    rpc_url: &str,
+    program_id: Pubkey,
+    id: u64,
+    max_players: u16,
+    player: Pubkey,
+    signature: Signature,
+) -> Result<RegisteredPlayer, ActionFailure> {
+    let rpc = crate::signing::solana::make_rpc(rpc_url).map_err(|_| {
+        fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Solana is unreachable; try again shortly",
+        )
+    })?;
+    let mut landed = None;
+    for _ in 0..CONFIRM_ATTEMPTS {
+        match landed_transaction(&rpc, &signature) {
+            Ok(transaction) => {
+                landed = Some(transaction);
+                break;
+            }
+            Err(StatusCode::ACCEPTED) => std::thread::sleep(CONFIRM_RETRY),
+            Err(StatusCode::UNPROCESSABLE_ENTITY) => {
+                return Err(fail(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "That registration transaction failed",
+                ))
+            }
+            Err(_) => {
+                return Err(fail(
+                    StatusCode::BAD_GATEWAY,
+                    "Could not read the transaction; try again shortly",
+                ))
+            }
+        }
+    }
+    let transaction = landed.ok_or_else(|| {
+        fail(
+            StatusCode::GATEWAY_TIMEOUT,
+            "Your registration is still confirming. Once it lands you are added within a minute.",
+        )
+    })?;
+    let tournament_pda = Pubkey::find_program_address(
+        &[crate::signing::solana::TOURNAMENT_SEED, &id.to_le_bytes()],
+        &program_id,
+    )
+    .0;
+    if !transaction_has_instruction(
+        &transaction,
+        program_id,
+        &instruction_discriminator("register_player"),
+        id,
+        player,
+        &[player, tournament_pda],
+    ) {
+        return Err(fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "That transaction is not this wallet's registration for this tournament",
+        ));
+    }
+    fetch_registered_players(&rpc, &program_id, id, max_players)
+        .map_err(|e| {
+            warn!("[blinks] could not read the roster of tournament {id}: {e}");
+            fail(
+                StatusCode::BAD_GATEWAY,
+                "Could not read the tournament; try again shortly",
+            )
+        })?
+        .into_iter()
+        .find(|registered| registered.wallet == player)
+        .ok_or_else(|| {
+            fail(
+                StatusCode::CONFLICT,
+                "This wallet is not on the tournament's on-chain roster",
+            )
+        })
+}
+
+/// The Join Blink's callback (`links.next`): once the wallet's registration has
+/// confirmed, the client posts `{account, signature}` here and shows the card returned.
+/// The roster is written only from what the chain shows, never from the request.
+async fn confirm_registration(
+    Path(id): Path<u64>,
+    State(state): State<AppState>,
+    Json(req): Json<ConfirmRegistrationRequest>,
+) -> Result<Json<ActionMetadata>, ActionFailure> {
+    let player = wallet(&req.account)?;
+    let signature = Signature::from_str(&req.signature)
+        .map_err(|_| fail(StatusCode::BAD_REQUEST, "Invalid transaction signature"))?;
+    let tournament = stored_tournament(&state, id).await?;
+
+    let rpc_url = state.config.solana_rpc_url.clone();
+    let program_id = state.program_id;
+    let max_players = tournament.max_players;
+    let registered = tokio::task::spawn_blocking(move || {
+        verify_on_chain_registration(&rpc_url, program_id, id, max_players, player, signature)
+    })
+    .await
+    .map_err(|_| {
+        fail(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Registration check failed",
+        )
+    })??;
+
+    match admit_registered_player(
+        &state.tournament_store,
+        id,
+        &player,
+        registered.elo,
+        JoinPassword::Unavailable,
+        Some(&req.signature),
+    )
+    .await
+    {
+        Ok(player_count) => {
+            if let Some(trigger) = &state.tournament_trigger {
+                let _ = trigger
+                    .send(TournamentTrigger::PlayerJoined {
+                        tournament_id: id,
+                        player_count,
+                    })
+                    .await;
+            }
+            info!("[blinks] Registration confirmed for tournament {id} player {player} ({player_count} total)");
+        }
+        // A repeated callback, or the chain sync got there first.
+        Err(AdmissionRefusal::AlreadyRegistered) => {}
+        Err(refusal) => {
+            warn!("[blinks] on-chain registration of {player} for {id} kept off the roster: {refusal:?}");
+            return Err(refusal.into());
+        }
+    }
+    Ok(Json(ActionMetadata::completed(
+        tournament.name,
+        "You're registered. Open XFChess with this wallet when the tournament starts to play \
+         your games."
+            .to_string(),
+        "Registered",
+    )))
 }
 
 async fn check_balance(
@@ -112,8 +364,7 @@ async fn check_balance(
     Query(params): Query<HashMap<String, String>>,
 ) -> Result<Json<BalanceResult>, StatusCode> {
     let wallet_str = params.get("wallet").ok_or(StatusCode::BAD_REQUEST)?;
-    let wallet_pubkey =
-        solana_sdk::pubkey::Pubkey::from_str(wallet_str).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let wallet_pubkey = Pubkey::from_str(wallet_str).map_err(|_| StatusCode::BAD_REQUEST)?;
 
     let balance = check_wallet_balance(&wallet_pubkey, id, &state.tournament_store)
         .await
@@ -135,8 +386,7 @@ async fn validate_registration_endpoint(
         .and_then(|v| v.as_str())
         .ok_or(StatusCode::BAD_REQUEST)?;
 
-    let wallet_pubkey =
-        solana_sdk::pubkey::Pubkey::from_str(wallet_str).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let wallet_pubkey = Pubkey::from_str(wallet_str).map_err(|_| StatusCode::BAD_REQUEST)?;
 
     let ip_address = body
         .get("ip_address")
@@ -165,122 +415,112 @@ async fn validate_registration_endpoint(
     Ok(Json(validation))
 }
 
-async fn get_registration_chain(
-    Path(id): Path<u64>,
-    State(state): State<AppState>,
-    Query(params): Query<HashMap<String, String>>,
-) -> Result<Json<ActionChain>, StatusCode> {
-    let wallet = params.get("wallet").cloned();
-
-    let tournament = state
-        .tournament_store
-        .get(id)
-        .await
-        .ok_or(StatusCode::NOT_FOUND)?;
-
-    let required_sol = tournament.entry_fee_lamports as f64 / 1_000_000_000.0;
-
-    let Some(wallet) = wallet else {
-        // No wallet provided, return onboarding chain instead
-        let chain = create_onboarding_chain(id, None, required_sol);
-        return Ok(Json(chain));
-    };
-
-    let chain = create_registration_chain(id, &wallet);
-    Ok(Json(chain))
-}
-
-async fn get_onboarding_chain(
-    Path(id): Path<u64>,
-    State(state): State<AppState>,
-    Query(params): Query<HashMap<String, String>>,
-) -> Result<Json<ActionChain>, StatusCode> {
-    let wallet = params.get("wallet").cloned();
-
-    let tournament = state
-        .tournament_store
-        .get(id)
-        .await
-        .ok_or(StatusCode::NOT_FOUND)?;
-
-    let required_sol = tournament.entry_fee_lamports as f64 / 1_000_000_000.0;
-
-    let chain = create_onboarding_chain(id, wallet, required_sol);
-    Ok(Json(chain))
-}
-
 async fn get_claim_prize_action(
     Path(id): Path<u64>,
     State(state): State<AppState>,
-    Query(params): Query<HashMap<String, String>>,
-) -> Result<Json<ActionMetadata>, StatusCode> {
-    use crate::signing::storage::tournament::TournamentStatus;
-
-    let tournament = state
-        .tournament_store
-        .get(id)
-        .await
-        .ok_or(StatusCode::NOT_FOUND)?;
-
-    if tournament.status != TournamentStatus::Completed {
-        return Err(StatusCode::CONFLICT);
+) -> Result<Json<ActionMetadata>, ActionFailure> {
+    let tournament = stored_tournament(&state, id).await?;
+    let mut prizes = vec![format!("{} SOL", format_sol(tournament.prize_pool))];
+    if tournament.usdc_mint.is_some() && tournament.usdc_prize_units > 0 {
+        prizes.push(format!(
+            "{} USDC",
+            format_usdc_amount(tournament.usdc_prize_units)
+        ));
     }
-
-    let _wallet = params
-        .get("wallet")
-        .map(|s| s.as_str())
-        .unwrap_or("unknown");
-    let prize_sol = tournament.prize_pool as f64 / 1_000_000_000.0;
-
-    Ok(Json(ActionMetadata {
-        icon: "https://xfchess.com/logo.png".to_string(),
-        title: format!("Claim Prize — {}", tournament.name),
-        description: format!(
-            "You placed in this tournament. Claim your share of the {:.4} SOL prize pool.",
-            prize_sol
-        ),
-        label: "Claim Prize".to_string(),
-        links: ActionLinks {
-            actions: vec![Action {
-                label: "Claim SOL Prize".to_string(),
-                href: format!("/api/actions/tournament/{}/claim-prize", id),
-            }],
-        },
-    }))
+    let title = format!("Claim your prize: {}", tournament.name);
+    let description = format!(
+        "Prize pool {}. Winners are paid automatically when the tournament ends; if your \
+         share has not arrived, claim it here with the wallet you played with.",
+        prizes.join(" + ")
+    );
+    if tournament.status != TournamentStatus::Completed {
+        return Ok(Json(ActionMetadata::unavailable(
+            title,
+            description,
+            "Prizes are paid when the tournament ends",
+        )));
+    }
+    Ok(Json(ActionMetadata::offering(
+        title,
+        description,
+        "Claim prize".to_string(),
+        format!("/api/actions/tournament/{id}/claim-prize"),
+    )))
 }
 
 async fn claim_prize_transaction(
     Path(id): Path<u64>,
     State(state): State<AppState>,
     Json(req): Json<RegisterTransactionRequest>,
-) -> Result<Json<TransactionResponse>, StatusCode> {
-    let claimant =
-        solana_sdk::pubkey::Pubkey::from_str(&req.account).map_err(|_| StatusCode::BAD_REQUEST)?;
-    let program_id = std::str::FromStr::from_str(&state.config.program_id)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+) -> Result<Json<TransactionResponse>, ActionFailure> {
+    let claimant = wallet(&req.account)?;
+    let tx_response =
+        build_claim_prize_transaction(id, &claimant, &state.program_id, state.feepayer.next())
+            .await
+            .map_err(|e| {
+                warn!("[blinks] claim_prize refused for tournament {id} wallet {claimant}: {e}");
+                fail(StatusCode::CONFLICT, e.to_string())
+            })?;
 
-    let tx_response = build_claim_prize_transaction(
+    info!("[blinks] Built claim_prize transaction for tournament {id} wallet {claimant}");
+    Ok(Json(tx_response))
+}
+
+/// The sponsor's "Fund prize" action: one transfer of the planned USDC prize
+/// into the tournament's escrow, signed by the sponsor's own wallet.
+async fn get_fund_prize_action(
+    Path(id): Path<u64>,
+    State(state): State<AppState>,
+) -> Result<Json<ActionMetadata>, ActionFailure> {
+    let tournament = stored_tournament(&state, id).await?;
+    if tournament.usdc_mint.is_none() || tournament.usdc_prize_units == 0 {
+        return Err(fail(
+            StatusCode::NOT_FOUND,
+            "This tournament has no sponsored prize",
+        ));
+    }
+    let amount = format_usdc_amount(tournament.usdc_prize_units);
+    let title = format!("Fund the prize: {}", tournament.name);
+    let description = format!(
+        "Put up the {amount} USDC prize for this tournament. It is held by the tournament \
+         until the winners are paid; if the tournament is cancelled it comes back to you."
+    );
+    if usdc_prize_funded(&state, id).await == Some(true) {
+        return Ok(Json(ActionMetadata::unavailable(
+            title,
+            description,
+            "Prize funded",
+        )));
+    }
+    Ok(Json(ActionMetadata::offering(
+        title,
+        description,
+        format!("Fund {amount} USDC"),
+        format!("/api/actions/tournament/{id}/fund-prize"),
+    )))
+}
+
+async fn fund_prize_transaction(
+    Path(id): Path<u64>,
+    State(state): State<AppState>,
+    Json(req): Json<RegisterTransactionRequest>,
+) -> Result<Json<TransactionResponse>, ActionFailure> {
+    let sponsor = wallet(&req.account)?;
+    let tournament = stored_tournament(&state, id).await?;
+
+    let tx_response = build_fund_usdc_prize_transaction(
         id,
-        &claimant,
-        &state.tournament_store,
-        &program_id,
-        state.feepayer.next(),
+        &sponsor,
+        tournament.usdc_prize_units,
+        &state.program_id,
     )
     .await
     .map_err(|e| {
-        tracing::error!(
-            "[blinks] claim_prize failed for tournament {} wallet {}: {:?}",
-            id,
-            req.account,
-            e
-        );
-        StatusCode::INTERNAL_SERVER_ERROR
+        warn!("[blinks] fund_prize refused for tournament {id} wallet {sponsor}: {e}");
+        fail(StatusCode::CONFLICT, e.to_string())
     })?;
 
-    info!(
-        "[blinks] Built claim_prize transaction for tournament {} wallet {}",
-        id, req.account
-    );
+    info!("[blinks] Built fund_usdc_prize transaction for tournament {id} wallet {sponsor}");
     Ok(Json(tx_response))
 }
 
@@ -288,8 +528,6 @@ async fn start_tournament(
     Path(id): Path<u64>,
     State(state): State<AppState>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
-    use crate::signing::storage::tournament::TournamentStatus;
-
     let tournament = state
         .tournament_store
         .get(id)
@@ -299,15 +537,12 @@ async fn start_tournament(
         return Err(StatusCode::CONFLICT);
     }
 
-    let program_id = std::str::FromStr::from_str(&state.config.program_id)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-
     let txs = build_start_tournament_transactions(
         id,
         &state.tournament_store,
-        &program_id,
+        &state.program_id,
         &state.vps_authority,
-        &state.tournament_fee_recipient,
+        &state.vps_authority.pubkey(),
     )
     .await
     .map_err(|e| {
@@ -329,99 +564,6 @@ async fn start_tournament(
     ))
 }
 
-async fn confirm_registration(
-    Path(id): Path<u64>,
-    State(state): State<AppState>,
-    Json(req): Json<ConfirmRegistrationRequest>,
-) -> Result<Json<serde_json::Value>, StatusCode> {
-    use solana_sdk::signature::Signature;
-    use std::str::FromStr;
-
-    let sig = Signature::from_str(&req.signature).map_err(|_| StatusCode::BAD_REQUEST)?;
-    let player =
-        solana_sdk::pubkey::Pubkey::from_str(&req.account).map_err(|_| StatusCode::BAD_REQUEST)?;
-
-    // Confirm the tournament exists and is open for registration.
-    {
-        use crate::signing::storage::tournament::TournamentStatus;
-        let t = state
-            .tournament_store
-            .get(id)
-            .await
-            .ok_or(StatusCode::NOT_FOUND)?;
-        if t.status != TournamentStatus::Registration {
-            return Err(StatusCode::CONFLICT);
-        }
-    }
-
-    // Poll devnet/mainnet RPC for confirmation — up to 60 s.
-    let rpc_url = state.config.solana_rpc_url.clone();
-    let confirmed = tokio::task::spawn_blocking(move || {
-        use crate::signing::solana::make_rpc;
-        use solana_commitment_config::CommitmentConfig;
-        let rpc = match make_rpc(&rpc_url) {
-            Ok(rpc) => rpc,
-            Err(error) => {
-                tracing::warn!("Confirmation client failed: {error}");
-                return false;
-            }
-        };
-        for _ in 0..30 {
-            match rpc.get_signature_status_with_commitment(&sig, CommitmentConfig::confirmed()) {
-                Ok(Some(Ok(()))) => return true,
-                Ok(Some(Err(_))) => return false,
-                _ => {}
-            }
-            std::thread::sleep(std::time::Duration::from_secs(2));
-        }
-        false
-    })
-    .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-
-    if !confirmed {
-        return Ok(Json(serde_json::json!({
-            "ok": false,
-            "error": "transaction not confirmed within 60 s"
-        })));
-    }
-
-    // Add the player to the store (idempotent — no-op if already present).
-    state
-        .tournament_store
-        .update(id, |t| {
-            if !t.players.iter().any(|p| p == &player.to_string()) {
-                t.players.push(player.to_string());
-                t.player_elos.push(0);
-            }
-        })
-        .await;
-
-    // Notify the scheduler that a player joined.
-    let player_count = state
-        .tournament_store
-        .get(id)
-        .await
-        .map(|t| t.players.len())
-        .unwrap_or(0);
-    if let Some(tx) = &state.tournament_trigger {
-        let _ = tx
-            .send(crate::signing::TournamentTrigger::PlayerJoined {
-                tournament_id: id,
-                player_count,
-            })
-            .await;
-    }
-
-    info!(
-        "[blinks] Registration confirmed for tournament {} player {} ({} total)",
-        id, player, player_count
-    );
-    Ok(Json(
-        serde_json::json!({ "ok": true, "player_count": player_count }),
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -429,5 +571,15 @@ mod tests {
     #[test]
     fn test_router_creation() {
         let _router = blinks_routes();
+    }
+
+    #[tokio::test]
+    async fn action_errors_carry_a_message_body() -> anyhow::Result<()> {
+        let response = fail(StatusCode::CONFLICT, "Tournament full").into_response();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let body = axum::body::to_bytes(response.into_body(), 1024).await?;
+        let json: serde_json::Value = serde_json::from_slice(&body)?;
+        assert_eq!(json, serde_json::json!({ "message": "Tournament full" }));
+        Ok(())
     }
 }

@@ -1152,7 +1152,7 @@ async fn get_wallet_balances(
     let fp_pk = state.feepayer.next().pubkey();
     let vps_pk = state.vps_authority.pubkey();
     let kyc_pk = state.kyc_authority.pubkey();
-    let treasury_pk = state.tournament_fee_recipient;
+    let treasury_pk = state.treasury_authority_pubkey;
 
     let (fp_bal, fp_sol) = get_bal(&fp_pk)?;
     let (vps_bal, vps_sol) = get_bal(&vps_pk)?;
@@ -1614,11 +1614,10 @@ async fn db_stats(State(state): State<AppState>) -> Result<Json<serde_json::Valu
         .fetch_one(&pool)
         .await
         .map_err(reporting::query_error)?;
-    let users_rows: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE deleted_at IS NULL")
-            .fetch_one(&pool)
-            .await
-            .map_err(reporting::query_error)?;
+    let users_rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE deleted_at IS NULL")
+        .fetch_one(&pool)
+        .await
+        .map_err(reporting::query_error)?;
 
     let db_path = pool.connect_options().get_filename().to_path_buf();
     let db_bytes = std::fs::metadata(&db_path).ok().map(|m| {

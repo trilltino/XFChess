@@ -726,13 +726,7 @@ fn start_swiss() -> anyhow::Result<()> {
     let id = read_u64("Tournament ID")?;
     let url = format!("{}/admin/tournament/{}/initialize-swiss", server_url()?, id);
     match client()?.post(&url).json(&serde_json::json!({})).send() {
-        Ok(r) if r.status().is_success() => match r.json::<serde_json::Value>() {
-            Ok(v) => println!(
-                "  [OK] Swiss tournament started. Players: {}, Rounds: {}",
-                v["players"], v["rounds"]
-            ),
-            Err(_) => println!("  [OK] Swiss tournament started."),
-        },
+        Ok(r) if r.status().is_success() => println!("  [OK] Swiss tournament start queued."),
         Ok(r) => {
             let status = r.status();
             let body = r.text().unwrap_or_default();

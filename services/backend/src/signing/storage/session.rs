@@ -137,15 +137,13 @@ impl SessionStore {
         email: Option<&str>,
     ) -> Result<(), sqlx::Error> {
         let now = chrono::Utc::now().timestamp();
-        sqlx::query(
-            "INSERT INTO users (wallet, username, email, created_at) VALUES (?, ?, ?, ?)",
-        )
-        .bind(wallet)
-        .bind(username)
-        .bind(email)
-        .bind(now)
-        .execute(&self.pool)
-        .await?;
+        sqlx::query("INSERT INTO users (wallet, username, email, created_at) VALUES (?, ?, ?, ?)")
+            .bind(wallet)
+            .bind(username)
+            .bind(email)
+            .bind(now)
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 

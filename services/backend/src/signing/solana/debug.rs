@@ -505,7 +505,7 @@ fn program_label(program_id: &str) -> &'static str {
         "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr" => "Memo",
         "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" => "SPL Token",
         "TokenzQdBNbLqP5VEhdkAS6EPF8jkS2Yd9bQ2gX5m" => "Token-2022",
-        "ATokenGPvoter1pJJV7TH4TH7ma9aWQ2eyczB6hNzE" => "Associated Token",
+        "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL" => "Associated Token",
         "675kPX9MHTjS2zt1qfr1NYFnAFkL5MP8gy1pjxP5M" => "Raydium AMM",
         "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK" => "Raydium CLMM",
         "CPMMoo8L3F4NbTegBCKVN5hM6KcpCwxo1zqyA3CcuF1" => "Raydium CPMM",

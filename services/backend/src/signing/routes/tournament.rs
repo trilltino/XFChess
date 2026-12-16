@@ -58,6 +58,52 @@ pub struct CreateTournamentReq {
     pub kyc_required: bool,
     #[serde(default)]
     pub password: Option<String>,
+    /// Mint of a sponsored USDC prize. Omit, with the two fields below, for a SOL-only tournament.
+    #[serde(default)]
+    pub usdc_mint: Option<String>,
+    /// The wallet that will fund the USDC prize.
+    #[serde(default)]
+    pub usdc_sponsor: Option<String>,
+    /// The USDC prize as a decimal amount, such as "500".
+    #[serde(default)]
+    pub usdc_prize: Option<String>,
+}
+
+/// A sponsored USDC prize, as the create request asks for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct UsdcPrizeRequest {
+    mint: Pubkey,
+    sponsor: Pubkey,
+    units: u64,
+}
+
+/// All three USDC fields together, or none of them.
+fn usdc_prize_request(req: &CreateTournamentReq) -> Result<Option<UsdcPrizeRequest>, String> {
+    let present = |field: &Option<String>| field.as_deref().is_some_and(|v| !v.trim().is_empty());
+    match (
+        present(&req.usdc_mint),
+        present(&req.usdc_sponsor),
+        present(&req.usdc_prize),
+    ) {
+        (false, false, false) => Ok(None),
+        (true, true, true) => {
+            fn field(value: &Option<String>) -> &str {
+                value.as_deref().unwrap_or_default().trim()
+            }
+            let mint = Pubkey::from_str(field(&req.usdc_mint))
+                .map_err(|_| "The USDC mint is not a valid address".to_string())?;
+            let sponsor = Pubkey::from_str(field(&req.usdc_sponsor))
+                .map_err(|_| "The sponsor wallet is not a valid address".to_string())?;
+            let units =
+                crate::signing::solana::usdc_prize::parse_usdc_amount(field(&req.usdc_prize))?;
+            Ok(Some(UsdcPrizeRequest {
+                mint,
+                sponsor,
+                units,
+            }))
+        }
+        _ => Err("A USDC prize needs the mint, the sponsor wallet and the amount".to_string()),
+    }
 }
 
 fn hash_join_password(password: &str) -> Option<String> {
@@ -255,27 +301,31 @@ async fn create_tournament(
         }
     };
 
-    // Single-elimination requires a full power-of-two bracket; Swiss needs at least one pairing.
+    // The program takes these capacities only, for either format.
     const VALID_PLAYER_COUNTS: [u16; 8] = [2, 4, 8, 16, 32, 64, 128, 256];
-    match format {
-        TournamentFormat::SingleElimination => {
-            if !VALID_PLAYER_COUNTS.contains(&req.max_players) {
-                return Err((
-                    StatusCode::BAD_REQUEST,
-                    "Single-elimination tournaments require a power-of-two player count"
-                        .to_string(),
-                ));
-            }
-        }
-        TournamentFormat::Swiss { .. } => {
-            if req.max_players < 2 {
-                return Err((
-                    StatusCode::BAD_REQUEST,
-                    "Swiss tournaments require at least two players".to_string(),
-                ));
-            }
-        }
+    if !VALID_PLAYER_COUNTS.contains(&req.max_players) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "The player limit must be 2, 4, 8, 16, 32, 64, 128 or 256".to_string(),
+        ));
     }
+    // Settled once, so the chain and the scheduler start the event at the same count.
+    let min_players = crate::tasks::tournament_scheduler::min_players_to_start(
+        matches!(format, TournamentFormat::Swiss { .. }),
+        req.min_players,
+        req.max_players,
+    );
+    if !(2..=req.max_players).contains(&min_players) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            format!(
+                "The minimum player count must be between 2 and {}",
+                req.max_players
+            ),
+        ));
+    }
+    req.min_players = Some(min_players);
+    let usdc_prize = usdc_prize_request(&req).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
 
     // Convert the standard GBP entry fee using the live rate. Reject a cold cache
     // with no real rate rather than creating a free tournament.
@@ -392,12 +442,21 @@ async fn create_tournament(
             },
             elo_min: req.elo_min.unwrap_or(0),
             elo_max: req.elo_max.unwrap_or(u32::MAX),
-            min_players: req.min_players.unwrap_or(req.max_players),
+            min_players,
             prize_shares,
             winner_takes_all: req.winner_takes_all,
             host_treasury: &authority.pubkey(),
+            usdc_mint: usdc_prize.as_ref().map(|prize| &prize.mint),
         },
     );
+    let name_sponsor_ix = usdc_prize.map(|prize| {
+        crate::signing::solana::usdc_prize::set_usdc_prize_sponsor_ix(
+            &program_id,
+            req.tournament_id,
+            &authority.pubkey(),
+            &prize.sponsor,
+        )
+    });
     let ix2 = initialize_escrow_ix(&program_id, req.tournament_id, &authority.pubkey());
     let ix3 = initialize_shards_ix(
         &program_id,
@@ -438,6 +497,11 @@ async fn create_tournament(
                     platform_fee_lamports,
                     prize_shares,
                 )?;
+                let ledger =
+                    crate::signing::solana::tournament_account::parse_prize_ledger(&account.data)?;
+                if ledger.usdc_prize_mint != usdc_prize.map(|prize| prize.mint) {
+                    return Err("Existing tournament has a different USDC prize mint".into());
+                }
             } else if kind == "TournamentPlayersShard"
                 && account.data.get(8..16) != Some(tournament_id.to_le_bytes().as_slice())
             {
@@ -446,6 +510,9 @@ async fn create_tournament(
             Ok(true)
         };
 
+        if let Some(prize) = usdc_prize {
+            check_usdc_prize_mint(&rpc, &prize.mint)?;
+        }
         if !account_exists(&tournament_pda, "Tournament")? {
             sign_and_submit(&rpc, &authority, &[ix1])
                 .map_err(|e| format!("initialize_tournament tx failed for {tournament_id}: {e}"))?;
@@ -453,6 +520,21 @@ async fn create_tournament(
             info!(
                 "[tournament] {tournament_id} already initialized on-chain, resuming from step 2"
             );
+        }
+
+        // Only the named sponsor (or the authority) may fund the prize, so name it
+        // before anyone can see the tournament. Resumed setups skip a sponsor already set.
+        if let (Some(prize), Some(ix)) = (usdc_prize, name_sponsor_ix) {
+            let ledger = crate::signing::solana::tournament_account::fetch_prize_ledger(
+                &rpc,
+                &program_id,
+                tournament_id,
+            )?;
+            if ledger.usdc_prize_sponsor != Some(prize.sponsor) {
+                sign_and_submit(&rpc, &authority, &[ix]).map_err(|e| {
+                    format!("set_usdc_prize_sponsor tx failed for {tournament_id}: {e}")
+                })?;
+            }
         }
 
         if !account_exists(&escrow_pda, "TournamentEscrow")? {
@@ -514,6 +596,11 @@ async fn create_tournament(
         req.kyc_required,
     );
     let mut record = record;
+    if let Some(prize) = usdc_prize {
+        record.usdc_mint = Some(prize.mint.to_string());
+        record.usdc_sponsor = Some(prize.sponsor.to_string());
+        record.usdc_prize_units = prize.units;
+    }
     if let Some(ref pw) = req.password {
         if !pw.is_empty() {
             record.password_hash = hash_join_password(pw);
@@ -562,7 +649,97 @@ async fn create_tournament(
         "is_private": is_private,
         "scheduled_at": req.scheduled_at,
         "kyc_required": req.kyc_required,
+        "usdc_prize": usdc_prize.map(|prize| serde_json::json!({
+            "mint": prize.mint.to_string(),
+            "sponsor": prize.sponsor.to_string(),
+            "amount": crate::signing::solana::usdc_prize::format_usdc_amount(prize.units),
+            "funded": false,
+            "fund_action": format!("/api/actions/tournament/{}/fund-prize", req.tournament_id),
+        })),
     })))
+}
+
+/// Whether a sponsored USDC prize is still waiting for its sponsor. The program
+/// refuses registrations until it is funded, so players are told up front.
+async fn usdc_prize_unfunded(
+    state: &AppState,
+    tournament: &TournamentRecord,
+) -> Result<bool, StatusCode> {
+    let Some(summary) = usdc_prize_status(state, tournament).await? else {
+        return Ok(false);
+    };
+    Ok(!summary.funded)
+}
+
+/// A tournament's sponsored USDC prize as players and admins see it.
+#[derive(Debug, Clone, Serialize)]
+pub struct UsdcPrizeSummary {
+    pub mint: String,
+    pub sponsor: Option<String>,
+    /// The planned prize, as a decimal USDC amount.
+    pub amount: String,
+    pub funded: bool,
+    /// What the escrow holds, as a decimal USDC amount (0 until funded).
+    pub funded_amount: String,
+    /// The Solana Action the sponsor opens to fund it.
+    pub fund_action: String,
+}
+
+/// Reads the prize's funded state from the chain; `None` for a SOL-only tournament.
+async fn usdc_prize_status(
+    state: &AppState,
+    tournament: &TournamentRecord,
+) -> Result<Option<UsdcPrizeSummary>, StatusCode> {
+    use crate::signing::solana::usdc_prize::format_usdc_amount;
+    let Some(mint) = tournament.usdc_mint.clone() else {
+        return Ok(None);
+    };
+    let program_id = Pubkey::from_str(&state.config.program_id)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let rpc = state.solana_rpc.clone();
+    let id = tournament.tournament_id;
+    let ledger = tokio::task::spawn_blocking(move || {
+        crate::signing::solana::tournament_account::fetch_prize_ledger(&rpc, &program_id, id)
+    })
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .map_err(|e| {
+        warn!("[tournament] could not read the USDC prize of {id}: {e}");
+        StatusCode::SERVICE_UNAVAILABLE
+    })?;
+    Ok(Some(UsdcPrizeSummary {
+        mint,
+        sponsor: tournament.usdc_sponsor.clone(),
+        amount: format_usdc_amount(tournament.usdc_prize_units),
+        funded: ledger.usdc_prize_funded,
+        funded_amount: format_usdc_amount(ledger.usdc_prize_pool),
+        fund_action: format!("/api/actions/tournament/{id}/fund-prize"),
+    }))
+}
+
+/// The prize mint must be a classic SPL token with USDC's six decimals, so the
+/// amounts shown to sponsors and winners mean what they say.
+fn check_usdc_prize_mint(
+    rpc: &solana_client::rpc_client::RpcClient,
+    mint: &Pubkey,
+) -> Result<(), String> {
+    use crate::signing::solana::usdc_prize::{TOKEN_PROGRAM_ID, USDC_DECIMALS};
+    let account = rpc
+        .get_account_with_commitment(
+            mint,
+            solana_commitment_config::CommitmentConfig::confirmed(),
+        )
+        .map_err(|e| format!("Could not read the USDC mint: {e}"))?
+        .value
+        .ok_or_else(|| format!("USDC mint {mint} does not exist on this cluster"))?;
+    // SPL Mint layout: mint_authority (36), supply (8), decimals (1), ...
+    if account.owner != TOKEN_PROGRAM_ID || account.data.len() != 82 {
+        return Err(format!("{mint} is not an SPL token mint"));
+    }
+    if account.data[44] != USDC_DECIMALS {
+        return Err(format!("{mint} does not have USDC's 6 decimals"));
+    }
+    Ok(())
 }
 
 async fn list_tournaments(
@@ -587,7 +764,7 @@ async fn list_tournaments(
             is_private: t.password_hash.is_some(),
             is_tournament: true,
             source: "on_chain",
-            usdc_mint: None,
+            usdc_mint: t.usdc_mint,
             min_elo: t.elo_min.unwrap_or(0),
             max_elo: t.elo_max.unwrap_or(u32::MAX),
             scheduled_at: t.scheduled_at,
@@ -619,7 +796,7 @@ async fn list_my_tournaments(
             is_private: t.password_hash.is_some(),
             is_tournament: true,
             source: "on_chain",
-            usdc_mint: None,
+            usdc_mint: t.usdc_mint,
             min_elo: t.elo_min.unwrap_or(0),
             max_elo: t.elo_max.unwrap_or(u32::MAX),
             scheduled_at: t.scheduled_at,
@@ -638,7 +815,16 @@ async fn get_tournament(
         .get(id)
         .await
         .ok_or(StatusCode::NOT_FOUND)?;
-    Ok(Json(public_tournament_view(&tournament)))
+    let mut view = public_tournament_view(&tournament);
+    // A chain read that fails leaves the prize out rather than failing the page.
+    let prize = usdc_prize_status(&state, &tournament).await.ok().flatten();
+    if let (Some(fields), Some(prize)) = (view.as_object_mut(), prize) {
+        fields.insert(
+            "usdc_prize".into(),
+            serde_json::to_value(prize).unwrap_or_default(),
+        );
+    }
+    Ok(Json(view))
 }
 
 /// The tournament record as served on the public `/tournament/{id}` route: the
@@ -1137,19 +1323,23 @@ async fn start_tournament_now(
             ),
         ));
     }
-    if tournament.is_swiss() {
-        return initialize_swiss_tournament(Path(id), State(state))
-            .await
-            .map_err(|status| (status, "Swiss start failed — not enough players?".into()));
-    }
-
-    let (registered, capacity) = (tournament.players.len(), tournament.max_players as usize);
-    if registered != capacity {
+    let registered = tournament.players.len();
+    let needed = usize::from(crate::tasks::tournament_scheduler::min_players_to_start(
+        tournament.is_swiss(),
+        tournament.min_players,
+        tournament.max_players,
+    ));
+    if registered < needed {
+        let rule = if tournament.is_swiss() {
+            "this event's minimum is not reached"
+        } else {
+            "a single-elimination bracket starts only when full"
+        };
         return Err((
             StatusCode::CONFLICT,
             format!(
-                "{registered}/{capacity} registered — a single-elimination bracket starts only \
-                 when full. Wait for more players or cancel to refund entries."
+                "{registered}/{needed} registered — {rule}. Wait for more players or cancel to \
+                 refund entries."
             ),
         ));
     }
@@ -1183,6 +1373,13 @@ async fn initialize_swiss_tournament(
     if tournament.status != TournamentStatus::Registration {
         return Err(StatusCode::CONFLICT);
     }
+    // With a scheduler the event starts on-chain first and is paired after, so a
+    // rejected transaction leaves it in registration and can be retried.
+    if state.tournament_trigger.is_some() {
+        return start_tournament_now(Path(id), State(state))
+            .await
+            .map_err(|(status, _)| status);
+    }
 
     // Seeds the players and checks the minimum (a Swiss event needs one pairing).
     // Forbidden pairs and manual pairings set during registration are kept.
@@ -1207,26 +1404,9 @@ async fn initialize_swiss_tournament(
         return Err(StatusCode::INTERNAL_SERVER_ERROR);
     }
 
-    // Start Swiss tournaments on-chain through the scheduler so store state and
-    // fee sweeping agree. Submission failures are logged asynchronously.
-    let mut on_chain_started = false;
-    if let Some(ref trigger_tx) = state.tournament_trigger {
-        if let Err(e) = trigger_tx
-            .send(TournamentTrigger::AdminStart { tournament_id: id })
-            .await
-        {
-            error!(
-                "[tournament] Failed to send AdminStart trigger for Swiss tournament {}: {}",
-                id, e
-            );
-        } else {
-            on_chain_started = true;
-        }
-    }
-
     info!(
-        "[tournament] Swiss tournament {} initialized with {} players, {} rounds (on-chain start queued: {})",
-        id, current_players, rounds, on_chain_started
+        "[tournament] Swiss tournament {} initialized with {} players, {} rounds (no chain)",
+        id, current_players, rounds
     );
 
     Ok(Json(serde_json::json!({
@@ -1234,7 +1414,6 @@ async fn initialize_swiss_tournament(
         "tournament_id": id,
         "players": current_players,
         "rounds": rounds,
-        "on_chain_start_queued": on_chain_started,
     })))
 }
 
@@ -1293,6 +1472,13 @@ async fn join_tournament(
             return Err(StatusCode::FORBIDDEN);
         }
     }
+    if usdc_prize_unfunded(&state, &tournament).await? {
+        return Ok(Json(serde_json::json!({
+            "ok": false,
+            "prize_unfunded": true,
+            "message": "Registration opens once the sponsor has funded the prize."
+        })));
+    }
     if tournament.is_full() || tournament.players.iter().any(|p| p == player) {
         return Err(StatusCode::CONFLICT);
     }
@@ -1349,13 +1535,13 @@ struct ConfirmJoinReq {
     password: Option<String>,
 }
 
-fn instruction_discriminator(name: &str) -> Vec<u8> {
+pub(crate) fn instruction_discriminator(name: &str) -> Vec<u8> {
     let mut hasher = Sha256::new();
     hasher.update(format!("global:{name}").as_bytes());
     hasher.finalize()[..8].to_vec()
 }
 
-fn landed_transaction(
+pub(crate) fn landed_transaction(
     rpc: &solana_client::rpc_client::RpcClient,
     signature: &Signature,
 ) -> Result<VersionedTransaction, StatusCode> {
@@ -1381,7 +1567,7 @@ fn landed_transaction(
         })
 }
 
-fn transaction_has_instruction(
+pub(crate) fn transaction_has_instruction(
     transaction: &VersionedTransaction,
     program_id: Pubkey,
     discriminator: &[u8],
@@ -1419,6 +1605,136 @@ fn transaction_has_instruction(
                     .any(|key| key == required)
             })
         })
+}
+
+/// Why a wallet registered on-chain was kept off the stored roster.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AdmissionRefusal {
+    NotFound,
+    NotInRegistration,
+    AlreadyRegistered,
+    Full,
+    /// Invite-only, and no password or the wrong one was given.
+    PasswordRequired,
+    EloOutOfRange,
+    Banned,
+}
+
+impl AdmissionRefusal {
+    pub(crate) fn status(self) -> StatusCode {
+        match self {
+            Self::NotFound => StatusCode::NOT_FOUND,
+            Self::NotInRegistration | Self::AlreadyRegistered | Self::Full => StatusCode::CONFLICT,
+            Self::PasswordRequired | Self::EloOutOfRange | Self::Banned => StatusCode::FORBIDDEN,
+        }
+    }
+
+    /// What a player is told; never says more than the status already does.
+    pub(crate) fn message(self) -> &'static str {
+        match self {
+            Self::NotFound => "Tournament not found",
+            Self::NotInRegistration => "Registration for this tournament is closed",
+            Self::AlreadyRegistered => "This wallet is already registered",
+            Self::Full => "This tournament is full",
+            Self::PasswordRequired => {
+                "This tournament is invite-only: join it from the XFChess app"
+            }
+            Self::EloOutOfRange => "Your rating is outside this tournament's range",
+            Self::Banned => "This wallet cannot enter tournaments",
+        }
+    }
+}
+
+/// The invite password a join carried, if it could carry one.
+pub(crate) enum JoinPassword<'a> {
+    Supplied(Option<&'a str>),
+    /// Blinks and the chain sync cannot carry one, so invite-only tournaments refuse them.
+    Unavailable,
+}
+
+/// Adds a wallet whose `register_player` is on-chain to the stored roster, after the
+/// checks only the server can make (invite password, ban list). The caller must have
+/// verified the on-chain registration itself; nothing here takes a client's word for it.
+/// Returns the roster size after adding the wallet.
+pub(crate) async fn admit_registered_player(
+    store: &TournamentStore,
+    id: u64,
+    player: &Pubkey,
+    elo: u32,
+    password: JoinPassword<'_>,
+    signature: Option<&str>,
+) -> Result<usize, AdmissionRefusal> {
+    let wallet = player.to_string();
+    let tournament = store.get(id).await.ok_or(AdmissionRefusal::NotFound)?;
+    if tournament.status != TournamentStatus::Registration {
+        return Err(AdmissionRefusal::NotInRegistration);
+    }
+    if tournament.players.contains(&wallet) {
+        return Err(AdmissionRefusal::AlreadyRegistered);
+    }
+    if tournament.is_full() {
+        return Err(AdmissionRefusal::Full);
+    }
+    // Checked after the chain verification, so a wrong password reveals nothing about
+    // which signatures are valid, and before the roster changes.
+    if let Some(ref hash) = tournament.password_hash {
+        let accepted = match password {
+            JoinPassword::Supplied(supplied) => verify_join_password(hash, supplied.unwrap_or("")),
+            JoinPassword::Unavailable => false,
+        };
+        if !accepted {
+            warn!("[tournament] rejected {wallet} from private tournament {id}: no valid password");
+            return Err(AdmissionRefusal::PasswordRequired);
+        }
+    }
+    if let (Some(min), Some(max)) = (tournament.elo_min, tournament.elo_max) {
+        if elo < min || elo > max {
+            return Err(AdmissionRefusal::EloOutOfRange);
+        }
+    }
+    // A registration sent outside `build-register-tx` (a Blink, or straight to the
+    // program) skips the ban check in `join_tournament`, so it is made here too.
+    let bans = crate::db::repository::BanRepository::new(store.pool().clone());
+    if bans.is_banned(&wallet).await.unwrap_or(false) {
+        warn!("[tournament] banned wallet {wallet} kept off the roster of tournament {id}");
+        return Err(AdmissionRefusal::Banned);
+    }
+
+    // Re-checked under the store's write lock: two confirmations may race.
+    let mut admitted = Err(AdmissionRefusal::NotFound);
+    let updated = store
+        .update(id, |t| {
+            admitted = if t.status != TournamentStatus::Registration {
+                Err(AdmissionRefusal::NotInRegistration)
+            } else if t.players.contains(&wallet) {
+                Err(AdmissionRefusal::AlreadyRegistered)
+            } else if t.is_full() {
+                Err(AdmissionRefusal::Full)
+            } else {
+                t.players.push(wallet.clone());
+                t.player_elos.push(elo);
+                Ok(t.players.len())
+            };
+        })
+        .await;
+    if !updated {
+        return Err(AdmissionRefusal::NotFound);
+    }
+    let player_count = admitted?;
+    if let Some(signature) = signature {
+        store
+            .record_registration_transaction(
+                crate::signing::storage::tournament::RegistrationTransaction {
+                    tournament_id: id,
+                    player: wallet,
+                    elo,
+                    signature: signature.to_string(),
+                    confirmed_at: chrono::Utc::now().timestamp(),
+                },
+            )
+            .await;
+    }
+    Ok(player_count)
 }
 
 async fn confirm_join(
@@ -1460,74 +1776,16 @@ async fn confirm_join(
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
 
-    let tournament = state
-        .tournament_store
-        .get(id)
-        .await
-        .ok_or(StatusCode::NOT_FOUND)?;
-    if tournament.status != TournamentStatus::Registration
-        || tournament.players.iter().any(|p| p == &req.player)
-        || tournament.is_full()
-    {
-        return Err(StatusCode::CONFLICT);
-    }
-
-    // Check the password after chain verification to avoid revealing valid signatures,
-    // and before mutating the roster.
-    if let Some(ref hash) = tournament.password_hash {
-        let supplied = req.password.as_deref().unwrap_or("");
-        if !verify_join_password(hash, supplied) {
-            warn!(
-                "[tournament] rejected {} from private tournament {} — bad or missing password",
-                req.player, id
-            );
-            return Err(StatusCode::FORBIDDEN);
-        }
-    }
-    if let (Some(min), Some(max)) = (tournament.elo_min, tournament.elo_max) {
-        if req.elo < min || req.elo > max {
-            return Err(StatusCode::FORBIDDEN);
-        }
-    }
-    // A register tx built outside `build-register-tx` (e.g. a Blink) skips the ban
-    // check in `join_tournament`; the roster is only written here.
-    let bans = crate::db::repository::BanRepository::new(state.store.pool());
-    if bans.is_banned(&req.player).await.unwrap_or(false) {
-        warn!(
-            "[tournament] banned wallet {} rejected at confirm-join for tournament {}",
-            req.player, id
-        );
-        return Err(StatusCode::FORBIDDEN);
-    }
-
-    let updated = state
-        .tournament_store
-        .update(id, |t| {
-            t.players.push(player.to_string());
-            t.player_elos.push(req.elo);
-        })
-        .await;
-    if !updated {
-        return Err(StatusCode::NOT_FOUND);
-    }
-    state
-        .tournament_store
-        .record_registration_transaction(
-            crate::signing::storage::tournament::RegistrationTransaction {
-                tournament_id: id,
-                player: player.to_string(),
-                elo: req.elo,
-                signature: req.signature.clone(),
-                confirmed_at: chrono::Utc::now().timestamp(),
-            },
-        )
-        .await;
-    let player_count = state
-        .tournament_store
-        .get(id)
-        .await
-        .map(|t| t.players.len())
-        .unwrap_or(0);
+    let player_count = admit_registered_player(
+        &state.tournament_store,
+        id,
+        &player,
+        req.elo,
+        JoinPassword::Supplied(req.password.as_deref()),
+        Some(&req.signature),
+    )
+    .await
+    .map_err(AdmissionRefusal::status)?;
     if let Some(trigger_tx) = &state.tournament_trigger {
         let _ = trigger_tx
             .send(TournamentTrigger::PlayerJoined {
@@ -1865,7 +2123,7 @@ impl OnChainTournamentConfiguration {
             || self.tournament_type != format
             || self.elo_min != req.elo_min.unwrap_or(0)
             || self.elo_max != req.elo_max.unwrap_or(u32::MAX)
-            || self.min_players != req.min_players.unwrap_or(req.max_players)
+            || Some(self.min_players) != req.min_players
             || self.prize_shares != shares
         {
             return Err("Existing tournament differs from requested configuration or has already started registration; reconcile instead of recreating".into());
@@ -2300,6 +2558,136 @@ mod tests {
     use super::*;
     use anyhow::Context as _;
 
+    async fn admission_store() -> anyhow::Result<TournamentStore> {
+        // One connection: each `sqlite::memory:` connection is its own database.
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await?;
+        crate::infrastructure::database::migrate_session_db(&pool).await?;
+        Ok(TournamentStore::new(pool).await?)
+    }
+
+    fn admission_event(
+        id: u64,
+        max_players: u16,
+    ) -> crate::signing::storage::tournament::TournamentRecord {
+        let mut record = crate::signing::storage::tournament::TournamentRecord::new(id, "event", 0);
+        record.max_players = max_players;
+        record
+    }
+
+    #[tokio::test]
+    async fn admission_adds_each_wallet_once_and_records_its_signature() -> anyhow::Result<()> {
+        let store = admission_store().await?;
+        store.create(admission_event(5, 2)).await;
+        let (a, b, c) = (
+            Pubkey::new_unique(),
+            Pubkey::new_unique(),
+            Pubkey::new_unique(),
+        );
+
+        async fn admit(
+            store: &TournamentStore,
+            wallet: &Pubkey,
+        ) -> Result<usize, AdmissionRefusal> {
+            admit_registered_player(
+                store,
+                5,
+                wallet,
+                1500,
+                JoinPassword::Unavailable,
+                Some("sig"),
+            )
+            .await
+        }
+        assert_eq!(admit(&store, &a).await, Ok(1));
+        assert_eq!(
+            admit(&store, &a).await,
+            Err(AdmissionRefusal::AlreadyRegistered)
+        );
+        assert_eq!(admit(&store, &b).await, Ok(2));
+        assert_eq!(admit(&store, &c).await, Err(AdmissionRefusal::Full));
+
+        let stored = store.get(5).await.context("event missing")?;
+        assert_eq!(stored.players, vec![a.to_string(), b.to_string()]);
+        assert_eq!(stored.player_elos, vec![1500, 1500]);
+        assert_eq!(store.registration_transactions(5).await.len(), 2);
+        assert_eq!(
+            admit_registered_player(&store, 99, &a, 1500, JoinPassword::Unavailable, None).await,
+            Err(AdmissionRefusal::NotFound)
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn admission_keeps_the_server_only_rules() -> anyhow::Result<()> {
+        let store = admission_store().await?;
+        let mut private = admission_event(6, 8);
+        private.password_hash = hash_join_password("knight");
+        store.create(private).await;
+        let mut rated = admission_event(7, 8);
+        rated.elo_min = Some(1400);
+        rated.elo_max = Some(1600);
+        store.create(rated).await;
+        let mut started = admission_event(8, 8);
+        started.status = TournamentStatus::Active;
+        store.create(started).await;
+        let (wallet, banned) = (Pubkey::new_unique(), Pubkey::new_unique());
+        crate::db::repository::BanRepository::new(store.pool().clone())
+            .ban(&banned.to_string(), "test", None)
+            .await?;
+
+        // A Blink or the chain sync cannot carry an invite password.
+        assert_eq!(
+            admit_registered_player(&store, 6, &wallet, 1500, JoinPassword::Unavailable, None)
+                .await,
+            Err(AdmissionRefusal::PasswordRequired)
+        );
+        assert_eq!(
+            admit_registered_player(
+                &store,
+                6,
+                &wallet,
+                1500,
+                JoinPassword::Supplied(Some("rook")),
+                None
+            )
+            .await,
+            Err(AdmissionRefusal::PasswordRequired)
+        );
+        assert_eq!(
+            admit_registered_player(
+                &store,
+                6,
+                &wallet,
+                1500,
+                JoinPassword::Supplied(Some("knight")),
+                None
+            )
+            .await,
+            Ok(1)
+        );
+        assert_eq!(
+            admit_registered_player(&store, 7, &wallet, 1700, JoinPassword::Unavailable, None)
+                .await,
+            Err(AdmissionRefusal::EloOutOfRange)
+        );
+        assert_eq!(
+            admit_registered_player(&store, 7, &banned, 1500, JoinPassword::Unavailable, None)
+                .await,
+            Err(AdmissionRefusal::Banned)
+        );
+        assert_eq!(
+            admit_registered_player(&store, 8, &wallet, 1500, JoinPassword::Unavailable, None)
+                .await,
+            Err(AdmissionRefusal::NotInRegistration)
+        );
+        // Without a signature nothing is recorded as the registration transaction.
+        assert!(store.registration_transactions(6).await.is_empty());
+        Ok(())
+    }
+
     #[test]
     fn test_create_tournament_req_serialization() {
         let req = CreateTournamentReq {
@@ -2318,6 +2706,9 @@ mod tests {
             scheduled_at: None,
             kyc_required: false,
             password: None,
+            usdc_mint: None,
+            usdc_sponsor: None,
+            usdc_prize: None,
         };
 
         let json = serde_json::to_string(&req);
@@ -2498,6 +2889,9 @@ mod tests {
                 scheduled_at: None,
                 kyc_required: false,
                 password: None,
+                usdc_mint: None,
+                usdc_sponsor: None,
+                usdc_prize: None,
             };
             assert_eq!(req.max_players, count);
         }
@@ -2522,6 +2916,9 @@ mod tests {
             scheduled_at: None,
             kyc_required: false,
             password: None,
+            usdc_mint: None,
+            usdc_sponsor: None,
+            usdc_prize: None,
         };
 
         let default_shares = if req_large.winner_takes_all {
@@ -2559,6 +2956,9 @@ mod tests {
             scheduled_at: None,
             kyc_required: false,
             password: None,
+            usdc_mint: None,
+            usdc_sponsor: None,
+            usdc_prize: None,
         };
 
         let default_shares = if req_small.winner_takes_all {
@@ -2598,6 +2998,9 @@ mod tests {
                 scheduled_at: None,
                 kyc_required: false,
                 password: None,
+                usdc_mint: None,
+                usdc_sponsor: None,
+                usdc_prize: None,
             };
             assert_eq!(req.entry_fee_lamports, Some(fee));
         }
@@ -2623,6 +3026,9 @@ mod tests {
                 scheduled_at: None,
                 kyc_required: false,
                 password: None,
+                usdc_mint: None,
+                usdc_sponsor: None,
+                usdc_prize: None,
             };
             assert_eq!(req.tournament_id, id);
         }

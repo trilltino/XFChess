@@ -121,10 +121,7 @@ pub async fn migrate_session_db(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     run_scripts(pool, SESSION_SCRIPTS).await
 }
 
-async fn table_exists(
-    conn: &mut sqlx::SqliteConnection,
-    name: &str,
-) -> Result<bool, sqlx::Error> {
+async fn table_exists(conn: &mut sqlx::SqliteConnection, name: &str) -> Result<bool, sqlx::Error> {
     let found: Option<i64> =
         sqlx::query_scalar("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
             .bind(name)
@@ -143,14 +140,15 @@ async fn rename_legacy_accounts(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     let has_users = table_exists(&mut tx, "users").await?;
     // Next to `users_v2`, `users` is always the old login table: deployed databases have one
     // with a nullable `wallet` column. Without `users_v2`, only a table lacking `wallet` is old.
-    let users_is_legacy = has_users && (has_v2 || {
-        let wallet_columns: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM pragma_table_info('users') WHERE name = 'wallet'",
-        )
-        .fetch_one(&mut *tx)
-        .await?;
-        wallet_columns == 0
-    });
+    let users_is_legacy = has_users
+        && (has_v2 || {
+            let wallet_columns: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM pragma_table_info('users') WHERE name = 'wallet'",
+            )
+            .fetch_one(&mut *tx)
+            .await?;
+            wallet_columns == 0
+        });
     if users_is_legacy {
         if table_exists(&mut tx, "legacy_users").await? {
             // Never overwrite an earlier copy.

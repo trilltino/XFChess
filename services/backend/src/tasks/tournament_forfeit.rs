@@ -30,16 +30,29 @@ pub fn spawn_tournament_forfeit_watcher(state: Arc<AppState>) {
     });
 }
 
+/// Whether a player has the app open: it announces their signed-in wallet, or the node
+/// they registered for the tournament. Players who signed up outside the app (a Blink,
+/// the website) have no registered node, so their wallet is what shows them present.
+fn is_present(
+    player: &str,
+    node_ids: &HashMap<String, String>,
+    online_nodes: &HashSet<String>,
+    online_wallets: &HashSet<String>,
+) -> bool {
+    online_wallets.contains(player)
+        || node_ids
+            .get(player)
+            .is_some_and(|node| online_nodes.contains(node))
+}
+
 async fn run_tick(
     state: &Arc<AppState>,
     offline_since: HashMap<(u64, String), Instant>,
 ) -> HashMap<(u64, String), Instant> {
-    let online_node_ids: HashSet<String> = state
-        .presence
-        .get_all_online()
-        .into_iter()
-        .map(|p| p.node_id)
-        .collect();
+    let online = state.presence.get_all_online();
+    let online_node_ids: HashSet<String> = online.iter().map(|p| p.node_id.clone()).collect();
+    // The server sets a presence's wallet only from the app's own sign-in token.
+    let online_wallets: HashSet<String> = online.into_iter().filter_map(|p| p.pubkey).collect();
 
     let tournaments = state
         .tournament_store
@@ -61,10 +74,7 @@ async fn run_tick(
                 };
 
                 for (player_id, opponent) in [(white, black), (black, white)] {
-                    let Some(node_id) = t.node_ids.get(player_id) else {
-                        continue;
-                    };
-                    if online_node_ids.contains(node_id) {
+                    if is_present(player_id, &t.node_ids, &online_node_ids, &online_wallets) {
                         continue;
                     }
 
@@ -124,10 +134,7 @@ async fn run_tick(
                     continue;
                 }
 
-                let Some(node_id) = t.node_ids.get(player_id) else {
-                    continue;
-                };
-                if online_node_ids.contains(node_id) {
+                if is_present(player_id, &t.node_ids, &online_node_ids, &online_wallets) {
                     continue; // seen this tick — no tracked offline-since carried forward
                 }
 
@@ -204,5 +211,23 @@ async fn reconcile(state: &Arc<AppState>, tournament_id: u64) {
         {
             warn!("[tournament-forfeit] orchestrator unavailable: {e}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_player_is_present_by_wallet_or_by_registered_node() {
+        let nodes = HashMap::from([("node-player".to_string(), "node-1".to_string())]);
+        let online_nodes = HashSet::from(["node-1".to_string()]);
+        let online_wallets = HashSet::from(["wallet-player".to_string()]);
+
+        assert!(is_present("wallet-player", &HashMap::new(), &HashSet::new(), &online_wallets));
+        assert!(is_present("node-player", &nodes, &online_nodes, &HashSet::new()));
+        // Signed up outside the app and not signed in: absent, so the forfeit clock runs.
+        assert!(!is_present("blink-player", &nodes, &online_nodes, &online_wallets));
+        assert!(!is_present("node-player", &nodes, &HashSet::new(), &HashSet::new()));
     }
 }

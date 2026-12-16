@@ -10,12 +10,15 @@ use std::str::FromStr;
 
 use solana_client::rpc_client::RpcClient;
 use solana_sdk::instruction::Instruction;
+use solana_sdk::message::Message;
 use solana_sdk::pubkey::Pubkey;
 use solana_sdk::signature::{Keypair, Signer};
 use tracing::{error, info, warn};
 
 use crate::signing::orchestrator::ChainConfig;
-use crate::signing::solana::tournament_account::{fetch_bracket_match, MATCH_STATUS_COMPLETED};
+use crate::signing::solana::tournament_account::{
+    fetch_bracket_match, match_pda, MATCH_STATUS_COMPLETED,
+};
 use crate::signing::solana::{
     advance_winner_ix, initialize_match_ix, make_rpc, record_result_ix, sign_and_submit,
 };
@@ -24,44 +27,74 @@ use crate::signing::storage::tournament::{FormatState, TournamentRecord};
 use super::bracket::{EliminationState, TournamentMatch};
 use super::service::EliminationService;
 
+/// Largest serialized transaction the network accepts.
+const PACKET_DATA_SIZE: usize = 1232;
+
 /// `initialize_match` for every match of a freshly drawn bracket, round one through
-/// the final, in transaction-sized batches. Indices, rounds and pointers come from
-/// `bracket`, the same draw the store keeps, so the two cannot disagree.
+/// the final. Indices, rounds and pointers come from `bracket`, the same draw the
+/// store keeps, so the two cannot disagree.
+fn initialize_match_ixs(
+    program_id: &Pubkey,
+    authority: &Pubkey,
+    tournament_id: u64,
+    bracket: &EliminationState,
+) -> Vec<Instruction> {
+    let seat = |player: &Option<String>| player.as_deref().and_then(|p| Pubkey::from_str(p).ok());
+    bracket
+        .matches
+        .iter()
+        .map(|m| {
+            initialize_match_ix(
+                program_id,
+                crate::signing::solana::MatchInit {
+                    tournament_id,
+                    match_index: m.match_index,
+                    round: m.round,
+                    player_white: seat(&m.player_white).as_ref(),
+                    player_black: seat(&m.player_black).as_ref(),
+                    next_match_for_winner: m.next_match_for_winner,
+                    next_match_slot: m.next_match_slot,
+                    authority,
+                },
+            )
+        })
+        .collect()
+}
+
+/// Groups `ixs`, in order, into as few transactions paid and signed by `authority`
+/// as fit the packet limit. A seated match takes about 130 bytes, an empty one half that.
+fn pack(authority: &Pubkey, ixs: Vec<Instruction>) -> Vec<Vec<Instruction>> {
+    // One signature and its count precede the message.
+    const MAX_MESSAGE: usize = PACKET_DATA_SIZE - 65;
+    let mut batches: Vec<Vec<Instruction>> = Vec::new();
+    for ix in ixs {
+        if let Some(batch) = batches.last_mut() {
+            batch.push(ix.clone());
+            if Message::new(batch, Some(authority)).serialize().len() <= MAX_MESSAGE {
+                continue;
+            }
+            batch.pop();
+        }
+        batches.push(vec![ix]);
+    }
+    batches
+}
+
+/// Every match account of a freshly drawn bracket, in transaction-sized batches.
 pub fn initialize_match_batches(
     program_id: &Pubkey,
     authority: &Pubkey,
     tournament_id: u64,
     bracket: &EliminationState,
 ) -> Vec<Vec<Instruction>> {
-    const BATCH: usize = 20;
-    let seat = |player: &Option<String>| player.as_deref().and_then(|p| Pubkey::from_str(p).ok());
-    bracket
-        .matches
-        .chunks(BATCH)
-        .map(|batch| {
-            batch
-                .iter()
-                .map(|m| {
-                    initialize_match_ix(
-                        program_id,
-                        crate::signing::solana::MatchInit {
-                            tournament_id,
-                            match_index: m.match_index,
-                            round: m.round,
-                            player_white: seat(&m.player_white).as_ref(),
-                            player_black: seat(&m.player_black).as_ref(),
-                            next_match_for_winner: m.next_match_for_winner,
-                            next_match_slot: m.next_match_slot,
-                            authority,
-                        },
-                    )
-                })
-                .collect()
-        })
-        .collect()
+    pack(
+        authority,
+        initialize_match_ixs(program_id, authority, tournament_id, bracket),
+    )
 }
 
-/// Creates every match account of a freshly drawn bracket on-chain.
+/// Creates the match accounts of a freshly drawn bracket that are not on-chain yet,
+/// so a start that stopped half-way can be repeated.
 pub fn initialize_matches(
     rpc: &RpcClient,
     program_id: &Pubkey,
@@ -69,8 +102,26 @@ pub fn initialize_matches(
     tournament_id: u64,
     bracket: &EliminationState,
 ) -> Result<(), String> {
-    let batches = initialize_match_batches(program_id, &authority.pubkey(), tournament_id, bracket);
-    for (batch, ixs) in batches.iter().enumerate() {
+    const ACCOUNTS_PER_READ: usize = 100;
+    let ixs = initialize_match_ixs(program_id, &authority.pubkey(), tournament_id, bracket);
+    let pdas: Vec<Pubkey> = bracket
+        .matches
+        .iter()
+        .map(|m| match_pda(program_id, tournament_id, m.match_index))
+        .collect();
+    let mut exists = Vec::with_capacity(pdas.len());
+    for chunk in pdas.chunks(ACCOUNTS_PER_READ) {
+        let accounts = rpc
+            .get_multiple_accounts(chunk)
+            .map_err(|e| format!("read match accounts: {e}"))?;
+        exists.extend(accounts.iter().map(Option::is_some));
+    }
+    let missing = ixs
+        .into_iter()
+        .zip(exists)
+        .filter_map(|(ix, exists)| (!exists).then_some(ix))
+        .collect();
+    for (batch, ixs) in pack(&authority.pubkey(), missing).iter().enumerate() {
         sign_and_submit(rpc, authority, ixs)
             .map_err(|e| format!("initialize_match batch {batch}: {e}"))?;
     }
@@ -205,4 +256,35 @@ fn sync_match(
         sign_and_submit(rpc, authority, &[ix]).map_err(|e| format!("advance_winner: {e}"))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use solana_sdk::transaction::Transaction;
+
+    #[test]
+    fn every_bracket_size_is_created_in_transactions_that_fit_a_packet() -> anyhow::Result<()> {
+        let authority = Keypair::new();
+        for size in [2usize, 4, 8, 16, 32, 64, 128, 256] {
+            let seeds: Vec<String> = (0..size)
+                .map(|_| Pubkey::new_unique().to_string())
+                .collect();
+            let bracket = EliminationState::draw(7, &seeds);
+            let batches =
+                initialize_match_batches(&Pubkey::new_unique(), &authority.pubkey(), 7, &bracket);
+            assert_eq!(batches.iter().map(Vec::len).sum::<usize>(), size - 1);
+            for ixs in batches {
+                let tx = Transaction::new_signed_with_payer(
+                    &ixs,
+                    Some(&authority.pubkey()),
+                    &[&authority],
+                    solana_sdk::hash::Hash::new_unique(),
+                );
+                let bytes = bincode::serialize(&tx)?.len();
+                assert!(bytes <= 1232, "{size} players: a {bytes}-byte transaction");
+            }
+        }
+        Ok(())
+    }
 }

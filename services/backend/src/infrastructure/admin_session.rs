@@ -95,7 +95,10 @@ fn parse_users(raw: &str) -> Vec<Result<AdminUser, String>> {
 
 fn admin_users() -> Vec<AdminUser> {
     let raw = env::var("ADMIN_USERS").unwrap_or_default();
-    parse_users(&raw).into_iter().filter_map(Result::ok).collect()
+    parse_users(&raw)
+        .into_iter()
+        .filter_map(Result::ok)
+        .collect()
 }
 
 /// Why nobody could sign in with the current `ADMIN_USERS`, if that is the case or an entry is
@@ -242,9 +245,10 @@ fn locked_out(map: &mut FailureMap, name: &str, now: u64) -> bool {
 }
 
 fn record_failure(map: &mut FailureMap, name: &str, now: u64) {
-    let entry = map
-        .entry(name.to_string())
-        .or_insert(Failures { count: 0, last: now });
+    let entry = map.entry(name.to_string()).or_insert(Failures {
+        count: 0,
+        last: now,
+    });
     if now >= entry.last + LOCKOUT_SECS {
         entry.count = 0;
     }

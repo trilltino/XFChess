@@ -10,6 +10,7 @@ pub mod tournament_account;
 pub mod transaction_fetch;
 pub mod transactions;
 pub mod tx_guard;
+pub mod usdc_prize;
 
 pub use debug::{debug_transaction, format_debug_info, parse_program_error, TransactionDebugInfo};
 pub use instructions::{

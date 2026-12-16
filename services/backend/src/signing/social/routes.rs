@@ -150,7 +150,8 @@ struct LookupLimiter {
 
 impl LookupLimiter {
     fn allow(&mut self, node: &str, now: std::time::Instant) -> bool {
-        self.all.retain(|at| now.duration_since(*at) < LOOKUP_WINDOW);
+        self.all
+            .retain(|at| now.duration_since(*at) < LOOKUP_WINDOW);
         if self.per_node.len() > LOOKUP_NODE_TABLE_LIMIT {
             self.per_node.retain(|_, hits| {
                 hits.retain(|at| now.duration_since(*at) < LOOKUP_WINDOW);
@@ -324,7 +325,11 @@ async fn list_friends(
     node.owns(&q.node_id).map_err(forbidden)?;
     // A signed-in wallet carries its friendships to whichever device it plays from.
     if let Ok(wallet) = crate::signing::routes::auth::authed_wallet(&state, &headers).await {
-        if let Err(error) = state.friends.sync_wallet_contacts(&q.node_id, &wallet).await {
+        if let Err(error) = state
+            .friends
+            .sync_wallet_contacts(&q.node_id, &wallet)
+            .await
+        {
             tracing::warn!("[Friends] wallet contact sync failed: {error}");
         }
     }
@@ -653,7 +658,11 @@ async fn block_player(
         .ok();
     state
         .friends
-        .block(&body.blocker_node_id, wallet.as_deref(), &body.blocked_node_id)
+        .block(
+            &body.blocker_node_id,
+            wallet.as_deref(),
+            &body.blocked_node_id,
+        )
         .await
         .map(|_| StatusCode::OK)
         .map_err(|e| err(e.to_string()))

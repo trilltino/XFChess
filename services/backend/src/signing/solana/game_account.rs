@@ -252,8 +252,14 @@ mod fide_tail_tests {
 
     #[test]
     fn reads_the_typed_reason_from_the_extension() {
-        assert_eq!(termination_reason(&account_with_tail(4)), Some("threefold_claim"));
-        assert_eq!(termination_reason(&account_with_tail(12)), Some("flag_fall_without_possible_mate"));
+        assert_eq!(
+            termination_reason(&account_with_tail(4)),
+            Some("threefold_claim")
+        );
+        assert_eq!(
+            termination_reason(&account_with_tail(12)),
+            Some("flag_fall_without_possible_mate")
+        );
         assert_eq!(termination_reason(&account_with_tail(0)), None);
         assert_eq!(termination_reason(&account_with_tail(99)), None);
     }
@@ -262,7 +268,10 @@ mod fide_tail_tests {
     fn a_legacy_or_short_account_has_no_reason() {
         assert_eq!(termination_reason(&vec![7u8; 700]), None);
         assert_eq!(termination_reason(&[]), None);
-        assert_eq!(termination_reason(&vec![0u8; FIDE_EXTENSION_SIZE - 1]), None);
+        assert_eq!(
+            termination_reason(&vec![0u8; FIDE_EXTENSION_SIZE - 1]),
+            None
+        );
     }
 }
 

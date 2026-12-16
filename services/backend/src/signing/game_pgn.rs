@@ -47,10 +47,16 @@ pub async fn assemble_and_store_pgn(
     // ELO tags are best-effort — an RPC/cache miss just omits them rather
     // than failing PGN assembly for the whole game.
     if let Ok(elo) = elo_cache.get_elo(white).await {
-        assembler.tag("WhiteElo", &format!("{}", (elo.elo_rating / 100.0).round() as i64));
+        assembler.tag(
+            "WhiteElo",
+            &format!("{}", (elo.elo_rating / 100.0).round() as i64),
+        );
     }
     if let Ok(elo) = elo_cache.get_elo(black).await {
-        assembler.tag("BlackElo", &format!("{}", (elo.elo_rating / 100.0).round() as i64));
+        assembler.tag(
+            "BlackElo",
+            &format!("{}", (elo.elo_rating / 100.0).round() as i64),
+        );
     }
 
     for mv in moves {

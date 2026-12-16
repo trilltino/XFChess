@@ -694,6 +694,13 @@ async fn add_email(
     Json(req): Json<AddEmailReq>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let wallet = authed_wallet(&state, &headers).await?;
+    let email = req.email.trim().to_lowercase();
+    if !super::mailer::valid_email(&email) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Enter a valid email address".to_string(),
+        ));
+    }
 
     state
         .store
@@ -701,17 +708,21 @@ async fn add_email(
         .await
         .ok_or((StatusCode::UNAUTHORIZED, "Account not found".to_string()))?;
 
-    if state.store.find_user_by_email(&req.email).await.is_some() {
-        return Err((StatusCode::CONFLICT, "Email already in use".to_string()));
+    // Saving the address this wallet already has is a no-op, so a form that
+    // is retried after a later step failed does not trip over itself.
+    if let Some(owner) = state.store.find_user_by_email(&email).await {
+        if owner.0 != wallet {
+            return Err((StatusCode::CONFLICT, "Email already in use".to_string()));
+        }
     }
 
     state
         .store
-        .set_email(&wallet, &req.email)
+        .set_email(&wallet, &email)
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
 
-    info!("[Auth] Added email {} to wallet {}", req.email, wallet);
+    info!("[Auth] Added email {} to wallet {}", email, wallet);
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
@@ -860,6 +871,27 @@ struct InitProfileTxResp {
     profile_pda: String,
 }
 
+// init_profile uses about 21k compute units on devnet; the limit leaves room for
+// the PDA bump searches, which vary by wallet and name.
+const INIT_PROFILE_CU_LIMIT: u32 = 100_000;
+
+// Phantom adds its own priority-fee instructions to a transaction that has no
+// signatures and no compute-budget instructions, even through signTransaction.
+// That changes the message the popup asked it to sign, so the popup's check
+// refuses the result. Declaring the budget up front leaves the wallet nothing
+// to add.
+fn wallet_signed_instructions(
+    ix: solana_sdk::instruction::Instruction,
+    compute_unit_limit: u32,
+) -> [solana_sdk::instruction::Instruction; 3] {
+    use solana_compute_budget_interface::ComputeBudgetInstruction;
+    [
+        ComputeBudgetInstruction::set_compute_unit_limit(compute_unit_limit),
+        ComputeBudgetInstruction::set_compute_unit_price(0),
+        ix,
+    ]
+}
+
 async fn init_profile_tx(
     State(state): State<AppState>,
     headers: axum::http::HeaderMap,
@@ -938,7 +970,7 @@ async fn init_profile_tx(
             .map_err(|e| (StatusCode::BAD_GATEWAY, format!("RPC blockhash: {e}")))?;
 
     let tx = Transaction::new_unsigned(solana_sdk::message::Message::new_with_blockhash(
-        &[ix],
+        &wallet_signed_instructions(ix, INIT_PROFILE_CU_LIMIT),
         Some(&wallet_pk),
         &recent_blockhash,
     ));
@@ -1448,5 +1480,23 @@ mod profile_decode_tests {
              passes, Anchor stopped over-allocating and the guard is moot"
         );
         Ok(())
+    }
+
+    #[test]
+    fn wallet_signed_profile_tx_declares_its_compute_budget() {
+        let program_id = solana_sdk::pubkey::Pubkey::new_unique();
+        let ix = solana_sdk::instruction::Instruction {
+            program_id,
+            accounts: vec![],
+            data: vec![1, 2, 3],
+        };
+        let built = super::wallet_signed_instructions(ix.clone(), super::INIT_PROFILE_CU_LIMIT);
+
+        // Phantom leaves a transaction alone only when it already carries
+        // compute-budget instructions, so both must come before the program call.
+        let budget = solana_compute_budget_interface::ID;
+        assert_eq!(built[0].program_id, budget);
+        assert_eq!(built[1].program_id, budget);
+        assert_eq!(built[2], ix);
     }
 }

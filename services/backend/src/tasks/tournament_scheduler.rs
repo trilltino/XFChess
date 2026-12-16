@@ -1,26 +1,33 @@
 use crate::signing::storage::tournament::{TournamentRecord, TournamentStatus, TournamentStore};
 use crate::signing::swiss::{SwissService, SwissServiceError};
-use solana_sdk::signature::Keypair;
+use solana_sdk::signature::{Keypair, Signer};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 use xfchess_braid_server::{bridge, ResourceHub};
 
 pub const TOURNAMENT_TRIGGER_CHANNEL_SIZE: usize = 256;
 
-/// Players needed before the scheduler may start the event. The program only starts
-/// a single-elimination bracket when it is completely full, so a partial bracket is
-/// never a startable state, whatever `min_players` says.
-fn default_min_players(tournament: &TournamentRecord) -> usize {
-    if !tournament.is_swiss() {
-        return tournament.max_players as usize;
+/// Players needed before the event may start, here and on-chain. The program only
+/// starts a single-elimination bracket when it is completely full, so a partial
+/// bracket is never a startable state, whatever was asked for.
+pub fn min_players_to_start(swiss: bool, requested: Option<u16>, max_players: u16) -> u16 {
+    if swiss {
+        requested.unwrap_or_else(|| max_players.min(8))
+    } else {
+        max_players
     }
-    tournament
-        .min_players
-        .unwrap_or_else(|| tournament.max_players.min(8)) as usize
+}
+
+fn default_min_players(tournament: &TournamentRecord) -> usize {
+    usize::from(min_players_to_start(
+        tournament.is_swiss(),
+        tournament.min_players,
+        tournament.max_players,
+    ))
 }
 
 #[derive(Debug, Clone)]
@@ -51,13 +58,16 @@ pub struct TournamentScheduler {
     braid_hub: Option<Arc<ResourceHub>>,
     swiss: Option<Arc<SwissService>>,
     on_chain: Option<OnChainConfig>,
+    /// On-chain registrations the roster refused, logged once each.
+    roster_refusals: std::collections::HashSet<(u64, String)>,
 }
 
 struct OnChainConfig {
     program_id: String,
     rpc_url: String,
+    /// Signs every tournament transaction. Tournaments are also created with this
+    /// wallet as their `host_treasury`, which the program checks on start and cancel.
     vps_authority: Arc<Keypair>,
-    host_treasury: solana_sdk::pubkey::Pubkey,
 }
 
 impl TournamentScheduler {
@@ -69,8 +79,8 @@ impl TournamentScheduler {
             store: self.store.clone(),
             rpc_url: config.rpc_url.clone(),
             program_id: config.program_id.parse().ok()?,
+            host_treasury: config.vps_authority.pubkey(),
             authority: config.vps_authority.clone(),
-            host_treasury: config.host_treasury,
         })
     }
     pub fn new(store: TournamentStore) -> (Self, mpsc::Sender<TournamentTrigger>) {
@@ -84,6 +94,7 @@ impl TournamentScheduler {
                 braid_hub: None,
                 swiss: None,
                 on_chain: None,
+                roster_refusals: std::collections::HashSet::new(),
             },
             trigger_tx,
         )
@@ -103,13 +114,11 @@ impl TournamentScheduler {
         program_id: String,
         rpc_url: String,
         vps_authority: Arc<Keypair>,
-        host_treasury: solana_sdk::pubkey::Pubkey,
     ) {
         self.on_chain = Some(OnChainConfig {
             program_id,
             rpc_url,
             vps_authority,
-            host_treasury,
         });
     }
 
@@ -125,11 +134,14 @@ impl TournamentScheduler {
                             error!("[tournament-scheduler] cancellation recovery failed: {}", e);
                         }
                     }
+                    self.sync_rosters_from_chain().await;
+                    self.start_full_events().await;
                     continue;
                 }
             };
             match trigger {
                 TournamentTrigger::CheckStart { tournament_id } => {
+                    self.sync_roster_from_chain(tournament_id).await;
                     self.try_scheduled_start(tournament_id).await;
                 }
                 TournamentTrigger::PlayerJoined {
@@ -140,9 +152,11 @@ impl TournamentScheduler {
                 }
                 TournamentTrigger::AdminStart { tournament_id } => {
                     self.abort_fill_timer(tournament_id);
+                    self.sync_roster_from_chain(tournament_id).await;
                     self.start_tournament(tournament_id).await;
                 }
                 TournamentTrigger::ScheduledStart { tournament_id } => {
+                    self.sync_roster_from_chain(tournament_id).await;
                     self.try_scheduled_start(tournament_id).await;
                 }
                 TournamentTrigger::FillGraceExpired { tournament_id } => {
@@ -164,6 +178,100 @@ impl TournamentScheduler {
                 "[tournament-scheduler] Cancelled fill-grace timer for tournament {}",
                 tournament_id
             );
+        }
+    }
+
+    /// Every open event's roster, caught up with the chain.
+    async fn sync_rosters_from_chain(&mut self) {
+        for t in self.store.with_status(TournamentStatus::Registration).await {
+            self.sync_roster_from_chain(t.tournament_id).await;
+        }
+    }
+
+    /// Adds wallets registered on-chain but missing from the stored roster: a Blink
+    /// sign-up whose client never made its confirmation call, or a registration sent
+    /// straight to the program. The chain is the record of who signed up and paid, so
+    /// nothing a client says is needed. Invite-only events are skipped, since their
+    /// password cannot be checked here; the ban list applies as for any sign-up.
+    async fn sync_roster_from_chain(&mut self, tournament_id: u64) {
+        use crate::signing::routes::tournament::{
+            admit_registered_player, AdmissionRefusal, JoinPassword,
+        };
+
+        let Some(config) = &self.on_chain else {
+            return;
+        };
+        let Some(record) = self.store.get(tournament_id).await else {
+            return;
+        };
+        if record.status != TournamentStatus::Registration
+            || record.password_hash.is_some()
+            || record.is_full()
+        {
+            return;
+        }
+        let Ok(program_id) = config.program_id.parse::<solana_sdk::pubkey::Pubkey>() else {
+            return;
+        };
+        let rpc_url = config.rpc_url.clone();
+        let max_players = record.max_players;
+        let read = tokio::task::spawn_blocking(move || {
+            let rpc = crate::signing::solana::make_rpc(&rpc_url).map_err(|e| e.to_string())?;
+            crate::signing::solana::tournament_account::fetch_registered_players(
+                &rpc,
+                &program_id,
+                tournament_id,
+                max_players,
+            )
+        })
+        .await;
+        let on_chain = match read {
+            Ok(Ok(players)) => players,
+            // Not created on-chain yet, or the RPC failed: the next tick tries again.
+            Ok(Err(e)) => {
+                debug!("[tournament-scheduler] roster of {tournament_id} not read: {e}");
+                return;
+            }
+            Err(_) => return,
+        };
+        for registered in on_chain {
+            let wallet = registered.wallet.to_string();
+            if record.players.contains(&wallet) {
+                continue;
+            }
+            match admit_registered_player(
+                &self.store,
+                tournament_id,
+                &registered.wallet,
+                registered.elo,
+                JoinPassword::Unavailable,
+                None,
+            )
+            .await
+            {
+                Ok(player_count) => {
+                    info!(
+                        "[tournament-scheduler] {wallet} registered for {tournament_id} on-chain; \
+                         added to the roster ({player_count} players)"
+                    );
+                    self.handle_player_joined(tournament_id, player_count).await;
+                }
+                Err(AdmissionRefusal::AlreadyRegistered) => {}
+                // The event started, filled or went away while syncing.
+                Err(
+                    AdmissionRefusal::NotInRegistration
+                    | AdmissionRefusal::Full
+                    | AdmissionRefusal::NotFound,
+                ) => break,
+                Err(refusal) => {
+                    if self.roster_refusals.insert((tournament_id, wallet.clone())) {
+                        warn!(
+                            "[tournament-scheduler] {wallet} is registered for {tournament_id} \
+                             on-chain but kept off the roster: {refusal:?}"
+                        );
+                    }
+                }
+            }
         }
     }
 
@@ -292,6 +400,16 @@ impl TournamentScheduler {
         }
     }
 
+    /// Starts events that filled up but are still in registration: the start failed,
+    /// or the server restarted before it ran.
+    async fn start_full_events(&self) {
+        for t in self.store.with_status(TournamentStatus::Registration).await {
+            if t.scheduled_at.is_none() && t.is_full() {
+                self.start_tournament(t.tournament_id).await;
+            }
+        }
+    }
+
     async fn start_tournament(&self, tournament_id: u64) {
         if let Ok(operations) =
             crate::signing::tournament_operations::list(self.store.pool(), tournament_id).await
@@ -325,27 +443,37 @@ impl TournamentScheduler {
             let program_id_str = cfg.program_id.clone();
             let rpc_url = cfg.rpc_url.clone();
             let authority = cfg.vps_authority.clone();
-            let host_treasury = cfg.host_treasury;
 
             let result = tokio::task::spawn_blocking(move || {
+                use crate::signing::solana::tournament_account::{
+                    fetch_tournament_status, TOURNAMENT_STATUS_ACTIVE,
+                    TOURNAMENT_STATUS_REGISTRATION,
+                };
                 use crate::signing::solana::{make_rpc, sign_and_submit, start_tournament_ix};
                 use solana_sdk::pubkey::Pubkey;
-                use solana_sdk::signature::Signer;
                 use std::str::FromStr;
 
                 let program_id = Pubkey::from_str(&program_id_str)
                     .map_err(|e| format!("bad program_id: {e}"))?;
                 let rpc = make_rpc(&rpc_url).map_err(|error| error.to_string())?;
 
-                let ix = start_tournament_ix(
-                    &program_id,
-                    tournament_id,
-                    max_players,
-                    &authority.pubkey(),
-                    &host_treasury,
-                );
-                sign_and_submit(&rpc, &authority, &[ix])
-                    .map_err(|e| format!("start_tournament tx: {e}"))?;
+                // An earlier attempt may have landed the start and then failed on the
+                // bracket, so each step runs only if the chain still needs it.
+                match fetch_tournament_status(&rpc, &program_id, tournament_id)? {
+                    TOURNAMENT_STATUS_REGISTRATION => {
+                        let ix = start_tournament_ix(
+                            &program_id,
+                            tournament_id,
+                            max_players,
+                            &authority.pubkey(),
+                            &authority.pubkey(),
+                        );
+                        sign_and_submit(&rpc, &authority, &[ix])
+                            .map_err(|e| format!("start_tournament tx: {e}"))?;
+                    }
+                    TOURNAMENT_STATUS_ACTIVE => {}
+                    status => return Err(format!("on-chain status {status} cannot start")),
+                }
                 if let Some(bracket) = bracket {
                     crate::signing::elimination::chain::initialize_matches(
                         &rpc,
@@ -444,7 +572,7 @@ pub fn spawn_tournament_scheduler(
     store: TournamentStore,
     braid_hub: Option<Arc<ResourceHub>>,
     swiss: Option<Arc<SwissService>>,
-    on_chain: Option<(String, String, Arc<Keypair>, solana_sdk::pubkey::Pubkey)>,
+    on_chain: Option<(String, String, Arc<Keypair>)>,
 ) -> mpsc::Sender<TournamentTrigger> {
     let (mut scheduler, trigger_tx) = TournamentScheduler::new(store.clone());
     if let Some(hub) = braid_hub {
@@ -453,8 +581,8 @@ pub fn spawn_tournament_scheduler(
     if let Some(swiss) = swiss {
         scheduler.set_swiss(swiss);
     }
-    if let Some((program_id, rpc_url, authority, host_treasury)) = on_chain {
-        scheduler.set_on_chain(program_id, rpc_url, authority, host_treasury);
+    if let Some((program_id, rpc_url, authority)) = on_chain {
+        scheduler.set_on_chain(program_id, rpc_url, authority);
     }
     tokio::spawn(scheduler.run());
     spawn_scheduled_start_ticker(store, trigger_tx.clone());
@@ -631,7 +759,6 @@ pub fn spawn_prize_distributor(
                         distribute_tournament_prizes_ix, make_rpc, sign_and_submit,
                     };
                     use solana_sdk::pubkey::Pubkey;
-                    use solana_sdk::signature::Signer;
                     use std::str::FromStr;
 
                     let program_id = Pubkey::from_str(&program_id_str)
@@ -640,9 +767,22 @@ pub fn spawn_prize_distributor(
                     // The program pays every funded, unclaimed place in one
                     // instruction and rejects any other wallet list, so the list
                     // comes from the chain: places, shares and claimed bits.
-                    let wallets =
-                        fetch_prize_ledger(&rpc, &program_id, tournament_id)?.unpaid_wallets();
+                    let ledger = fetch_prize_ledger(&rpc, &program_id, tournament_id)?;
+                    let wallets = ledger.unpaid_wallets();
+                    let usdc_mint = ledger
+                        .usdc_prize_mint
+                        .filter(|_| ledger.has_funded_usdc_prize());
                     if wallets.is_empty() {
+                        if let Some(mint) = usdc_mint {
+                            settle_usdc_remainder(
+                                &rpc,
+                                &program_id,
+                                tournament_id,
+                                &authority,
+                                &mint,
+                                &ledger,
+                            )?;
+                        }
                         return Ok(Distribution::NothingOwed);
                     }
                     let flagged_places = wallets
@@ -651,6 +791,27 @@ pub fn spawn_prize_distributor(
                         .count();
                     if flagged_places > 0 {
                         return Ok(Distribution::Withheld(flagged_places));
+                    }
+                    if let Some(mint) = usdc_mint {
+                        // A USDC prize pays each place its USDC and SOL shares together.
+                        let signature = distribute_usdc(
+                            &rpc,
+                            &program_id,
+                            tournament_id,
+                            &authority,
+                            &mint,
+                            &wallets,
+                        )?;
+                        let paid = fetch_prize_ledger(&rpc, &program_id, tournament_id)?;
+                        settle_usdc_remainder(
+                            &rpc,
+                            &program_id,
+                            tournament_id,
+                            &authority,
+                            &mint,
+                            &paid,
+                        )?;
+                        return Ok(Distribution::Paid(signature));
                     }
                     let ix = distribute_tournament_prizes_ix(
                         &program_id,
@@ -708,6 +869,109 @@ pub fn spawn_prize_distributor(
             }
         }
     });
+}
+
+/// Token accounts created per transaction before a USDC payout; keeps each
+/// transaction well inside the size limit.
+const USDC_ACCOUNTS_PER_TX: usize = 4;
+
+/// Pays every unpaid place its USDC share, creating winners' token accounts first.
+fn distribute_usdc(
+    rpc: &solana_client::rpc_client::RpcClient,
+    program_id: &solana_sdk::pubkey::Pubkey,
+    tournament_id: u64,
+    authority: &Keypair,
+    mint: &solana_sdk::pubkey::Pubkey,
+    winners: &[solana_sdk::pubkey::Pubkey],
+) -> Result<solana_sdk::signature::Signature, String> {
+    use crate::signing::solana::sign_and_submit;
+    use crate::signing::solana::usdc_prize::{
+        create_associated_token_account_idempotent_ix, distribute_usdc_prizes_ix,
+    };
+    for batch in winners.chunks(USDC_ACCOUNTS_PER_TX) {
+        let creates: Vec<_> = batch
+            .iter()
+            .map(|winner| {
+                create_associated_token_account_idempotent_ix(&authority.pubkey(), winner, mint)
+            })
+            .collect();
+        sign_and_submit(rpc, authority, &creates)
+            .map_err(|e| format!("winner token accounts: {e}"))?;
+    }
+    let ix = distribute_usdc_prizes_ix(
+        program_id,
+        tournament_id,
+        &authority.pubkey(),
+        mint,
+        winners,
+    );
+    sign_and_submit(rpc, authority, &[ix]).map_err(|e| format!("distribute USDC tx: {e}"))
+}
+
+/// Once every place is paid, closes the tournament and sends any USDC left in
+/// escrow (unawarded places, rounding) back to the sponsor. Safe to repeat.
+fn settle_usdc_remainder(
+    rpc: &solana_client::rpc_client::RpcClient,
+    program_id: &solana_sdk::pubkey::Pubkey,
+    tournament_id: u64,
+    authority: &Keypair,
+    mint: &solana_sdk::pubkey::Pubkey,
+    ledger: &crate::signing::solana::tournament_account::PrizeLedger,
+) -> Result<(), String> {
+    use crate::signing::solana::sign_and_submit;
+    use crate::signing::solana::tournament_account::{
+        TOURNAMENT_STATUS_CLOSED as STATUS_CLOSED, TOURNAMENT_STATUS_COMPLETED as STATUS_COMPLETED,
+    };
+    use crate::signing::solana::usdc_prize::{
+        close_tournament_ix, create_associated_token_account_idempotent_ix,
+        return_usdc_prize_remainder_ix, usdc_prize_escrow,
+    };
+    if !ledger.unpaid_wallets().is_empty() {
+        return Ok(());
+    }
+    let escrow = usdc_prize_escrow(program_id, tournament_id, mint);
+    let left = rpc
+        .get_token_account_balance(&escrow)
+        .map_err(|e| format!("USDC escrow balance: {e}"))?
+        .amount
+        .parse::<u64>()
+        .unwrap_or(0);
+    if left == 0 {
+        return Ok(());
+    }
+    let sponsor = ledger.usdc_refund_recipient();
+    let mut ixs = Vec::with_capacity(3);
+    match ledger.status {
+        STATUS_COMPLETED => ixs.push(close_tournament_ix(
+            program_id,
+            tournament_id,
+            &authority.pubkey(),
+        )),
+        STATUS_CLOSED => {}
+        status => {
+            return Err(format!(
+                "tournament status {status} cannot return a USDC remainder"
+            ))
+        }
+    }
+    ixs.push(create_associated_token_account_idempotent_ix(
+        &authority.pubkey(),
+        &sponsor,
+        mint,
+    ));
+    ixs.push(return_usdc_prize_remainder_ix(
+        program_id,
+        tournament_id,
+        &authority.pubkey(),
+        mint,
+        &sponsor,
+    ));
+    let signature =
+        sign_and_submit(rpc, authority, &ixs).map_err(|e| format!("return USDC remainder: {e}"))?;
+    info!(
+        "[prize-distributor] Tournament {tournament_id}: {left} USDC base units returned to sponsor {sponsor}, sig {signature}"
+    );
+    Ok(())
 }
 
 const SCHEDULED_START_TICK: Duration = Duration::from_secs(30);

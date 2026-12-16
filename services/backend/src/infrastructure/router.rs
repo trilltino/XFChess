@@ -23,6 +23,62 @@ use axum::{extract::State, middleware, response::IntoResponse, Router};
 
 const ERROR_BODY_SCRUB_LIMIT: usize = 64 * 1024;
 
+/// The public Solana Actions ("Blinks"). Blink clients run on other sites (dial.to, X
+/// through wallet extensions), so the Actions spec has these answer every origin.
+/// The admin actions under `/api/actions/admin/` keep the normal origin list.
+fn is_public_action_path(path: &str) -> bool {
+    path.starts_with("/api/actions/") && !path.starts_with("/api/actions/admin/")
+}
+
+fn set_action_headers(headers: &mut axum::http::HeaderMap, blockchain_id: &'static str) {
+    use axum::http::{header, HeaderValue};
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        HeaderValue::from_static("*"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_METHODS,
+        HeaderValue::from_static("GET,POST,PUT,OPTIONS"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_HEADERS,
+        HeaderValue::from_static(
+            "Content-Type, Authorization, Content-Encoding, Accept-Encoding, \
+             X-Accept-Action-Version, X-Accept-Blockchain-Ids",
+        ),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_EXPOSE_HEADERS,
+        HeaderValue::from_static("X-Action-Version, X-Blockchain-Ids"),
+    );
+    headers.remove(header::ACCESS_CONTROL_ALLOW_CREDENTIALS);
+    headers.insert(
+        "x-action-version",
+        HeaderValue::from_static(crate::signing::blinks::ACTION_VERSION),
+    );
+    headers.insert("x-blockchain-ids", HeaderValue::from_static(blockchain_id));
+}
+
+/// Opens the public actions to every origin (answering their preflight itself) and
+/// adds the spec's version and chain headers. Runs outside the general CORS layer,
+/// which would otherwise drop the `Access-Control-Allow-Origin` of an unlisted site.
+async fn actions_cors(
+    State(blockchain_id): State<&'static str>,
+    request: axum::extract::Request,
+    next: middleware::Next,
+) -> axum::response::Response {
+    if !is_public_action_path(request.uri().path()) {
+        return next.run(request).await;
+    }
+    let mut response = if request.method() == axum::http::Method::OPTIONS {
+        axum::http::StatusCode::NO_CONTENT.into_response()
+    } else {
+        next.run(request).await
+    };
+    set_action_headers(response.headers_mut(), blockchain_id);
+    response
+}
+
 /// Strips URLs (and the RPC provider tokens in their paths) from 4xx/5xx
 /// bodies. Handlers format upstream errors straight into responses, and
 /// reqwest's Display includes the full request URL.
@@ -188,7 +244,10 @@ pub fn build_app_router(signing_state: AppState) -> Router<AppState> {
         .merge(puzzle_routes())
         .merge(dispute_router)
         .merge(metrics_router)
-        .nest("/admin/auth", crate::infrastructure::admin_session::routes())
+        .nest(
+            "/admin/auth",
+            crate::infrastructure::admin_session::routes(),
+        )
         .merge(
             archive_routes()
                 .with_state(signing_state.clone())
@@ -242,6 +301,12 @@ pub fn build_app_router(signing_state: AppState) -> Router<AppState> {
         // Cap caller-supplied transaction and JSON payloads at 1 MiB to bound allocation.
         .layer(axum::extract::DefaultBodyLimit::max(1024 * 1024))
         .layer(cors_layer(&signing_state.config.allowed_origins))
+        .layer(middleware::from_fn_with_state(
+            crate::signing::blinks::core::solana_blockchain_id(
+                &signing_state.config.solana_rpc_url,
+            ),
+            actions_cors,
+        ))
         // Accept or generate a request ID, attach it to the tracing span, and echo it to clients.
         .layer(tower_http::propagate_header::PropagateHeaderLayer::new(
             axum::http::HeaderName::from_static("x-request-id"),
@@ -305,5 +370,97 @@ fn cors_layer(allowed_origins: &[String]) -> tower_http::cors::CorsLayer {
     } else {
         tracing::info!("[cors] restricting origins to: {:?}", origins);
         base.allow_origin(AllowOrigin::list(origins))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::{header, Method, Request, StatusCode};
+    use axum::routing::get;
+    use tower::ServiceExt as _;
+
+    const DEVNET: &str = "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1";
+
+    /// The production layering: the origin-listed CORS layer, with the actions layer outside it.
+    fn app() -> Router {
+        Router::new()
+            .route(
+                "/api/actions/tournament/{id}",
+                get(|| async { "card" }).post(|| async { "tx" }),
+            )
+            .route(
+                "/api/actions/admin/tournament/{id}/start",
+                get(|| async { "admin" }),
+            )
+            .route("/api/tournament/{id}", get(|| async { "record" }))
+            .layer(cors_layer(&["https://xfchess.com".to_string()]))
+            .layer(middleware::from_fn_with_state(DEVNET, actions_cors))
+    }
+
+    async fn send(method: Method, path: &str) -> anyhow::Result<axum::response::Response> {
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::ORIGIN, "https://dial.to")
+            .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
+            .body(Body::empty())?;
+        Ok(app().oneshot(request).await?)
+    }
+
+    fn header_value<'a>(response: &'a axum::response::Response, name: &str) -> Option<&'a str> {
+        response.headers().get(name).and_then(|v| v.to_str().ok())
+    }
+
+    #[tokio::test]
+    async fn public_actions_answer_any_site_with_the_spec_headers() -> anyhow::Result<()> {
+        let preflight = send(Method::OPTIONS, "/api/actions/tournament/7").await?;
+        assert_eq!(preflight.status(), StatusCode::NO_CONTENT);
+        assert_eq!(
+            header_value(&preflight, "access-control-allow-origin"),
+            Some("*")
+        );
+        assert!(header_value(&preflight, "access-control-allow-headers")
+            .is_some_and(|h| h.contains("X-Accept-Action-Version")));
+
+        let card = send(Method::GET, "/api/actions/tournament/7").await?;
+        assert_eq!(card.status(), StatusCode::OK);
+        assert_eq!(
+            header_value(&card, "access-control-allow-origin"),
+            Some("*")
+        );
+        assert_eq!(
+            header_value(&card, "x-action-version"),
+            Some(crate::signing::blinks::ACTION_VERSION)
+        );
+        assert_eq!(header_value(&card, "x-blockchain-ids"), Some(DEVNET));
+        assert!(header_value(&card, "access-control-expose-headers")
+            .is_some_and(|h| h.contains("X-Blockchain-Ids")));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn admin_actions_and_other_routes_keep_the_origin_list() -> anyhow::Result<()> {
+        for path in ["/api/actions/admin/tournament/7/start", "/api/tournament/7"] {
+            let response = send(Method::GET, path).await?;
+            assert_eq!(
+                header_value(&response, "access-control-allow-origin"),
+                None,
+                "{path}"
+            );
+            assert_eq!(header_value(&response, "x-action-version"), None, "{path}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn only_non_admin_action_paths_are_public() {
+        assert!(is_public_action_path("/api/actions/tournament/1/register"));
+        assert!(!is_public_action_path(
+            "/api/actions/admin/tournament/1/start"
+        ));
+        assert!(!is_public_action_path("/api/actionsfoo"));
+        assert!(!is_public_action_path("/api/tournament/1"));
     }
 }

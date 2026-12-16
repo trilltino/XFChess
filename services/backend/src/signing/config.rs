@@ -19,7 +19,6 @@ pub struct SigningConfig {
     pub link_authority_key: Option<String>,
     pub treasury_authority_pubkey: String,
     pub admin_token: Option<String>,
-    pub tournament_fee_recipient: String,
     pub usdc_mint_pubkey: String,
     pub lichess_client_id: String,
     pub allowed_origins: Vec<String>,
@@ -75,8 +74,6 @@ impl SigningConfig {
             treasury_authority_pubkey: env::var("TREASURY_AUTHORITY_PUBKEY")
                 .unwrap_or_else(|_| "9jpjASzudVvpbgw5G7zCf7o6EvCw4ejRVcEN1aBLq4Kd".to_string()),
             admin_token: env::var("ADMIN_TOKEN").ok(),
-            tournament_fee_recipient: env::var("TOURNAMENT_FEE_RECIPIENT")
-                .unwrap_or_else(|_| "uLgR6Nx4KqQobj6e2mQUPeWQpMUauDRc2oz6wZg3Y6C".to_string()),
             usdc_mint_pubkey: env::var("USDC_MINT")
                 .unwrap_or_else(|_| "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU".to_string()),
             lichess_client_id: env::var("LICHESS_CLIENT_ID").unwrap_or_default(),
@@ -205,7 +202,6 @@ mod tests {
             link_authority_key: Some("dummy".into()),
             treasury_authority_pubkey: "9jpjASzudVvpbgw5G7zCf7o6EvCw4ejRVcEN1aBLq4Kd".into(),
             admin_token: None,
-            tournament_fee_recipient: "uLgR6Nx4KqQobj6e2mQUPeWQpMUauDRc2oz6wZg3Y6C".into(),
             usdc_mint_pubkey: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU".into(),
             lichess_client_id: String::new(),
             allowed_origins: vec!["https://xfchess.com".into()],

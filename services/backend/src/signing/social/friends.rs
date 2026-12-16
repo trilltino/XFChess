@@ -624,30 +624,32 @@ impl FriendManager {
 
     /// Blocks `target`: the pair stops being friends and neither request, invitation nor
     /// accept can pass between them until the block is lifted.
-    pub async fn block(
-        &self,
-        owner: &str,
-        owner_wallet: Option<&str>,
-        target: &str,
-    ) -> Result<()> {
+    pub async fn block(&self, owner: &str, owner_wallet: Option<&str>, target: &str) -> Result<()> {
         if owner == target {
             anyhow::bail!("You cannot block yourself");
         }
         let mut transaction = self.pool.begin().await?;
         let owner_wallet: Option<String> = match owner_wallet {
             Some(wallet) => Some(wallet.to_string()),
-            None => sqlx::query_scalar("SELECT wallet FROM wallet_nodes WHERE node_id = ?")
-                .bind(owner)
-                .fetch_optional(&mut *transaction)
-                .await?,
+            None => {
+                sqlx::query_scalar("SELECT wallet FROM wallet_nodes WHERE node_id = ?")
+                    .bind(owner)
+                    .fetch_optional(&mut *transaction)
+                    .await?
+            }
         };
         let target_wallet = match wallet_for(&mut transaction, owner, target).await? {
             Some(wallet) => Some(wallet),
             None => sqlx::query_scalar("SELECT from_pubkey FROM friend_requests WHERE from_node_id = ? AND to_node_id = ? AND from_pubkey IS NOT NULL LIMIT 1")
                 .bind(target).bind(owner).fetch_optional(&mut *transaction).await?,
         };
-        let known_display: Option<String> = sqlx::query_scalar("SELECT contact_display FROM contacts WHERE owner_node_id = ? AND contact_node_id = ?")
-            .bind(owner).bind(target).fetch_optional(&mut *transaction).await?;
+        let known_display: Option<String> = sqlx::query_scalar(
+            "SELECT contact_display FROM contacts WHERE owner_node_id = ? AND contact_node_id = ?",
+        )
+        .bind(owner)
+        .bind(target)
+        .fetch_optional(&mut *transaction)
+        .await?;
         let display = match known_display {
             Some(display) => display,
             None => sqlx::query_scalar("SELECT display FROM wallet_nodes WHERE node_id = ?")

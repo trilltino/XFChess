@@ -262,7 +262,11 @@ mod tests {
         }
 
         std::env::remove_var("ADMIN_USERS");
-        let status = app.clone().oneshot(admin_get(Some(&token))?).await?.status();
+        let status = app
+            .clone()
+            .oneshot(admin_get(Some(&token))?)
+            .await?
+            .status();
         std::env::remove_var("JWT_SECRET");
         assert_eq!(status, StatusCode::UNAUTHORIZED, "account removed");
         Ok(())

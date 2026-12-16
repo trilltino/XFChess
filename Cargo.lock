@@ -1934,6 +1934,7 @@ dependencies = [
  "xfchess-anticheat",
  "xfchess-braid-server",
  "xfchess-client-compat",
+ "xfchess-client-solana",
  "xfchess-game",
  "xfchess-rules",
  "zstd",
@@ -24193,7 +24194,6 @@ dependencies = [
  "solana-sdk 5.0.0",
  "solana-system-interface 3.3.0",
  "xfchess-client-domain",
- "xfchess-client-network",
  "xfchess-game",
  "xfchess-platform-api",
 ]

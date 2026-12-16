@@ -48,11 +48,15 @@ mod offset {
 const INITIAL_RATING: f64 = 120_000.0;
 
 fn read_u32(data: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(data.get(at..at.checked_add(4)?)?.try_into().ok()?))
+    Some(u32::from_le_bytes(
+        data.get(at..at.checked_add(4)?)?.try_into().ok()?,
+    ))
 }
 
 fn read_i64(data: &[u8], at: usize) -> Option<i64> {
-    Some(i64::from_le_bytes(data.get(at..at.checked_add(8)?)?.try_into().ok()?))
+    Some(i64::from_le_bytes(
+        data.get(at..at.checked_add(8)?)?.try_into().ok()?,
+    ))
 }
 
 /// A length-prefixed string at `at`, and the offset just past it.
@@ -250,14 +254,21 @@ mod tests {
         for (country, username, lichess) in [
             ("GB", "xfplayer", "lichess_name"),
             ("", "", ""),
-            ("DE", "twenty_char_username", "thirty_character_lichess_name_"),
+            (
+                "DE",
+                "twenty_char_username",
+                "thirty_character_lichess_name_",
+            ),
         ] {
             let bytes = serialized(&profile(country, username, lichess))?;
             let decoded = decode_profile(&bytes).map_err(anyhow::Error::msg)?;
             assert_eq!(decoded.elo_rating, 151_200.0);
             assert_eq!(decoded.elo_bullet, 130_100.0);
             assert_eq!(decoded.elo_blitz, 141_300.0);
-            assert_eq!(decoded.elo_rapid, INITIAL_RATING, "an unplayed bucket is the default");
+            assert_eq!(
+                decoded.elo_rapid, INITIAL_RATING,
+                "an unplayed bucket is the default"
+            );
             assert!(decoded.lichess_verified);
             assert_eq!(decoded.lichess_blitz, 163_000);
             assert_eq!(decoded.lichess_last_sync, 1_699_999_999);

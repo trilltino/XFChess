@@ -143,6 +143,8 @@ coverage = []
 
 [dev-dependencies]
 cu_benchmark = { path = "../../tools/cu_benchmark" }
+# The live devnet test sends the transactions the client builds.
+xfchess-client-solana = { path = "../../crates/xfchess-client-solana" }
 # Layout tests decode accounts the program itself serialized.
 xfchess-game = { workspace = true }
 anchor-lang = { workspace = true }
