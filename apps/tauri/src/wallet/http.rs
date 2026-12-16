@@ -33,6 +33,10 @@ struct LocalState {
   dist_path: std::path::PathBuf,
   wallet_ui_dist_path: std::path::PathBuf,
   needs_profile_step: Arc<std::sync::atomic::AtomicBool>,
+  // Whether the connected account has an email on file, as far as this bridge
+  // has seen: `Some(true)` once an add-email succeeds through it. The game
+  // reads it from /status so a just-saved email stops the wager email prompt.
+  wallet_has_email: Arc<Mutex<Option<bool>>>,
 }
 
 fn pending_json(pending: &PendingTx) -> serde_json::Value {
@@ -112,7 +116,10 @@ async fn post_wallet(
   Json(body): Json<serde_json::Value>,
 ) -> impl IntoResponse {
   if let Some(pk) = body["pubkey"].as_str() {
-    *s.wallet_pubkey.0.lock() = Some(pk.to_string());
+    let previous = s.wallet_pubkey.0.lock().replace(pk.to_string());
+    if previous.as_deref() != Some(pk) {
+      *s.wallet_has_email.lock() = None;
+    }
     if let Some(username) = body.get("username").and_then(|v| v.as_str()) {
       *s.wallet_username.0.lock() = if username.is_empty() {
         None
@@ -146,6 +153,7 @@ async fn post_wallet_disconnect(State(s): State<LocalState>) -> impl IntoRespons
   *s.wallet_username.0.lock() = None;
   *s.wallet_provider.0.lock() = None;
   *s.wallet_jwt.0.lock() = None;
+  *s.wallet_has_email.lock() = None;
   if let Some(request) = s.pending.lock().take() {
     let _ = request.response.send(Err("Wallet disconnected".into()));
   }
@@ -195,12 +203,14 @@ async fn get_status(
   let pubkey = s.wallet_pubkey.0.lock().clone();
   let username = s.wallet_username.0.lock().clone();
   let provider = s.wallet_provider.0.lock().clone();
+  let has_email = *s.wallet_has_email.lock();
   Json(serde_json::json!({
     "bridge_pid": std::process::id(),
     "connected": pubkey.is_some(),
     "pubkey": pubkey,
     "username": username,
     "provider": provider,
+    "has_email": has_email,
   }))
   .into_response()
 }
@@ -326,15 +336,20 @@ async fn api_sync_profile(headers: axum::http::HeaderMap) -> impl IntoResponse {
   .await
 }
 async fn api_add_email(
+  State(s): State<LocalState>,
   headers: axum::http::HeaderMap,
   Json(body): Json<serde_json::Value>,
-) -> impl IntoResponse {
-  proxy_post(
+) -> axum::response::Response {
+  let response = proxy_post(
     &format!("{}/api/auth/add-email", get_backend_url()),
     body,
     &headers,
   )
-  .await
+  .await;
+  if response.status().is_success() {
+    *s.wallet_has_email.lock() = Some(true);
+  }
+  response
 }
 async fn api_me(headers: axum::http::HeaderMap) -> impl IntoResponse {
   let client = match backend_client() {
@@ -519,6 +534,17 @@ async fn api_open_profile_step(State(s): State<LocalState>) -> impl IntoResponse
   StatusCode::OK
 }
 
+// Ask for the account's email only, before a wager; the wallet UI routes on the
+// popup step, which reaches an already-open popup through /pending/stream.
+async fn api_open_email_step(State(s): State<LocalState>) -> impl IntoResponse {
+  if s.pending.lock().is_some() {
+    return StatusCode::CONFLICT;
+  }
+  open_wallet_popup_with_step(Some("email"));
+  s.notify.send_replace(());
+  StatusCode::OK
+}
+
 // GET /api/needs-profile-step — wallet-ui polls this; returns true once then clears the flag.
 async fn api_needs_profile_step(State(s): State<LocalState>) -> impl IntoResponse {
   let needs = s
@@ -609,6 +635,7 @@ fn bridge_routes() -> Router<LocalState> {
     .route("/api/simulate-tx", post(api_simulate_tx))
     .route("/api/game/launch", post(api_game_launch))
     .route("/api/open-profile-step", post(api_open_profile_step))
+    .route("/api/open-email-step", post(api_open_email_step))
     .route("/api/needs-profile-step", get(api_needs_profile_step))
     .route("/api/set-backend-url", post(api_set_backend_url))
     .route("/api/backend-url", get(api_get_backend_url))
@@ -697,6 +724,7 @@ pub(crate) async fn http_server(listener: TcpListener, app: tauri::AppHandle) {
     dist_path,
     wallet_ui_dist_path,
     needs_profile_step: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    wallet_has_email: Arc::new(Mutex::new(None)),
   };
 
   let router = bridge_routes();
@@ -772,7 +800,7 @@ mod coverage_tests {
       .map(std::path::PathBuf::from)
       .unwrap_or_else(|| {
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-          .join("../target/coverage/desktop/surfaces")
+          .join("../../target/coverage/desktop/surfaces")
       });
     std::fs::create_dir_all(&out)?;
     let rows: Vec<_> = rows

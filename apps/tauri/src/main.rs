@@ -120,7 +120,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
       let backend_url = std::env::var("VITE_BACKEND_URL")
         .or_else(|_| std::env::var("SIGNING_SERVICE_URL"))
         .or_else(|_| std::env::var("BACKEND_URL"))
-        .unwrap_or_else(|_| "https://xfchess.com".to_string());
+        .unwrap_or_else(|_| wallet::default_backend_url().to_string());
       services::notification_poller::start_poller(
         app.handle().clone(),
         backend_url,

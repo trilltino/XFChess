@@ -3,7 +3,8 @@ import { API_BASE, SESSION_ID, apiGet, apiPost, closePopup, logLifecycle, withTi
 import { PRIMARY, PRIMARY_DIM, PRIMARY_BORDER, BG, CARD_BG, BORDER, TEXT, TEXT_DIM, TEXT_MUTED, INPUT_BG, RED, RED_DIM, RED_BORDER } from "./wallet/theme";
 import { PrimaryBtn, ErrorMsg } from "./wallet/components";
 import { TransactionSigner } from "./wallet/TransactionSigner";
-import { validateSignedTransaction, assertWalletAddress, serializeWalletTransaction } from "./wallet/transactions";
+import { validateSignedTransaction, assertWalletAddress, serializeWalletTransaction, describeTransactionChange } from "./wallet/transactions";
+import { fetchAccountEmail, isValidEmail, saveAccountEmail } from "./wallet/email";
 
 import { useState, useEffect, useRef, type CSSProperties } from "react";
 import { usePrivy, useLogin, useLogout } from "@privy-io/react-auth";
@@ -13,7 +14,7 @@ import { connectExtension } from "./wallet/extension";
 import { privyWalletSource } from "./wallet/privy";
 import { PRIVY_ENABLED, SOLANA_CHAIN } from "./privy/config";
 
-type Step = "wallet" | "profile" | "splash" | "sign";
+type Step = "wallet" | "profile" | "email" | "splash" | "sign";
 
 
 
@@ -564,19 +565,51 @@ function ProfileStep({
   const [handle, setHandle] = useState(defaultHandle || localStorage.getItem("xfchess_username") || "");
   const [country, setCountry] = useState("");
   const [dob, setDob] = useState("");
+  const [email, setEmail] = useState("");
+  // Ask only an account known to have no email. If the lookup fails the field
+  // stays hidden rather than risk replacing an address already on file; the
+  // game's wager check opens the email step if one is really missing.
+  const [emailOnFile, setEmailOnFile] = useState<"unknown" | "yes" | "no">("unknown");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const token = await getAuthToken();
+        if (!token) return;
+        const existing = await fetchAccountEmail(token);
+        if (active) setEmailOnFile(existing === null ? "no" : "yes");
+      } catch { /* leave it unknown */ }
+    })();
+    return () => { active = false; };
+  }, []);
+
+  const askEmail = emailOnFile === "no";
+  const emailEntered = email.trim().length > 0;
+  // Sign-up may skip the email; the profile step opened by a wager needs it,
+  // the same as the email-only step would.
+  const emailOk = !askEmail || (emailEntered ? isValidEmail(email) : !requireOnchain);
   const countryValid = /^[A-Za-z]{2}$/.test(country.trim());
   const dobValid = !!dob;
-  const canSubmit = handle.length >= 3 && (!requireOnchain || (countryValid && dobValid));
+  const canSubmit = handle.length >= 3 && (!requireOnchain || (countryValid && dobValid)) && emailOk;
 
   const submit = async () => {
     if (!canSubmit) return;
     setSaving(true);
     setError(null);
+    apiPost("/api/debug-log", {
+      msg: `ProfileStep submit — requireOnchain=${requireOnchain} email=${askEmail ? (emailEntered ? "entered" : "skipped") : emailOnFile === "yes" ? "on file" : "unknown"}`,
+    }).catch(() => {});
     try {
       const token = await getAuthToken();
+      // Saved first: re-saving the same address is a no-op, so a retry after a
+      // later failure here does not trip over it.
+      if (askEmail && emailEntered) {
+        if (!token) throw new Error("Not signed in — reopen from the game client and try again.");
+        await saveAccountEmail(token, email);
+      }
       if (requireOnchain) {
         const walletPubkey =
           pubkey ?? localStorage.getItem("xfchess_wallet_pubkey") ?? localStorage.getItem("xfchess_wallet");
@@ -665,7 +698,15 @@ function ProfileStep({
               );
               signedB64 = Buffer.from(serializeWalletTransaction(signed)).toString("base64");
             }
-            validateSignedTransaction(original, signedB64, pubkey!);
+            try {
+              // The wallet alone signs and pays here, so it may set its own fee.
+              validateSignedTransaction(original, signedB64, walletPubkey, { walletMayAdjustFees: true });
+            } catch (rejected) {
+              apiPost("/api/debug-log", {
+                msg: `ProfileStep signed tx rejected — ${describeTransactionChange(original, signedB64)}`,
+              }).catch(() => {});
+              throw rejected;
+            }
             logLifecycle("SIGNATURE_RECEIVED");
           } catch (e: any) {
             if (isNetworkMismatchError(e)) throw new Error(NETWORK_MISMATCH_MESSAGE);
@@ -713,7 +754,12 @@ function ProfileStep({
       localStorage.setItem("xfchess_username", handle);
       onComplete(handle);
     } catch (e: any) {
-      setError(e.message || String(e));
+      const message = e?.message || String(e);
+      setError(message);
+      // The popup is the only place this shows otherwise; the bridge log keeps it.
+      apiPost("/api/debug-log", {
+        msg: `ProfileStep submit failed — requireOnchain=${requireOnchain}: ${message}`,
+      }).catch(() => {});
     } finally {
       setSaving(false);
     }
@@ -734,6 +780,15 @@ function ProfileStep({
       </div>
       {error && <ErrorMsg msg={error} />}
       <InputField label="Chess Handle" value={handle} onChange={setHandle} placeholder="e.g. DragonKnight99" />
+      {askEmail && (
+        <InputField
+          label={requireOnchain ? "Email" : "Email (optional)"}
+          value={email}
+          onChange={setEmail}
+          type="email"
+          placeholder="you@example.com"
+        />
+      )}
       {requireOnchain && (
         <>
           <InputField label="Country (2-letter code)" value={country} onChange={(v) => setCountry(v.toUpperCase())} placeholder="e.g. GB" />
@@ -744,6 +799,7 @@ function ProfileStep({
         {requireOnchain
           ? "This submits a one-time on-chain transaction to create your Solana profile."
           : "Your handle is saved to your account. On-chain Solana setup happens when you first wager."}
+        {askEmail && !requireOnchain && " If you skip the email, we'll ask for it before your first wager."}
       </p>
       <PrimaryBtn
         onClick={submit}
@@ -753,6 +809,84 @@ function ProfileStep({
       >
         {requireOnchain ? "Create Profile & Continue" : "Save & Enter Arena"}
       </PrimaryBtn>
+    </Card>
+  );
+}
+
+
+// Opened by the game before a wager when the account has no email on file. The
+// save goes through the bridge, which tells the game to stop asking.
+function EmailStep({ onClose }: { onClose: () => void }) {
+  const [email, setEmail] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // The game's view can trail an email added elsewhere. Re-saving the address
+  // already on file is a no-op for the backend but lets the bridge tell the
+  // game, so the wager is not held up by this window reopening.
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const token = await getAuthToken();
+        if (!token) return;
+        const existing = await fetchAccountEmail(token);
+        if (!active || existing === null) return;
+        await saveAccountEmail(token, existing);
+        if (active) onClose();
+      } catch { /* show the form; saving reports any real problem */ }
+    })();
+    return () => { active = false; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!saved) return;
+    const timer = setTimeout(onClose, 2000);
+    return () => clearTimeout(timer);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saved]);
+
+  const submit = async () => {
+    if (!isValidEmail(email)) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const token = await getAuthToken();
+      if (!token) throw new Error("Not signed in — reopen from the game client and try again.");
+      await saveAccountEmail(token, email);
+      setSaved(true);
+    } catch (e: any) {
+      const message = e?.message || String(e);
+      setError(message);
+      apiPost("/api/debug-log", { msg: `EmailStep save failed: ${message}` }).catch(() => {});
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Card showClose={true} onClose={onClose}>
+      <div style={{ textAlign: "center" as const, marginBottom: 28 }}>
+        <h2 style={{ fontSize: 22, fontWeight: 800, fontFamily: "'Cinzel', serif", color: TEXT }}>
+          Add Your Email
+        </h2>
+        <p style={{ fontSize: 13, color: TEXT_DIM, marginTop: 4 }}>
+          {saved
+            ? "Email saved. Head back to the game to start your wager."
+            : "Wagered games need an email on your account for recovery and notifications."}
+        </p>
+      </div>
+      {error && <ErrorMsg msg={error} />}
+      {!saved && (
+        <>
+          <InputField label="Email" value={email} onChange={setEmail} type="email" placeholder="you@example.com" />
+          <PrimaryBtn onClick={submit} loading={saving} disabled={!isValidEmail(email)} style={{ marginTop: 4 }}>
+            Save Email
+          </PrimaryBtn>
+        </>
+      )}
     </Card>
   );
 }
@@ -775,6 +909,7 @@ function Onboarding() {
     const s = params.get("step");
     if (s === "connect_wallet") return "wallet";
     if (s === "profile") return "profile";
+    if (s === "email") return "email";
     // Devnet skips consent and opens wallet selection directly.
     if (s === "sign") return "sign";
     return "wallet";
@@ -838,6 +973,8 @@ function Onboarding() {
         } else if (state.step === "profile") {
           setRequireOnchain(true);
           setStep("profile");
+        } else if (state.step === "email") {
+          setStep("email");
         }
       } catch { /* Ignore malformed events; the bridge sends the next state. */ }
     };
@@ -1040,6 +1177,8 @@ function Onboarding() {
 
       {/* Game is already running — auto-close shortly after showing the
           welcome message; "View Profile Hub" also closes immediately. */}
+      {step === "email"   && <EmailStep onClose={closePopup} />}
+
       {step === "splash"  && <SplashStep username={username} onComplete={closePopup} />}
 
       {/* A signing deep link with an existing session skips login and waits for the pending transaction. */}

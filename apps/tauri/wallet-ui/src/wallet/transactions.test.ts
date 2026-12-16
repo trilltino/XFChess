@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Buffer } from "buffer";
-import { Keypair, Transaction, TransactionMessage, VersionedTransaction, PublicKey } from "@solana/web3.js";
-import { assertWalletAddress, validateSignedTransaction, validateMessageSignature } from "./transactions";
+import { ComputeBudgetProgram, Keypair, Transaction, TransactionMessage, VersionedTransaction, PublicKey } from "@solana/web3.js";
+import { assertWalletAddress, describeTransactionChange, validateSignedTransaction, validateMessageSignature } from "./transactions";
 import { refreshBlockhash, withTimeout } from "./bridge";
 import nacl from "tweetnacl";
 import { connectExtension } from "./extension";
@@ -105,6 +105,72 @@ describe.each([false, true])("transaction signing (versioned=%s)", versioned => 
     expect(await refreshBlockhash(tx)).toBe(false);
     expect(tx.message.recentBlockhash).toBe(hash);
     expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+it("names the instructions a wallet added when it changes a transaction", () => {
+  const wallet = Keypair.generate();
+  const program = new PublicKey(new Uint8Array(32).fill(8));
+  const call = { programId: program, keys: [], data: Buffer.from([1]) };
+  const original = encode(new Transaction({ feePayer: wallet.publicKey, recentBlockhash: hash }).add(call));
+  // What Phantom does to a transaction that declares no compute budget.
+  const signed = new Transaction({ feePayer: wallet.publicKey, recentBlockhash: hash })
+    .add(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 1000 }), call);
+  signed.partialSign(wallet);
+  expect(() => validateSignedTransaction(original, encode(signed), wallet.publicKey.toBase58())).toThrow(/changed/);
+  expect(describeTransactionChange(original, encode(signed))).toBe(
+    `requested [${program.toBase58()}(|01)], signed [${ComputeBudgetProgram.programId.toBase58()}(|03e803000000000000), `
+    + `${program.toBase58()}(|01)], same blockhash`);
+});
+
+describe("a wallet that alone signs and pays may set its own fee", () => {
+  const program = new PublicKey(new Uint8Array(32).fill(8));
+  const account = new PublicKey(new Uint8Array(32).fill(9));
+  const call = (data = [1]) => ({ programId: program, keys: [{ pubkey: account, isSigner: false, isWritable: true }], data: Buffer.from(data) });
+  const budget = (microLamports: number) => [
+    ComputeBudgetProgram.setComputeUnitLimit({ units: 100_000 }),
+    ComputeBudgetProgram.setComputeUnitPrice({ microLamports }),
+  ];
+  const build = (wallet: Keypair, instructions: Parameters<Transaction["add"]>) =>
+    new Transaction({ feePayer: wallet.publicKey, recentBlockhash: hash }).add(...instructions);
+  const lenient = { walletMayAdjustFees: true };
+
+  it("accepts Solflare replacing the requested priority fee", () => {
+    const wallet = Keypair.generate();
+    const original = encode(build(wallet, [...budget(0), call()]));
+    const signed = build(wallet, [...budget(50_000), call()]);
+    signed.partialSign(wallet);
+    expect(() => validateSignedTransaction(original, encode(signed), wallet.publicKey.toBase58())).toThrow(/changed/);
+    expect(() => validateSignedTransaction(original, encode(signed), wallet.publicKey.toBase58(), lenient)).not.toThrow();
+  });
+
+  it("accepts Phantom adding a priority fee", () => {
+    const wallet = Keypair.generate();
+    const original = encode(build(wallet, [call()]));
+    const signed = build(wallet, [...budget(50_000), call()]);
+    signed.partialSign(wallet);
+    expect(() => validateSignedTransaction(original, encode(signed), wallet.publicKey.toBase58(), lenient)).not.toThrow();
+  });
+
+  it("still rejects a changed program call or a missing signature", () => {
+    const wallet = Keypair.generate();
+    const original = encode(build(wallet, [...budget(0), call()]));
+    const changed = build(wallet, [...budget(0), call([2])]);
+    changed.partialSign(wallet);
+    expect(() => validateSignedTransaction(original, encode(changed), wallet.publicKey.toBase58(), lenient)).toThrow(/changed/);
+    const unsigned = build(wallet, [...budget(50_000), call()]);
+    expect(() => validateSignedTransaction(original, encode(unsigned), wallet.publicKey.toBase58(), lenient)).toThrow(/invalid/);
+  });
+
+  it("does not apply when another signer is on the transaction", () => {
+    const wallet = Keypair.generate();
+    const server = Keypair.generate();
+    const cosigned = (microLamports: number) => build(wallet, [...budget(microLamports),
+      { programId: program, keys: [{ pubkey: server.publicKey, isSigner: true, isWritable: false }], data: Buffer.from([1]) }]);
+    const original = encode(cosigned(0));
+    const signed = cosigned(50_000);
+    signed.partialSign(wallet);
+    expect(() => validateSignedTransaction(original, encode(signed), wallet.publicKey.toBase58(), lenient)).toThrow(/changed/);
   });
 });
 

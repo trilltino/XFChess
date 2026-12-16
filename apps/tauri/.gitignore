@@ -69,7 +69,6 @@ generated/
 secrets/
 private/
 
-package-lock.json
 yarn.lock
 bun.lockb
 

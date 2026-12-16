@@ -1,5 +1,5 @@
 import { Buffer } from "buffer";
-import { Transaction, VersionedTransaction } from "@solana/web3.js";
+import { ComputeBudgetProgram, Transaction, VersionedTransaction, type VersionedMessage } from "@solana/web3.js";
 import nacl from "tweetnacl";
 import bs58 from "bs58";
 
@@ -27,12 +27,67 @@ export function validateMessageSignature(messageBase64: string, signedBase64: st
   }
 }
 
-export function validateSignedTransaction(originalBase64: string, signedBase64: string, wallet: string): void {
+const COMPUTE_BUDGET = ComputeBudgetProgram.programId.toBase58();
+
+// Each instruction as program, resolved accounts and data. Compute-budget
+// instructions are shown with their data, since fees are what wallets change.
+function describeInstructions(message: VersionedMessage, skipComputeBudget: boolean): string[] {
+  return message.compiledInstructions.flatMap(ix => {
+    const program = message.staticAccountKeys[ix.programIdIndex]?.toBase58() ?? "?";
+    if (skipComputeBudget && program === COMPUTE_BUDGET) return [];
+    const accounts = ix.accountKeyIndexes.map(i =>
+      `${message.staticAccountKeys[i]?.toBase58() ?? "?"}:${message.isAccountSigner(i) ? "s" : ""}${message.isAccountWritable(i) ? "w" : ""}`);
+    return [`${program}(${accounts.join(" ")}|${Buffer.from(ix.data).toString("hex")})`];
+  });
+}
+
+// True when the wallet alone signs and pays, and it changed only compute-budget
+// instructions: the fee it pays is the wallet's call (Phantom adds a priority
+// fee, Solflare replaces the one given). Every other instruction must match.
+function onlyWalletFeesChanged(original: VersionedMessage, signed: VersionedMessage, wallet: string): boolean {
+  const walletAlonePays = (message: VersionedMessage) => message.header.numRequiredSignatures === 1
+    && message.staticAccountKeys[0]?.toBase58() === wallet && message.addressTableLookups.length === 0;
+  if (!walletAlonePays(original) || !walletAlonePays(signed) || original.recentBlockhash !== signed.recentBlockhash) {
+    return false;
+  }
+  const requested = describeInstructions(original, true);
+  const returned = describeInstructions(signed, true);
+  return requested.length === returned.length && requested.every((ix, i) => ix === returned[i]);
+}
+
+// For the bridge log when validateSignedTransaction refuses a result.
+export function describeTransactionChange(originalBase64: string, signedBase64: string): string {
+  try {
+    const decode = (b64: string) => VersionedTransaction.deserialize(Buffer.from(b64, "base64")).message;
+    const requested = decode(originalBase64);
+    const signed = decode(signedBase64);
+    const blockhash = requested.recentBlockhash === signed.recentBlockhash ? "same blockhash" : "blockhash changed";
+    return `requested [${describeInstructions(requested, false).join(", ")}], signed [${describeInstructions(signed, false).join(", ")}], ${blockhash}`;
+  } catch (e: any) {
+    return `could not decode the transactions: ${e?.message || e}`;
+  }
+}
+
+export function validateSignedTransaction(
+  originalBase64: string,
+  signedBase64: string,
+  wallet: string,
+  { walletMayAdjustFees = false }: { walletMayAdjustFees?: boolean } = {},
+): void {
   const original = VersionedTransaction.deserialize(Buffer.from(originalBase64, "base64"));
   const signed = VersionedTransaction.deserialize(Buffer.from(signedBase64, "base64"));
   const message = original.message.serialize();
   if (!Buffer.from(message).equals(Buffer.from(signed.message.serialize()))) {
-    throw new Error("The wallet changed the requested transaction");
+    if (!walletMayAdjustFees || !onlyWalletFeesChanged(original.message, signed.message, wallet)) {
+      throw new Error("The wallet changed the requested transaction");
+    }
+    // The wallet is the only signer, so its signature over its own version is
+    // the whole check.
+    if (signed.signatures.length !== 1
+      || !nacl.sign.detached.verify(signed.message.serialize(), signed.signatures[0], bs58.decode(wallet))) {
+      throw new Error("The wallet returned an invalid or incomplete signature");
+    }
+    return;
   }
   const keys = original.message.staticAccountKeys;
   const required = original.message.header.numRequiredSignatures;

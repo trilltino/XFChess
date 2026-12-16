@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Package built release binaries, sign, and notarize XFChess.app.
 # Signing environment: APPLE_SIGNING_IDENTITY, APPLE_ID, APPLE_PASSWORD,
-# APPLE_TEAM_ID; see docs/PUBLISHING.md.
+# APPLE_TEAM_ID. Without them the app is packaged unsigned.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -26,7 +26,7 @@ if [ ! -f "$ROOT/stockfish" ]; then
 fi
 cp "$ROOT/stockfish" "$APPDIR/Contents/MacOS/stockfish"
 
-cp -R "$ROOT/assets" "$APPDIR/Contents/Resources/assets"
+cp -R "$ROOT/apps/xfchess-client/assets" "$APPDIR/Contents/Resources/assets"
 
 # wallet-ui is served by xfchess-tauri itself from next to its own binary
 # (see wallet_ui_dist_path in apps/tauri/src/main.rs, resolved via current_exe()).
@@ -60,6 +60,10 @@ cat > "$APPDIR/Contents/MacOS/launch" <<'EOF'
 DIR="$(cd "$(dirname "$0")" && pwd)"
 export BACKEND_URL="${BACKEND_URL:-https://xfchess.com}"
 export SIGNING_SERVICE_URL="${SIGNING_SERVICE_URL:-https://xfchess.com}"
+# Finder starts apps in "/", and the assets live in Resources rather than next to
+# the executable, so point both the working directory and Bevy at them.
+export BEVY_ASSET_ROOT="$DIR/../Resources"
+cd "$BEVY_ASSET_ROOT"
 "$DIR/xfchess-tauri" &
 exec "$DIR/xfchess"
 EOF

@@ -119,7 +119,24 @@ pub(super) fn get_backend_url() -> String {
   }
   std::env::var("SIGNING_SERVICE_URL")
     .or_else(|_| std::env::var("BACKEND_URL"))
-    .unwrap_or_else(|_| "https://xfchess.com".to_string())
+    .unwrap_or_else(|_| default_backend_url().to_string())
+}
+
+/// The server players use.
+const PRODUCTION_SERVER_URL: &str = "https://xfchess.com";
+/// The devnet server, where money is play money. Today it is the same server; at the
+/// mainnet launch it gets its own address. Keep in step with `DEVNET_SERVER_URL` in
+/// `xfchess-client-network`.
+const DEVNET_SERVER_URL: &str = "https://xfchess.com";
+
+/// The backend when nothing names one: the devnet server in debug builds, the production
+/// server in release builds.
+pub(crate) fn default_backend_url() -> &'static str {
+  if cfg!(debug_assertions) {
+    DEVNET_SERVER_URL
+  } else {
+    PRODUCTION_SERVER_URL
+  }
 }
 
 pub(super) fn set_backend_url_override(url: String) {

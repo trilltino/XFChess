@@ -1,5 +1,5 @@
 ; Package the signed payload from release/win. Sign all binaries before
-; makensis, then sign Setup.exe. See docs/PUBLISHING.md.
+; makensis, then sign Setup.exe.
 
 !define APP_NAME      "XFChess"
 !define APP_PUBLISHER "trilltino"
@@ -10,7 +10,7 @@
   !define APP_VERSION "0.1.0"
 !endif
 !ifndef PAYLOAD_DIR
-  !define PAYLOAD_DIR "..\..\release\win"
+  !define PAYLOAD_DIR "..\..\..\release\win"
 !endif
 
 ; Override endpoints with makensis /DBACKEND_URL=... /DSIGNING_URL=... .
@@ -25,7 +25,7 @@
 Unicode true
 SetCompressor /SOLID lzma
 Name "${APP_NAME} ${APP_VERSION}"
-OutFile "..\..\release\XFChess-Setup-${APP_VERSION}.exe"
+OutFile "..\..\..\release\XFChess-Setup-${APP_VERSION}.exe"
 InstallDir "$PROGRAMFILES64\${APP_NAME}"
 InstallDirRegKey HKLM "Software\${APP_NAME}" "InstallDir"
 RequestExecutionLevel admin
