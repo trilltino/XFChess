@@ -10,6 +10,8 @@ const FAKE_RELEASE = {
     { name: 'XFChess-Setup-1.2.3.exe', browser_download_url: 'https://example.com/download/win.exe' },
     { name: 'XFChess-1.2.3.dmg', browser_download_url: 'https://example.com/download/mac.dmg' },
     { name: 'XFChess-linux-x86_64-1.2.3.tar.gz', browser_download_url: 'https://example.com/download/linux.tar.gz' },
+    { name: 'XFChess-chromeos-x86_64-1.2.3.tar.gz', browser_download_url: 'https://example.com/download/chromeos.tar.gz' },
+    { name: 'XFChess-android-arm64-1.2.3.apk', browser_download_url: 'https://example.com/download/android.apk' },
   ],
 };
 
@@ -50,6 +52,20 @@ test.describe('Play page platform downloads', () => {
     await expect(page).toHaveURL('https://example.com/download/linux.tar.gz');
   });
 
+  test('Chrome OS button redirects to the matching release asset', async ({ page }) => {
+    await mockLatestRelease(page);
+    await page.goto('/play');
+    await page.locator('button', { hasText: 'Chrome OS' }).click();
+    await expect(page).toHaveURL('https://example.com/download/chromeos.tar.gz');
+  });
+
+  test('Android button redirects to the APK', async ({ page }) => {
+    await mockLatestRelease(page);
+    await page.goto('/play');
+    await page.locator('button', { hasText: 'Android' }).click();
+    await expect(page).toHaveURL('https://example.com/download/android.apk');
+  });
+
   test('falls back to the releases page when the GitHub API call fails', async ({ page }) => {
     await mockLatestRelease(page, 500);
     await page.goto('/play');
@@ -62,7 +78,7 @@ test.describe('Play page platform downloads', () => {
     const link = page.getByRole('link', { name: 'Instructions' });
     await expect(link).toHaveAttribute(
       'href',
-      'https://github.com/trilltino/XFChess/blob/main/docs/INSTALL.md'
+      'https://github.com/trilltino/XFChess/blob/main/INSTALLATION.md'
     );
     await expect(link).toHaveAttribute('target', '_blank');
   });

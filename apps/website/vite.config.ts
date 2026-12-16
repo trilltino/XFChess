@@ -2,6 +2,10 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'path'
 
+// In development /api goes to the devnet server, the one test builds use. Set
+// XFCHESS_DEV_BACKEND=http://127.0.0.1:8090 to use a server running on this PC instead.
+const devBackend = process.env.XFCHESS_DEV_BACKEND || 'https://xfchess.com'
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react()],
@@ -20,10 +24,11 @@ export default defineConfig({
       allow: ['..', './pkg'],
     },
     proxy: {
-      // Forward /api/** to the local backend in dev so apiPost('') relative URLs resolve.
+      // Forward /api/** so the site's relative API URLs reach a backend in dev.
       '/api': {
-        target: 'http://localhost:8090',
+        target: devBackend,
         changeOrigin: true,
+        secure: true,
       },
     },
   },

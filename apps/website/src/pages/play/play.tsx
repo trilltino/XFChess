@@ -1,22 +1,25 @@
 import { motion } from 'framer-motion';
-import { WindowsIcon, MacIcon, LinuxIcon, ChromeOSIcon } from '../../components/PlatformIcons';
+import { WindowsIcon, MacIcon, LinuxIcon, ChromeOSIcon, AndroidIcon } from '../../components/PlatformIcons';
 import { SeoHead } from '../../components/SeoHead';
 import { VideoGameSchema } from '../../components/StructuredData';
 import { PAGE_METADATA } from '../../lib/seo/metadata';
 
 const GITHUB_REPO = 'trilltino/XFChess';
 const RELEASES_URL = `https://github.com/${GITHUB_REPO}/releases`;
-const INSTRUCTIONS_URL = `https://github.com/${GITHUB_REPO}/blob/main/docs/INSTALL.md`;
+const INSTRUCTIONS_URL = `https://github.com/${GITHUB_REPO}/blob/main/INSTALLATION.md`;
 
-// Resolve versioned asset names from the latest GitHub release; see docs/INSTALL.md.
-const ASSET_PATTERNS: Record<'windows' | 'macos' | 'linux' | 'chromeos', RegExp> = {
+type Platform = 'windows' | 'macos' | 'linux' | 'chromeos' | 'android';
+
+// Resolve versioned asset names from the latest GitHub release.
+const ASSET_PATTERNS: Record<Platform, RegExp> = {
   windows: /^XFChess-Setup-.*\.exe$/i,
   macos: /^XFChess-.*\.dmg$/i,
   linux: /^XFChess-linux-x86_64-.*\.tar\.gz$/i,
-  chromeos: /^XFChess-chromeos-.*\.zip$/i,
+  chromeos: /^XFChess-chromeos-.*\.tar\.gz$/i,
+  android: /^XFChess-android-arm64-.*\.apk$/i,
 };
 
-const downloadPlatform = async (platform: 'windows' | 'macos' | 'linux' | 'chromeos') => {
+const downloadPlatform = async (platform: Platform) => {
   // Navigate to the asset; GitHub’s attachment header triggers a download.
   try {
     const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`);
@@ -31,11 +34,13 @@ const downloadPlatform = async (platform: 'windows' | 'macos' | 'linux' | 'chrom
   }
 };
 
-const PLATFORMS: { id: 'windows' | 'macos' | 'linux' | 'chromeos'; label: string; Icon: typeof WindowsIcon }[] = [
+const PLATFORMS: { id: Platform; label: string; Icon: typeof WindowsIcon }[] = [
   { id: 'windows', label: 'Windows', Icon: WindowsIcon },
   { id: 'macos', label: 'macOS', Icon: MacIcon },
   { id: 'linux', label: 'Linux', Icon: LinuxIcon },
   { id: 'chromeos', label: 'Chrome OS', Icon: ChromeOSIcon },
+  // The APK, for sideloading; the Solana dApp Store installs and updates it on Seeker.
+  { id: 'android', label: 'Android', Icon: AndroidIcon },
 ];
 
 const PlayPage = () => {

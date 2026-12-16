@@ -17,27 +17,27 @@ function page(path: string, title: string, description: string, ogImage?: string
   return { path, title: `${SITE_NAME} | ${title}`, description, ogImage, noindex: false };
 }
 
-/** Static registry for the four public routes. */
+/** Static registry for the public routes. */
 export const PAGE_METADATA: Record<string, PageMetadata> = {
   home: page(
     '/home',
     'Competitive Chess Server',
-    'Play competitive chess with real prizes. Join tournaments, climb the ranked ladder, and challenge players worldwide on XFChess.',
+    'Free, open source 3D chess for Windows, macOS and Linux. Play the computer, challenge friends, or find an opponent online.',
   ),
   play: page(
     '/play',
     'Play Now',
-    'Download XFChess for Windows, macOS, or Linux and start playing ranked or wagered chess in minutes.',
+    'Download XFChess for Windows, macOS, or Linux and start playing in minutes. No wallet needed.',
   ),
   tournaments: page(
     '/tournaments',
     'Tournaments',
-    'Browse live and upcoming XFChess tournaments — Swiss-format brackets with real prize pools.',
+    'Browse live and upcoming XFChess tournaments on Solana devnet.',
   ),
   features: page(
     '/features',
     'Features',
-    'Ranked matchmaking, wagered PvP, Swiss-format tournaments, and on-chain game verification — see what XFChess offers.',
+    'Computer opponents, online games with friends, and wagered chess on Solana devnet — see what XFChess offers.',
   ),
 };
 

@@ -1273,6 +1273,52 @@
       ]
     },
     {
+      "name": "distribute_usdc_prizes",
+      "discriminator": [
+        86,
+        121,
+        194,
+        74,
+        198,
+        202,
+        96,
+        35
+      ],
+      "accounts": [
+        {
+          "name": "tournament",
+          "writable": true
+        },
+        {
+          "name": "escrow_pda",
+          "writable": true
+        },
+        {
+          "name": "usdc_prize_escrow_authority"
+        },
+        {
+          "name": "usdc_prize_escrow",
+          "writable": true
+        },
+        {
+          "name": "usdc_mint"
+        },
+        {
+          "name": "cranker",
+          "signer": true
+        },
+        {
+          "name": "token_program"
+        }
+      ],
+      "args": [
+        {
+          "name": "tournament_id",
+          "type": "u64"
+        }
+      ]
+    },
+    {
       "name": "finalize_game",
       "discriminator": [
         203,
@@ -2945,6 +2991,51 @@
       ]
     },
     {
+      "name": "return_usdc_prize_remainder",
+      "discriminator": [
+        139,
+        62,
+        23,
+        188,
+        123,
+        149,
+        137,
+        155
+      ],
+      "accounts": [
+        {
+          "name": "tournament"
+        },
+        {
+          "name": "usdc_prize_escrow_authority"
+        },
+        {
+          "name": "usdc_prize_escrow",
+          "writable": true
+        },
+        {
+          "name": "sponsor_usdc_ata",
+          "writable": true
+        },
+        {
+          "name": "usdc_mint"
+        },
+        {
+          "name": "caller",
+          "signer": true
+        },
+        {
+          "name": "token_program"
+        }
+      ],
+      "args": [
+        {
+          "name": "tournament_id",
+          "type": "u64"
+        }
+      ]
+    },
+    {
       "name": "revoke_global_session",
       "discriminator": [
         118,
@@ -3394,6 +3485,39 @@
         {
           "name": "is_paused",
           "type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "set_usdc_prize_sponsor",
+      "discriminator": [
+        213,
+        187,
+        66,
+        215,
+        86,
+        19,
+        123,
+        205
+      ],
+      "accounts": [
+        {
+          "name": "tournament",
+          "writable": true
+        },
+        {
+          "name": "authority",
+          "signer": true
+        }
+      ],
+      "args": [
+        {
+          "name": "tournament_id",
+          "type": "u64"
+        },
+        {
+          "name": "sponsor",
+          "type": "pubkey"
         }
       ]
     },
@@ -5710,7 +5834,7 @@
             "type": "pubkey"
           },
           {
-            "name": "prize_token_mint",
+            "name": "usdc_prize_sponsor",
             "type": {
               "option": "pubkey"
             }
@@ -6921,12 +7045,12 @@
     {
       "code": 6102,
       "name": "CrankTooEarly",
-      "msg": "Crank call arrived too early \u2014 game's inactivity window has not elapsed yet."
+      "msg": "Crank call arrived too early — game's inactivity window has not elapsed yet."
     },
     {
       "code": 6103,
       "name": "CrankTooLate",
-      "msg": "Crank call arrived too late \u2014 exceeded maximum slot delay from last update."
+      "msg": "Crank call arrived too late — exceeded maximum slot delay from last update."
     },
     {
       "code": 6104,
@@ -7057,6 +7181,26 @@
       "code": 6129,
       "name": "DrawAgreementTooEarly",
       "msg": "Both players must make at least one move before a draw agreement."
+    },
+    {
+      "code": 6130,
+      "name": "NotPrizeSponsor",
+      "msg": "Only the tournament authority or the sponsor it named can fund the USDC prize."
+    },
+    {
+      "code": 6131,
+      "name": "UsdcPrizeNotConfigured",
+      "msg": "This tournament has no USDC prize."
+    },
+    {
+      "code": 6132,
+      "name": "UnsupportedPrizeMint",
+      "msg": "This build accepts only USDC as a tournament prize mint."
+    },
+    {
+      "code": 6133,
+      "name": "PrizeRefundRecipientMismatch",
+      "msg": "USDC prize money can only go back to the wallet that funded it."
     }
   ]
 }

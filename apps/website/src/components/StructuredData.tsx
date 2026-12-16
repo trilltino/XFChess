@@ -39,7 +39,7 @@ export function VideoGameSchema() {
         '@type': 'VideoGame',
         name: SITE_NAME,
         description:
-          'Competitive 3D chess with ranked matchmaking, wagered PvP, and Swiss-format tournaments, built on Solana.',
+          'Free, open source 3D chess against the computer, friends or online opponents, with wagered games on Solana devnet.',
         url: SITE_URL,
         genre: ['Strategy', 'Board Game'],
         gamePlatform: ['Windows', 'macOS', 'Linux'],

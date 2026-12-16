@@ -36,3 +36,13 @@ export function ChromeOSIcon({ size = 18 }: IconProps) {
     </svg>
   );
 }
+
+// A plain phone outline for the Android APK download.
+export function AndroidIcon({ size = 18 }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" xmlns="http://www.w3.org/2000/svg">
+      <rect x="6" y="1.5" width="12" height="21" rx="2.5" />
+      <path d="M10.5 19h3" />
+    </svg>
+  );
+}

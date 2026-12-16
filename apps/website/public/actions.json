@@ -1,8 +1,8 @@
 {
   "rules": [
     {
-      "pathPattern": "/api/actions/tournament/*",
-      "apiPath": "/api/actions/tournament/{id}"
+      "pathPattern": "/api/actions/**",
+      "apiPath": "/api/actions/**"
     }
   ]
 }

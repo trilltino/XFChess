@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Static public routes. lastmod reflects source commits; dynamic tournaments
-are added during build-time prerendering. -->
+<!-- Static public routes. lastmod reflects source commits. -->
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
     <loc>https://xfchess.com/home</loc>
@@ -13,9 +12,5 @@ are added during build-time prerendering. -->
   <url>
     <loc>https://xfchess.com/play</loc>
     <lastmod>2026-07-24</lastmod>
-  </url>
-  <url>
-    <loc>https://xfchess.com/tournaments</loc>
-    <lastmod>2026-07-02</lastmod>
   </url>
 </urlset>

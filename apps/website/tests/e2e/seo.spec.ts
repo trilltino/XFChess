@@ -1,10 +1,10 @@
 import { test, expect } from '@playwright/test';
 
 
-const PUBLIC_PAGES = ['/home', '/play', '/tournaments', '/features'];
+const PUBLIC_PAGES = ['/home', '/play', '/features'];
 
 // Check raw prerendered HTML so metadata works for bots that do not execute JavaScript.
-const PRERENDERED_PAGES = ['/home', '/play', '/tournaments', '/features'];
+const PRERENDERED_PAGES = ['/home', '/play', '/features'];
 
 test.describe('Public page SEO (client-rendered, real browser)', () => {
   for (const path of PUBLIC_PAGES) {
@@ -111,7 +111,8 @@ test.describe('Technical SEO', () => {
     expect(body).toContain('<?xml');
     expect(body).toContain('<urlset');
     expect(body).toContain('https://xfchess.com/home');
-    expect(body).toContain('https://xfchess.com/tournaments');
+    expect(body).toContain('https://xfchess.com/play');
+    expect(body).not.toContain('https://xfchess.com/tournaments');
   });
 
   test('og-image.png is reachable', async ({ request }) => {

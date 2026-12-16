@@ -25,7 +25,7 @@ export function Home() {
                     <div style={{ flex: '1' }}>
                         <h2 className="feature-title">Stake Your Rating</h2>
                         <p className="feature-desc">
-                            Play casual games, enter high-stakes brackets, or back your rating in competitive 1v1s.
+                            Play casual games, or back your rating in 1v1s wagered with Solana devnet test SOL.
                         </p>
                     </div>
                     <div style={{ flex: '1', display: 'flex', justifyContent: 'flex-end' }}>

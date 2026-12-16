@@ -16,7 +16,10 @@ const distDir = path.join(root, 'dist');
 const ROUTES = [
   { path: '/home', file: 'src/pages/marketing/home.tsx', name: 'Home' },
   { path: '/play', file: 'src/pages/play/play.tsx', name: 'default' },
-  { path: '/tournaments', file: 'src/pages/tournaments/tournaments.tsx', name: 'Tournaments' },
+  // Same switch as src/lib/features.ts.
+  ...(process.env.VITE_TOURNAMENTS === 'true'
+    ? [{ path: '/tournaments', file: 'src/pages/tournaments/tournaments.tsx', name: 'Tournaments' }]
+    : []),
   { path: '/features', file: 'src/pages/marketing/features.tsx', name: 'Features' },
 ];
 

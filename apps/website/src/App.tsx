@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { lazy, Suspense, useState, useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Link, Navigate, useLocation } from 'react-router-dom';
 import PlayPage from './pages/play/play';
 import { Tournaments } from './pages/tournaments/tournaments';
@@ -6,9 +6,13 @@ import { Home } from './pages/marketing/home';
 import { Features } from './pages/marketing/features';
 import { OrganizationSchema } from './components/StructuredData';
 import { Menu, X } from 'lucide-react';
+import { TOURNAMENTS_ENABLED } from './lib/features';
 import { Footer } from './components/Footer';
 
 import './index.css';
+
+// Wallet libraries load only on the sponsor page.
+const FundPrizePage = lazy(() => import('./pages/sponsor/fund-prize'));
 
 export default function App() {
     // Wallet connection and account creation live in the game client.
@@ -68,7 +72,9 @@ function AppContent() {
                 <div className={`nav-links ${isMenuOpen ? 'active' : ''}`}>
                     <Link to="/play" className="nav-link" onClick={() => setIsMenuOpen(false)}>Play</Link>
                     <Link to="/features" className="nav-link" onClick={() => setIsMenuOpen(false)}>Features</Link>
-                    <Link to="/tournaments" className="nav-link" onClick={() => setIsMenuOpen(false)}>Tournaments</Link>
+                    {TOURNAMENTS_ENABLED && (
+                        <Link to="/tournaments" className="nav-link" onClick={() => setIsMenuOpen(false)}>Tournaments</Link>
+                    )}
                     <Link to={{ pathname: '/', hash: '#signup' }} className="nav-link" onClick={() => setIsMenuOpen(false)}>Sign up</Link>
                 </div>
             </nav>
@@ -78,8 +84,16 @@ function AppContent() {
                     <Route path="/" element={<Home />} />
                     <Route path="/home" element={<Home />} />
                     <Route path="/play" element={<PlayPage />} />
-                    <Route path="/tournaments" element={<Tournaments />} />
+                    {TOURNAMENTS_ENABLED && <Route path="/tournaments" element={<Tournaments />} />}
                     <Route path="/features" element={<Features />} />
+                    <Route
+                        path="/sponsor/:id"
+                        element={
+                            <Suspense fallback={<main className="mp"><p className="mp-lede">Loading…</p></main>}>
+                                <FundPrizePage />
+                            </Suspense>
+                        }
+                    />
                     <Route path="*" element={<Navigate to="/home" replace />} />
                 </Routes>
             </div>

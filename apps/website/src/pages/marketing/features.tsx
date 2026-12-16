@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import { Users } from 'lucide-react';
 import { SeoHead } from '../../components/SeoHead';
 import { PAGE_METADATA } from '../../lib/seo/metadata';
+import { TOURNAMENTS_ENABLED } from '../../lib/features';
 
 function SolanaIcon({ size = 18 }: { size?: number | string }) {
     return (
@@ -48,18 +49,22 @@ const FEATURES: Feature[] = [
         title: 'Wagered play',
         desc: (
             <>
-                Wager on your games with trustless on-chain settlement. Winnings go straight to your wallet — no middleman. Powered by <a href="https://solana.com" target="_blank" rel="noopener noreferrer">Solana</a>.
+                Wager on your games with on-chain settlement. XFChess runs on devnet during the beta, so wagers use free test SOL with no cash value. Powered by <a href="https://solana.com" target="_blank" rel="noopener noreferrer">Solana</a>.
             </>
         ),
         Icon: SolanaIcon,
     },
-    {
-        title: 'Tournaments',
-        desc: 'Compete in fully organized Swiss-system brackets and battle your way to the top for real prize pools.',
-        to: '/tournaments',
-        cta: 'Browse tournaments',
-        Icon: PodiumIcon,
-    },
+    ...(TOURNAMENTS_ENABLED
+        ? [
+              {
+                  title: 'Tournaments',
+                  desc: 'Compete in organized Swiss-system brackets.',
+                  to: '/tournaments',
+                  cta: 'Browse tournaments',
+                  Icon: PodiumIcon,
+              },
+          ]
+        : []),
 ];
 
 export function Features() {
