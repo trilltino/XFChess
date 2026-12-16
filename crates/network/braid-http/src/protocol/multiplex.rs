@@ -83,16 +83,9 @@ impl MultiplexParser {
             match self.state.clone() {
                 ParserState::Header => {
                     // Look for \r\n
-                    let mut found_newline = false;
-                    let mut line_end = 0;
-
-                    for i in 0..self.buffer.len() {
-                        if self.buffer[i] == b'\n' {
-                            line_end = i + 1;
-                            found_newline = true;
-                            break;
-                        }
-                    }
+                    let newline = self.buffer.iter().position(|&byte| byte == b'\n');
+                    let found_newline = newline.is_some();
+                    let line_end = newline.map_or(0, |index| index + 1);
 
                     if line_end > 64 * 1024 || (!found_newline && self.buffer.len() > 64 * 1024) {
                         return Err("Multiplex header limit exceeded".into());

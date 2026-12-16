@@ -632,19 +632,15 @@ mod tests {
     #[test]
     fn test_parse_uci_e2e4() {
         let mv = *b"e2e4\0";
-        let (src, dst, promo) = parse_uci(&mv).unwrap();
-        assert_eq!(src, 12); // e2
-        assert_eq!(dst, 28); // e4
-        assert_eq!(promo, 0);
+        // e2, e4, no promotion
+        assert!(matches!(parse_uci(&mv), Ok((12, 28, 0))));
     }
 
     #[test]
     fn test_parse_uci_promotion() {
         let mv = *b"e7e8q";
-        let (src, dst, promo) = parse_uci(&mv).unwrap();
-        assert_eq!(src, 52); // e7
-        assert_eq!(dst, 60); // e8
-        assert_eq!(promo, QUEEN_ID);
+        // e7, e8, queen
+        assert!(matches!(parse_uci(&mv), Ok((52, 60, QUEEN_ID))));
     }
 
     #[test]

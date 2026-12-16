@@ -3,11 +3,11 @@
 //! test used for flag fall and resignation (FIDE Articles 5.1.2, 5.2.2, 6.9,
 //! 9.2, 9.3 and 9.6). A claimable state is never a terminal state.
 use crate::Game;
+use xfchess_adjudication::{automatic_termination, RepetitionTracker};
 pub use xfchess_adjudication::{
     ClaimAvailability, PositionFacts, PositionKey, RepetitionCheckpoint, Termination,
     FIFTY_MOVE_HALFMOVES, MAX_REVERSIBLE_POSITIONS, SEVENTY_FIVE_MOVE_HALFMOVES,
 };
-use xfchess_adjudication::{automatic_termination, RepetitionTracker};
 
 /// A verified, ordered legal move sequence and the repetition state it implies.
 /// Only `play_uci` advances it, so a render frame or an unverified peer message
@@ -103,8 +103,7 @@ impl MatchRecord {
 
     /// Times the current position has now appeared (initial position counts).
     pub fn occurrences(&self) -> u16 {
-        self
-            .with_tracker(|tracker| tracker.occurrences(tracker.current_key()))
+        self.with_tracker(|tracker| tracker.occurrences(tracker.current_key()))
             .unwrap_or(0)
     }
 
@@ -144,8 +143,8 @@ impl MatchRecord {
             .checked_add(1)
             .ok_or_else(|| "ply overflow".to_string())?;
         let mut keys = self.keys.clone();
-        let mut tracker = RepetitionTracker::restore(&mut keys, self.checkpoint)
-            .map_err(|e| format!("{e:?}"))?;
+        let mut tracker =
+            RepetitionTracker::restore(&mut keys, self.checkpoint).map_err(|e| format!("{e:?}"))?;
         tracker
             .record_accepted_position(key, ply, reset)
             .map_err(|e| format!("{e:?}"))?;
@@ -295,10 +294,12 @@ mod tests {
 
     #[test]
     fn lost_castling_rights_are_not_the_same_position() {
-        let mut record = MatchRecord::from_fen("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1")
-            .unwrap_or_default();
+        let mut record =
+            MatchRecord::from_fen("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1").unwrap_or_default();
         // Rook out and back changes rights on the second cycle: never 3 equal.
-        for uci in ["h1h2", "h8h7", "h2h1", "h7h8", "h1h2", "h8h7", "h2h1", "h7h8"] {
+        for uci in [
+            "h1h2", "h8h7", "h2h1", "h7h8", "h1h2", "h8h7", "h2h1", "h7h8",
+        ] {
             assert!(record.play_uci(uci).is_ok());
         }
         assert!(!record.claims().repetition);
@@ -306,16 +307,21 @@ mod tests {
 
     #[test]
     fn the_hundredth_halfmove_continues_and_the_hundred_fiftieth_ends_the_game() {
-        let mut record = MatchRecord::from_fen("8/8/4k3/8/8/4K3/8/R7 w - - 99 80")
-            .unwrap_or_default();
+        let mut record =
+            MatchRecord::from_fen("8/8/4k3/8/8/4K3/8/R7 w - - 99 80").unwrap_or_default();
         assert!(!record.claims().fifty_moves);
-        assert_eq!(record.play_uci("a1a2").unwrap_or(Some(Termination::Stalemate)), None);
+        assert_eq!(
+            record
+                .play_uci("a1a2")
+                .unwrap_or(Some(Termination::Stalemate)),
+            None
+        );
         assert_eq!(record.halfmoves(), 100);
         assert!(record.terminal().is_none());
         assert!(record.claims().fifty_moves);
         assert!(record.claims_after("e6d6").is_ok_and(|c| c.fifty_moves));
-        let mut record = MatchRecord::from_fen("8/8/4k3/8/8/4K3/8/R7 w - - 149 90")
-            .unwrap_or_default();
+        let mut record =
+            MatchRecord::from_fen("8/8/4k3/8/8/4K3/8/R7 w - - 149 90").unwrap_or_default();
         assert_eq!(
             record.play_uci("a1a2").unwrap_or(None),
             Some(Termination::SeventyFiveMoves)
@@ -324,23 +330,35 @@ mod tests {
 
     #[test]
     fn checkmate_on_the_hundred_fiftieth_halfmove_wins() {
-        let mut record = MatchRecord::from_fen("7k/8/5KQ1/8/8/8/8/8 w - - 149 90")
-            .unwrap_or_default();
-        assert_eq!(record.play_uci("g6g7").unwrap_or(None), Some(Termination::Checkmate));
+        let mut record =
+            MatchRecord::from_fen("7k/8/5KQ1/8/8/8/8/8 w - - 149 90").unwrap_or_default();
+        assert_eq!(
+            record.play_uci("g6g7").unwrap_or(None),
+            Some(Termination::Checkmate)
+        );
     }
 
     #[test]
     fn flag_fall_and_resignation_are_direction_specific() {
         // White has a lone knight: black cannot be mated by... black has only a king.
         let record = MatchRecord::from_fen("4k3/8/8/8/8/8/8/4KN2 w - - 0 1").unwrap_or_default();
-        assert!(record.can_possibly_mate(true) == false);
+        assert!(!record.can_possibly_mate(true));
         // Black flagging cannot lose to a lone minor piece; white flagging can't
         // be mated by the bare king either.
-        assert_eq!(record.flag_fall(true), Termination::FlagFallWithoutPossibleMate);
+        assert_eq!(
+            record.flag_fall(true),
+            Termination::FlagFallWithoutPossibleMate
+        );
         let rook = MatchRecord::from_fen("4k3/8/8/8/8/8/8/R3K3 w - - 0 1").unwrap_or_default();
         assert_eq!(rook.flag_fall(false), Termination::FlagFall);
-        assert_eq!(rook.flag_fall(true), Termination::FlagFallWithoutPossibleMate);
-        assert_eq!(rook.resignation(true), Termination::ResignationWithoutPossibleMate);
+        assert_eq!(
+            rook.flag_fall(true),
+            Termination::FlagFallWithoutPossibleMate
+        );
+        assert_eq!(
+            rook.resignation(true),
+            Termination::ResignationWithoutPossibleMate
+        );
         assert_eq!(rook.resignation(false), Termination::Resignation);
     }
 
@@ -364,10 +382,8 @@ mod tests {
     fn replay_matches_live_play() {
         let mut live = MatchRecord::default();
         cycle(&mut live, 10);
-        let replayed = MatchRecord::replay(
-            crate::STARTING_FEN,
-            live.moves().iter().map(String::as_str),
-        );
+        let replayed =
+            MatchRecord::replay(crate::STARTING_FEN, live.moves().iter().map(String::as_str));
         assert!(replayed.is_ok_and(|r| r.occurrences() == live.occurrences()
             && r.halfmoves() == live.halfmoves()
             && r.game().fen() == live.game().fen()));

@@ -336,13 +336,8 @@ mod tests {
             do_move(&mut game, src, dst, true);
         }
         // Move 15: Ne5 — this previously returned IllegalMove
-        let result = san_to_move(&mut game, "Ne5");
-        assert!(
-            result.is_ok(),
-            "Ne5 must be legal after O-O O-O, got: {:?}",
-            result
-        );
-        let (src, dst, _) = result.unwrap();
+        let (src, dst, _) = san_to_move(&mut game, "Ne5")
+            .unwrap_or_else(|e| panic!("Ne5 must be legal after O-O O-O, got: {e:?}"));
         assert_eq!(src, 21, "knight should be on f3 (sq 21)");
         assert_eq!(dst, 36, "knight should move to e5 (sq 36)");
     }
@@ -360,7 +355,7 @@ mod tests {
 16. Bd2 f5 17. Qd1 b4 18. Nb1 Bb5 19. Rg1 Bd6 20. e4 fxe4
 21. Qxh5 Rxf2 22. Qg5 Raf8 23. Kh1 R8f5 24. Qe3 Bd3 25. Rce1 h6
 0-1";
-        let parsed = parse_pgn(pgn).unwrap();
+        let parsed = parse_pgn(pgn).unwrap_or_else(|e| panic!("PGN must parse: {e:?}"));
         let expected = parsed.moves.len();
         let mut game = new_game();
         let mut executed = 0usize;

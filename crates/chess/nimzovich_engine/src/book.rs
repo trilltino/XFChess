@@ -141,8 +141,11 @@ mod tests {
 
     #[test]
     fn book_responds_to_e4() {
-        let mv = book_move(&["e2e4"]).expect("book must answer 1.e4");
-        assert!(["e7e5", "c7c5", "e7e6", "c7c6", "d7d6", "d7d5"].contains(&mv));
+        let mv = book_move(&["e2e4"]);
+        assert!(
+            mv.is_some_and(|mv| ["e7e5", "c7c5", "e7e6", "c7c6", "d7d6", "d7d5"].contains(&mv)),
+            "book must answer 1.e4, got: {mv:?}"
+        );
     }
 
     #[test]

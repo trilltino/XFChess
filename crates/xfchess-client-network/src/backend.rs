@@ -1,6 +1,11 @@
 use std::sync::{Mutex, RwLock};
 
+/// The server release builds talk to: the one players use.
 const VPS_PROD_URL: &str = "https://xfchess.com";
+/// The server debug builds talk to: the one on devnet, where money is play money. Today
+/// it is the same server. When xfchess.com moves to mainnet, this becomes the devnet
+/// server's own address, so a test build can never reach real money.
+pub const DEVNET_SERVER_URL: &str = "https://xfchess.com";
 
 static AUTH_TOKEN: RwLock<Option<String>> = RwLock::new(None);
 
@@ -73,23 +78,35 @@ pub fn logout() {
     }
 }
 
+/// The backend this build talks to. Debug builds use the devnet server, or
+/// `SIGNING_SERVICE_URL` / `BACKEND_URL` when set (a server on this PC). Release builds use
+/// the production server, and take an override only with `XFCHESS_ALLOW_BACKEND_OVERRIDE=1`.
 pub fn vps_base() -> String {
     let override_url = std::env::var("SIGNING_SERVICE_URL")
         .or_else(|_| std::env::var("BACKEND_URL"))
         .ok();
-    let allow_override = cfg!(debug_assertions)
-        || std::env::var("XFCHESS_ALLOW_BACKEND_OVERRIDE")
-            .ok()
-            .as_deref()
-            == Some("1");
+    let override_allowed = std::env::var("XFCHESS_ALLOW_BACKEND_OVERRIDE")
+        .ok()
+        .as_deref()
+        == Some("1");
+    choose_server(cfg!(debug_assertions), override_url, override_allowed)
+}
 
-    if allow_override {
-        override_url.unwrap_or_else(|| VPS_PROD_URL.to_string())
+fn choose_server(
+    debug_build: bool,
+    override_url: Option<String>,
+    override_allowed: bool,
+) -> String {
+    let default = if debug_build {
+        DEVNET_SERVER_URL
     } else {
-        VPS_PROD_URL.to_string()
-    }
-    .trim_end_matches('/')
-    .to_string()
+        VPS_PROD_URL
+    };
+    let chosen = match override_url {
+        Some(url) if debug_build || override_allowed => url,
+        _ => default.to_string(),
+    };
+    chosen.trim_end_matches('/').to_string()
 }
 
 pub fn vps_ws_base() -> String {
@@ -103,12 +120,30 @@ pub fn vps_ws_base() -> String {
     }
 }
 
+static CLIENT_IDENTITY: std::sync::OnceLock<(String, &'static str)> = std::sync::OnceLock::new();
+
+/// Name this build to the backend: every request then carries `X-Client-Version` and
+/// `X-Client-Platform`, so the backend can tell an outdated phone build (store review
+/// delays updates by days) from a current one. The first call wins.
+pub fn set_client_identity(version: &str, platform: &'static str) {
+    let _ = CLIENT_IDENTITY.set((version.to_string(), platform));
+}
+
 fn default_headers() -> reqwest::header::HeaderMap {
     let mut h = reqwest::header::HeaderMap::new();
     h.insert(
         "ngrok-skip-browser-warning",
         reqwest::header::HeaderValue::from_static("true"),
     );
+    if let Some((version, platform)) = CLIENT_IDENTITY.get() {
+        if let Ok(value) = reqwest::header::HeaderValue::from_str(version) {
+            h.insert("X-Client-Version", value);
+        }
+        h.insert(
+            "X-Client-Platform",
+            reqwest::header::HeaderValue::from_static(platform),
+        );
+    }
     // Preferred per-user auth: a backend JWT obtained after wallet login.
     if let Ok(guard) = AUTH_TOKEN.read() {
         if let Some(token) = guard.as_ref() {
@@ -222,6 +257,26 @@ pub struct SolUsdRateResponse {
     pub fetched_at: i64,
 }
 
+/// The oldest client version each platform may use for wagered play (`GET /api/client/policy`),
+/// keyed by platform id such as `android`.
+pub fn fetch_client_policy() -> Result<std::collections::BTreeMap<String, String>, String> {
+    #[derive(serde::Deserialize)]
+    struct Policy {
+        #[serde(default)]
+        min_versions: std::collections::BTreeMap<String, String>,
+    }
+    let resp = client_fast()?
+        .get(format!("{}/api/client/policy", vps_base()))
+        .send()
+        .map_err(|e| format!("client policy: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("client policy: HTTP {}", resp.status()));
+    }
+    resp.json::<Policy>()
+        .map(|policy| policy.min_versions)
+        .map_err(|e| format!("client policy parse: {e}"))
+}
+
 pub fn fetch_sol_usd_rate() -> Result<SolUsdRateResponse, String> {
     let resp = client()?
         .get(format!("{}/api/rates/all", vps_base()))
@@ -261,6 +316,24 @@ pub fn fetch_sol_usd_rate() -> Result<SolUsdRateResponse, String> {
 mod tests {
     use super::*;
     use std::io::{Read, Write};
+
+    #[test]
+    fn debug_builds_use_the_devnet_server_unless_pointed_elsewhere() {
+        assert_eq!(choose_server(true, None, false), DEVNET_SERVER_URL);
+        assert_eq!(
+            choose_server(true, Some("http://127.0.0.1:8090/".into()), false),
+            "http://127.0.0.1:8090"
+        );
+        assert_eq!(choose_server(false, None, false), VPS_PROD_URL);
+        assert_eq!(
+            choose_server(false, Some("http://127.0.0.1:8090".into()), false),
+            VPS_PROD_URL
+        );
+        assert_eq!(
+            choose_server(false, Some("https://staging.example".into()), true),
+            "https://staging.example"
+        );
+    }
 
     /// The node key is process-global, so tests that set it take turns.
     static NODE_KEY_TESTS: Mutex<()> = Mutex::new(());

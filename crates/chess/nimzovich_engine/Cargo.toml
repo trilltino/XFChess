@@ -24,3 +24,21 @@ salewskiChessDebug = []
 [lib]
 name = "nimzovich_engine"
 path = "src/lib.rs"
+
+# This crate is compiled into the on-chain program, so a stylistic rewrite would
+# change the deployed bytecode. Correctness lints stay on.
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+undocumented_unsafe_blocks = "deny"
+style = { level = "allow", priority = -1 }
+complexity = { level = "allow", priority = -1 }
+cast_abs_to_unsigned = "allow"
+collapsible_str_replace = "allow"
+empty_line_after_doc_comments = "allow"
+manual_contains = "allow"
+
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+unexpected_cfgs = { level = "allow" }

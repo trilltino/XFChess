@@ -240,11 +240,31 @@ mod tests {
         let json = serde_json::to_string(&claim(8, true, None)).context("encode")?;
         assert!(json.contains("\"type\":\"claim_draw\""));
         let decoded: ChessMessage = serde_json::from_str(&json).context("decode")?;
-        assert!(matches!(decoded, ChessMessage::ClaimDraw { ply: 8, repetition: true, intended: None, .. }));
-        assert_eq!(claim(8, true, None).draw_key(), claim(8, true, None).draw_key());
-        assert_ne!(claim(8, true, None).draw_key(), claim(9, true, None).draw_key());
-        assert_ne!(claim(8, true, None).draw_key(), claim(8, false, None).draw_key());
-        assert_ne!(claim(8, true, None).draw_key(), claim(8, true, Some("g1f3")).draw_key());
+        assert!(matches!(
+            decoded,
+            ChessMessage::ClaimDraw {
+                ply: 8,
+                repetition: true,
+                intended: None,
+                ..
+            }
+        ));
+        assert_eq!(
+            claim(8, true, None).draw_key(),
+            claim(8, true, None).draw_key()
+        );
+        assert_ne!(
+            claim(8, true, None).draw_key(),
+            claim(9, true, None).draw_key()
+        );
+        assert_ne!(
+            claim(8, true, None).draw_key(),
+            claim(8, false, None).draw_key()
+        );
+        assert_ne!(
+            claim(8, true, None).draw_key(),
+            claim(8, true, Some("g1f3")).draw_key()
+        );
         Ok(())
     }
 

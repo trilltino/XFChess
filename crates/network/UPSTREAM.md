@@ -24,9 +24,6 @@ Dependency changes: `iroh`/`iroh-base` 1.3.0 → 1.4.1; in-tree `iroh-h3`, `iroh
 `iroh-h3-client` removed in favour of the published `iroh-h3-axum` =0.4.0 and
 `iroh-h3-client` =0.5.0; `iroh-gossip` unchanged at 0.101.0.
 
-Migration matrix: [`docs/networking/INVENTORY.csv`](../../docs/networking/INVENTORY.csv).
-Architecture, ordering rules, stored state and rollback: [`docs/networking/MIGRATION.md`](../../docs/networking/MIGRATION.md).
-
 ## Earlier review (2026-10-10)
 
 Reviewed 2026-10-10. Inventoried the Braid organization's 36 public repositories;

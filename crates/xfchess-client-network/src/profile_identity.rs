@@ -55,19 +55,21 @@ impl ProfileIdentity {
 mod tests {
     use super::*;
     #[test]
-    fn identities_survive_rename_and_do_not_cross_profiles() {
+    fn identities_survive_rename_and_do_not_cross_profiles(
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let base =
             std::env::temp_dir().join(format!("xfchess-social-test-{}", uuid::Uuid::new_v4()));
         let first = uuid::Uuid::new_v4().to_string();
-        let a = ProfileIdentity::load(&base, &first, "Alice").unwrap();
-        let renamed = ProfileIdentity::load(&base, &first, "Renamed").unwrap();
-        let b = ProfileIdentity::load(&base, &uuid::Uuid::new_v4().to_string(), "Bob").unwrap();
+        let a = ProfileIdentity::load(&base, &first, "Alice")?;
+        let renamed = ProfileIdentity::load(&base, &first, "Renamed")?;
+        let b = ProfileIdentity::load(&base, &uuid::Uuid::new_v4().to_string(), "Bob")?;
         assert_eq!(a.id, renamed.id);
         assert_ne!(a.id, b.id);
         assert!(a.auth_token().starts_with(&format!("v1.{}.", a.id)));
         // Never silently replace a damaged key (which would orphan the graph).
-        std::fs::write(base.join("social").join(format!("{first}.key")), []).unwrap();
+        std::fs::write(base.join("social").join(format!("{first}.key")), [])?;
         assert!(ProfileIdentity::load(&base, &first, "Alice").is_err());
-        std::fs::remove_dir_all(&base).unwrap();
+        std::fs::remove_dir_all(&base)?;
+        Ok(())
     }
 }

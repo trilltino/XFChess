@@ -81,6 +81,7 @@ fn borsh_string(s: &str) -> Vec<u8> {
     buf
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn create_game_ix(
     program_id: Pubkey,
     player: Pubkey,
@@ -100,7 +101,7 @@ pub fn create_game_ix(
     let mut data = anchor_discriminator("create_game").to_vec();
     data.extend_from_slice(&game_id.to_le_bytes());
     data.extend_from_slice(&wager_amount.to_le_bytes());
-    // MatchType Anchor enum: Free=0, Ranked=1, Wager=2
+    // MatchType Anchor enum: Free=0, Rated=1
     data.push(match_type);
     // platform_fee: u64 LE (replaces country String — universal fee from live price feed)
     data.extend_from_slice(&platform_fee.to_le_bytes());
@@ -242,6 +243,7 @@ pub fn withdraw_expired_wager_ix(program_id: Pubkey, creator: Pubkey, game_id: u
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn record_move_ix(
     program_id: Pubkey,
     session_key: Pubkey,
@@ -385,7 +387,6 @@ pub fn resign_ix(program_id: Pubkey, game_id: u64, player: Pubkey) -> Result<Ins
         data,
     })
 }
-
 
 /// A FIDE draw claim (Articles 9.2/9.3). `repetition` selects
 /// `claim_repetition_draw`, otherwise `claim_fifty_move_draw`. `expected_nonce`

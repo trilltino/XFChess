@@ -70,10 +70,7 @@ impl SwissPlayer {
             return false;
         }
         let len = self.color_history.len();
-        if self.color_history[len - 1] == color && self.color_history[len - 2] == color {
-            return true;
-        }
-        false
+        self.color_history[len - 1] == color && self.color_history[len - 2] == color
     }
 }
 

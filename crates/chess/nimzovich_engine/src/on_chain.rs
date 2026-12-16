@@ -72,13 +72,16 @@ impl CompactBoard {
     }
 
     /// Parse from raw 68-byte slice (zero-copy on-chain path).
+    #[allow(unsafe_code)]
     pub fn from_bytes(b: &[u8; 68]) -> Self {
         // SAFETY: CompactBoard is repr(C), all bit patterns are valid for i8/u8.
         unsafe { core::mem::transmute(*b) }
     }
 
     /// Serialise to raw 68 bytes (for storing back into the account).
+    #[allow(unsafe_code)]
     pub fn to_bytes(self) -> [u8; 68] {
+        // SAFETY: CompactBoard is repr(C) and 68 one-byte fields, so it has no padding.
         unsafe { core::mem::transmute(self) }
     }
 
@@ -457,7 +460,6 @@ impl OnChainGame {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::on_chain_attack::is_in_check_fast;
     use crate::on_chain_moves;
 
     #[test]
@@ -472,7 +474,7 @@ mod tests {
     fn test_fen_roundtrip_after_e2e4() {
         let start_fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
         let mut g = CompactBoard::from_fen(start_fen).to_on_chain_game();
-        let _ = on_chain_moves::validate_and_apply(&mut g, b"e2e4\0").unwrap();
+        assert!(on_chain_moves::validate_and_apply(&mut g, b"e2e4\0").is_ok());
         let cb = g.to_compact_board();
         let out = cb.to_fen();
         assert_eq!(

@@ -151,7 +151,11 @@ impl Game {
     /// Material-sound test of whether `attacker` could ever checkmate. False only
     /// when no legal sequence can; exotic blocked positions stay true.
     pub fn can_possibly_mate(&self, attacker_white: bool) -> bool {
-        let colour = if attacker_white { Color::White } else { Color::Black };
+        let colour = if attacker_white {
+            Color::White
+        } else {
+            Color::Black
+        };
         !self.position.has_insufficient_material(colour)
     }
     pub fn play_uci(&mut self, uci: &str) -> Result<(), String> {

@@ -32,10 +32,10 @@ fn our_perft(fen: &str, depth: u32) -> u64 {
 }
 
 fn ref_pos(fen: &str) -> Chess {
-    let setup: Fen = fen.parse().expect("bad FEN");
+    let setup: Fen = fen.parse().unwrap_or_else(|e| panic!("bad FEN {fen}: {e}"));
     setup
         .into_position(CastlingMode::Standard)
-        .expect("illegal position")
+        .unwrap_or_else(|e| panic!("illegal position {fen}: {e}"))
 }
 
 fn ref_perft(fen: &str, depth: u32) -> u64 {
@@ -155,7 +155,7 @@ fn drill(fen: &str, depth: u32, path: &str) -> bool {
 }
 
 #[test]
-#[ignore = "diagnostic â€” run with --ignored --nocapture to locate movegen divergences"]
+#[ignore = "diagnostic — run with --ignored --nocapture to locate movegen divergences"]
 fn locate_divergences() {
     let cases: &[(&str, u32)] = &[
         (

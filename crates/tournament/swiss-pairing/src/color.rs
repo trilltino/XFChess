@@ -48,11 +48,7 @@ pub fn should_swap_colors(
     let white_had_double = had_same_color_twice(white_history);
     let black_had_double = had_same_color_twice(black_history);
 
-    if white_had_double && !black_had_double {
-        return true;
-    }
-
-    false
+    white_had_double && !black_had_double
 }
 
 pub fn validate_color_assignment(players: &[SwissPlayer]) -> bool {

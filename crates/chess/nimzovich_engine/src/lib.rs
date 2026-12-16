@@ -70,6 +70,8 @@
 //! - **Modern Engine Techniques**: https://www.chessprogramming.org/Main_Page
 
 #![cfg_attr(not(feature = "std"), no_std)]
+// The move-validation build leaves out the search code these belong to.
+#![cfg_attr(not(feature = "std"), allow(dead_code, unused_imports))]
 
 #[cfg(not(feature = "std"))]
 extern crate alloc;

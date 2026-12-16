@@ -537,7 +537,7 @@ pub fn san_to_move(game: &mut Game, san: &str) -> Result<(i8, i8, i8), PgnParseE
         let promo_id = char_to_piece_id(promo_char);
         (&san_trimmed[..eq_pos], promo_id)
     } else if san_trimmed.len() >= 3 {
-        let last_char = san_trimmed.chars().last().unwrap();
+        let last_char = san_trimmed.chars().last().unwrap_or_default();
         if "QRBN".contains(last_char)
             && san_trimmed
                 .bytes()
@@ -775,8 +775,8 @@ pub fn parse_pgn_annotated(text: &str) -> Result<ParsedPgnGame, PgnParseError> {
             '$' => {
                 chars.next();
                 let mut num = String::new();
-                while chars.peek().map(|c| c.is_ascii_digit()).unwrap_or(false) {
-                    num.push(chars.next().unwrap());
+                while let Some(digit) = chars.next_if(char::is_ascii_digit) {
+                    num.push(digit);
                 }
                 if let Ok(n) = num.parse::<u8>() {
                     raw.push(RawToken::Nag(n));
