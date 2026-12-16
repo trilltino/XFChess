@@ -142,6 +142,7 @@ class NginxTests(unittest.TestCase):
         cls.root = Path(cls.temp.name)
         cls.root.chmod(0o755)
         (cls.root / "index.html").write_text("frontend")
+        (cls.root / "actions.json").write_text('{"rules": []}')
         cls.config = cls.root / "nginx.conf"
         cls.config.write_text(f"""pid {cls.root}/nginx.pid;
 events {{}}
@@ -189,6 +190,20 @@ http {{
             self.assertEqual(result["path"], path)
             self.assertEqual(result["parents"], '"checkpoint"')
             self.assertEqual(result["ip"], "127.0.0.1")
+            connection.close()
+
+    def test_actions_json_is_readable_from_any_site(self):
+        for method, status in [("GET", 200), ("OPTIONS", 204)]:
+            connection = http.client.HTTPConnection("127.0.0.1", 8088, timeout=3)
+            connection.request(method, "/actions.json", headers={"Origin": "https://dial.to"})
+            response = connection.getresponse()
+            body = response.read()
+            self.assertEqual(response.status, status, method)
+            self.assertEqual(response.getheader("Access-Control-Allow-Origin"), "*", method)
+            self.assertIn("X-Accept-Action-Version", response.getheader("Access-Control-Allow-Headers") or "")
+            if method == "GET":
+                self.assertEqual(json.loads(body), {"rules": []})
+                self.assertEqual(response.getheader("Content-Type"), "application/json")
             connection.close()
 
     def test_private_routes_never_fall_back_to_spa(self):

@@ -18,15 +18,14 @@ cargo check --bin xfchess
 cargo run --bin xfchess
 ```
 
-On Windows, `just dev` launches the local stack and `just dev2` launches two
-clients. The justfile provides local-development defaults; add overrides to an
-untracked root `.env` as needed. For backend-only configuration, copy
+On Windows, `just dev` launches the game, wallet app and website against the
+devnet server (play money, no keys needed) and `just dev2` launches two clients.
+`just dev-local` and `just dev2-local` run the same stack against a server on
+your PC, for server work. The justfile provides local-development defaults; add
+overrides to an untracked root `.env` as needed. For backend-only configuration, copy
 `services/backend/.env.example` to `services/backend/.env`. Never commit real keys. The just launch
 recipes use Windows PowerShell. On other platforms, use the component Cargo/npm
 commands and install the native libraries from CI.
-
-[Development](docs/development/) holds component guides and checks.
-[Installation](docs/INSTALL.md) covers prebuilt releases.
 
 ## Changes and validation
 
@@ -59,7 +58,7 @@ such as `fix: ...` or `docs: ...` help reviewers scan changes.
 - Each new route, instruction, IPC command or state transition needs a coverage
   matrix row. See [coverage tooling](scripts/coverage/README.md).
 - Every ignored test needs a reason, owner and disposition in
-  `docs/coverage/ignored-tests.json`. Fix or remove quarantined flakes within a week.
+  `scripts/coverage/manifests/ignored-tests.json`. Fix or remove quarantined flakes within a week.
 - Explicitly running a test with missing prerequisites must fail; it must not
   silently return success. Subprocess fixture tests run only through their parent.
 
@@ -71,7 +70,5 @@ evidence, such as screenshots/video, where the change affects user interaction.
 
 ## Artwork and documentation
 
-Use [design references](docs/design/) and existing runtime asset folders.
-Keep docs concise, link to one canonical guide and check paths/commands against
-the current tree. [docs/](docs/) holds contributor,
-architecture and operator material.
+Use the existing runtime asset folders. Do not add plan, audit or report
+documents to the repository; keep the README files short and accurate.

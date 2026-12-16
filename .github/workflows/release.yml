@@ -1,8 +1,10 @@
 name: Release
 
-# Tag-driven signed installers for Windows + macOS.
+# Tag-driven installers for Windows, macOS, Linux, Chrome OS and Android.
 #   git tag v0.1.0 && git push origin v0.1.0
-# Provision the signing secrets first — see docs/PUBLISHING.md.
+# Desktop signing is skipped when its secrets are not configured. Android always
+# needs ANDROID_KEYSTORE_B64 (and friends); it then goes to the GitHub Release and,
+# after an approval in the `dapp-store` environment, to the Solana dApp Store.
 
 on:
   push:
@@ -66,7 +68,7 @@ jobs:
           # VITE_PRIVY_APP_ID must be present at build time to enable social login.
           VITE_PRIVY_APP_ID: ${{ secrets.VITE_PRIVY_APP_ID || 'cmt4t5mz200920ekywk04lspv' }}
         run: |
-          (cd xfchessdotcom && npm ci && npm run build)
+          (cd apps/website && npm ci --legacy-peer-deps && npm run build)
           (cd apps/tauri/wallet-ui && npm ci && npm run build)
 
       - name: Build binaries (release)
@@ -216,6 +218,8 @@ jobs:
           SCRIPT_DIR="\$(cd "\$(dirname "\$0")" && pwd)"
           export BACKEND_URL="\${BACKEND_URL:-${{ env.BACKEND_URL }}}"
           export SIGNING_SERVICE_URL="\${SIGNING_SERVICE_URL:-${{ env.SIGNING_URL }}}"
+          # The game resolves assets/ from the working directory first.
+          cd "\$SCRIPT_DIR"
           "\$SCRIPT_DIR/xfchess-tauri" &
           exec "\$SCRIPT_DIR/xfchess" "\$@"
           EOF
@@ -354,7 +358,7 @@ jobs:
           # Same as Windows: unset ⇒ Privy compiled out of wallet-ui dist.
           VITE_PRIVY_APP_ID: ${{ secrets.VITE_PRIVY_APP_ID || 'cmt4t5mz200920ekywk04lspv' }}
         run: |
-          (cd xfchessdotcom && npm ci && npm run build)
+          (cd apps/website && npm ci --legacy-peer-deps && npm run build)
           (cd apps/tauri/wallet-ui && npm ci && npm run build)
 
       - name: Build binaries (release)
@@ -396,12 +400,9 @@ jobs:
         with:
           files: release/XFChess-*.dmg
 
-  # Publish a debug-signed APK until release signing is configured. Store
-  # updates must retain the same release keystore; see docs/PUBLISHING.md.
+  # Signed APK for GitHub Releases and the Solana dApp Store. Every store update must
+  # be signed with the same keystore (ANDROID_KEYSTORE_B64); losing it ends updates.
   android:
-    # Android is intentionally excluded from this desktop release until the
-    # mobile signing and store-delivery path is complete.
-    if: ${{ false }}
     needs: verify-backend
     runs-on: ubuntu-latest
     steps:
@@ -412,6 +413,8 @@ jobs:
         with:
           targets: aarch64-linux-android
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: android-release
       - uses: actions/setup-java@v4
         with:
           distribution: "temurin"
@@ -427,11 +430,9 @@ jobs:
         uses: android-actions/setup-android@v3
       - name: Install NDK r27c
         run: sdkmanager --install "ndk;27.2.12479018"
-      - name: Install CMake
-        run: sdkmanager --install "cmake;3.22.1"
 
       - name: Install cargo-ndk
-        run: cargo install cargo-ndk
+        run: cargo install cargo-ndk --version 4.1.2 --locked
 
       - name: Download Stockfish (Android ARMv8)
         run: |
@@ -450,31 +451,112 @@ jobs:
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
           # Build only the Android library; desktop binaries are not valid cross-compilation targets.
           cargo ndk -t arm64-v8a -P 31 -o apps/android/app/src/main/jniLibs \
-            build --release --lib --features solana
+            build --release --lib -p xfchess --features solana
 
       - name: Strip stray cdylib artifacts from jniLibs
         # Keep the game library and the executable Stockfish library.
         run: |
           find apps/android/app/src/main/jniLibs/arm64-v8a -name '*.so' ! -name 'libxfchess_app.so' ! -name 'libstockfish.so' -delete
 
-      - name: Assemble release APK
-        working-directory: mobile
+      - name: Decode release keystore
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_B64" ]; then
+            echo "::error::ANDROID_KEYSTORE_B64 is not set. The dApp Store rejects unsigned and debug-signed APKs."
+            exit 1
+          fi
+          umask 077
+          echo "$ANDROID_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/xfchess-release.jks"
+          echo "XFCHESS_KEYSTORE_PATH=$RUNNER_TEMP/xfchess-release.jks" >> "$GITHUB_ENV"
+
+      - name: Assemble signed release APK
+        working-directory: apps/android
         env:
           XFCHESS_RELEASE_VERSION: ${{ steps.ver.outputs.version }}
+          XFCHESS_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          XFCHESS_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          XFCHESS_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          # Public identifiers; without the client id the app hides "Continue with Google".
+          XFCHESS_PRIVY_APP_ID: ${{ secrets.VITE_PRIVY_APP_ID || 'cmt4t5mz200920ekywk04lspv' }}
+          XFCHESS_PRIVY_CLIENT_ID: ${{ secrets.XFCHESS_PRIVY_CLIENT_ID }}
         run: ./gradlew assembleRelease --no-daemon
 
-      - name: Verify game and Stockfish libraries are present in the APK
-        # Verify native-library extraction settings to catch runtime permission errors.
+      - name: Remove release keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/xfchess-release.jks"
+
+      - name: Verify signature, ABI and native libraries
         run: |
-          apk="apps/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          apk="apps/android/app/build/outputs/apk/release/app-release.apk"
+          test -f "$apk" || { echo "::error::No signed release APK was produced"; exit 1; }
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n 1)apksigner"
+          certs="$("$apksigner" verify --print-certs "$apk")"
+          echo "$certs"
+          if echo "$certs" | grep -q "CN=Android Debug"; then
+            echo "::error::The APK is signed with a debug certificate"
+            exit 1
+          fi
           for library in libxfchess_app.so libstockfish.so; do
             if ! unzip -l "$apk" | grep -q "lib/arm64-v8a/$library"; then
               echo "::error::$library missing from the built APK"
               exit 1
             fi
           done
+          if unzip -l "$apk" | grep -q "lib/x86_64/"; then
+            echo "::error::Release APK contains x86_64 libraries; the store build is arm64 only"
+            exit 1
+          fi
+          mkdir -p release
+          cp "$apk" "release/XFChess-android-arm64-${{ steps.ver.outputs.version }}.apk"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: android-release-apk-unsigned
-          path: apps/android/app/build/outputs/apk/release/app-release-unsigned.apk
+          name: android-release-apk
+          path: release/XFChess-android-arm64-*.apk
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/XFChess-android-arm64-*.apk
+
+  # Publish the same APK to the Solana dApp Store. The `dapp-store` environment has a
+  # required reviewer, so nothing reaches the store without an approval click.
+  # Pre-release tags (v1.2.3-rc1) share the final release's versionCode, so they
+  # never go to the store.
+  android-dapp-store:
+    name: android-dapp-store
+    needs: android
+    if: startsWith(github.ref, 'refs/tags/') && !contains(github.ref_name, '-')
+    environment: dapp-store
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-release-apk
+          path: release
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install the dApp Store CLI
+        # The CLI refuses to run once a newer minor version exists, so take the
+        # newest 1.x rather than an exact version.
+        run: npm install -g @solana-mobile/dapp-store-cli@^1
+      - name: Publish to the dApp Store
+        env:
+          DAPP_STORE_API_KEY: ${{ secrets.DAPP_STORE_API_KEY }}
+          DAPP_STORE_KEYPAIR_JSON: ${{ secrets.DAPP_STORE_KEYPAIR_JSON }}
+          WHATS_NEW: "XFChess ${{ github.ref_name }}. Release notes: https://github.com/${{ github.repository }}/releases/tag/${{ github.ref_name }}"
+        run: |
+          if [ -z "$DAPP_STORE_API_KEY" ] || [ -z "$DAPP_STORE_KEYPAIR_JSON" ]; then
+            echo "::error::DAPP_STORE_API_KEY and DAPP_STORE_KEYPAIR_JSON must both be set"
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$DAPP_STORE_KEYPAIR_JSON" > "$RUNNER_TEMP/dapp-store-keypair.json"
+          apk="$(ls release/XFChess-android-arm64-*.apk)"
+          dapp-store --apk-file "$apk" --keypair "$RUNNER_TEMP/dapp-store-keypair.json" --whats-new "$WHATS_NEW"
+      - name: Remove signer keypair
+        if: always()
+        run: rm -f "$RUNNER_TEMP/dapp-store-keypair.json"

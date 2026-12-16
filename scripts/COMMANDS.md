@@ -9,9 +9,10 @@ The RPC load test requires PowerShell 7 (`pwsh`) for parallel requests.
 
 | Task | Command |
 | --- | --- |
-| Local stack / desktop admin | `just dev` / `just admin` |
+| Play-test on the devnet server / desktop admin | `just dev` (`just dev2` for two players) / `just admin` |
+| Same stack with a server on this PC (server work) | `just dev-local` / `just dev2-local` |
 | Debug Rust builds / full local release build | `just build` / `just build-all` |
-| Android unsigned release APK / Linux game folder | `just build-android` / `just build-linux` |
+| Android release APK / Linux game folder | `just build-android` / `just build-linux` |
 | Solana binary / Docker Anchor build with IDL | `just build-program` / `just build-program-docker` |
 | Solana deploy via native Anchor / Docker | `just deploy-devnet` / `just deploy-program-docker` |
 | Verify devnet program matches local build | `just verify-program` (add `-Build` to rebuild) |
@@ -26,7 +27,8 @@ The RPC load test requires PowerShell 7 (`pwsh`) for parallel requests.
 `build-all` includes the wallet, admin and web UIs plus the local Rust release
 binaries. Build the on-chain program separately with `build-program`.
 Android builds require the SDK, NDK, JDK and cargo-ndk described in
-[the Android runbook](../docs/runbooks/android-release.md).
+[INSTALLATION.md](../INSTALLATION.md#building-the-android-app); Android releases
+are covered in [OPERATIONS.md](../infra/ops/OPERATIONS.md#android-releases).
 
 Packages land in `release/local` or `release/dev`, with a `launch.bat` entry
 point. Local packages include a copy of `services/backend/.env` and supply missing

@@ -41,7 +41,7 @@ if !errorlevel! neq 0 (
 
 echo [BUILD] Building xfchess with Solana features...
 cd /d "%ROOT%"
-cargo build --bin xfchess --features solana
+cargo build --bin xfchess --features solana,tournaments
 if !errorlevel! neq 0 (
     echo [ERROR] Build failed.
     pause

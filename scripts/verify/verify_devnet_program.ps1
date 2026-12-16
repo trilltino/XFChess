@@ -11,7 +11,9 @@ param(
 
 if ($Build) {
     Write-Host "Building locally (cargo build-sbf)..."
-    cargo build-sbf --arch v0 --manifest-path programs/xfchess-game-sbf/Cargo.toml
+    # Same flags as `just build-program`: SBPF v3 without LTO.
+    $env:CARGO_PROFILE_RELEASE_LTO = 'off'
+    cargo build-sbf --arch v3 --manifest-path programs/xfchess-game-sbf/Cargo.toml
     if ($LASTEXITCODE -ne 0) {
         Write-Error "cargo build-sbf failed - aborting comparison."
         exit 1

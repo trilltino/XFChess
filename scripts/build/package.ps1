@@ -20,7 +20,7 @@ if ($BackendUrl -match '["%\r\n&|<>^]') { throw 'BackendUrl contains unsupported
 Push-Location $root
 try {
     # Only the wallet UI is embedded in this package; web releases use CI.
-    Push-Location 'tauri/wallet-ui'
+    Push-Location 'apps/tauri/wallet-ui'
     try {
         npm ci
         if ($LASTEXITCODE -ne 0) { throw 'Wallet UI dependency install failed.' }
@@ -48,7 +48,7 @@ try {
         Remove-Item -LiteralPath $stage -Recurse -Force
     }
     New-Item -ItemType Directory -Path $stage -Force | Out-Null
-    Copy-Item -LiteralPath "$root/assets" -Destination "$stage/assets" -Recurse
+    Copy-Item -LiteralPath "$root/apps/xfchess-client/assets" -Destination "$stage/assets" -Recurse
     foreach ($binary in @('xfchess', 'xfchess-tauri')) {
         Copy-Item -LiteralPath "$root/target/$profile/$binary.exe" -Destination $stage
     }
@@ -57,7 +57,7 @@ try {
     if ($Target -eq 'local') {
         Copy-Item -LiteralPath "$root/target/$profile/signing-server.exe" -Destination $stage
         # Preserve local backend configuration and fill missing development secrets.
-        $lines = if (Test-Path "$root/backend/.env") { @(Get-Content "$root/backend/.env") } else { @() }
+        $lines = if (Test-Path "$root/services/backend/.env") { @(Get-Content "$root/services/backend/.env") } else { @() }
         foreach ($key in @('JWT_SECRET', 'IDENTITY_ENCRYPTION_KEY', 'IDENTITY_SALT')) {
             if (-not ($lines | Where-Object { $_ -match "^$key=.+" })) {
                 $lines = @($lines | Where-Object { $_ -notmatch "^$key=" })

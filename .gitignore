@@ -126,5 +126,4 @@ __pycache__/
 
 # Coverage reports are CI artifacts; only baselines and matrices are committed.
 **/coverage/
-!docs/coverage/
 !scripts/coverage/

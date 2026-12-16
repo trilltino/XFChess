@@ -97,7 +97,7 @@ jobs:
           - name: tournament-admin
             directory: apps/tauri/tournament-admin
           - name: website
-            directory: xfchessdotcom
+            directory: apps/website
     steps:
       - uses: actions/checkout@v4
         with:

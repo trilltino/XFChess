@@ -138,23 +138,33 @@ Write-Host "Found run $runId. Polling..." -ForegroundColor Cyan
 $maxWaitSeconds = 5400
 $pollInterval = 20
 $waitElapsed = 0
-$run = $null
+# The dApp Store job waits for a reviewer to approve it in GitHub, so the run as a
+# whole stays open; wait for every other job instead.
+$storeJob = 'android-dapp-store'
+$pending = $null
+$jobs = @()
 do {
     Start-Sleep -Seconds $pollInterval
     $waitElapsed += $pollInterval
-    $runJson = gh run view $runId --repo $PUBLIC_REPO --json status,conclusion
+    $runJson = gh run view $runId --repo $PUBLIC_REPO --json jobs
     if ($LASTEXITCODE -ne 0) { throw "gh run view failed" }
-    $run = $runJson | ConvertFrom-Json
-    Write-Host "  [$waitElapsed s] status=$($run.status)" -ForegroundColor DarkGray
-} while ($run.status -ne "completed" -and $waitElapsed -lt $maxWaitSeconds)
+    $jobs = @(($runJson | ConvertFrom-Json).jobs | Where-Object { $_.name -ne $storeJob })
+    $pending = @($jobs | Where-Object { $_.status -ne 'completed' })
+    Write-Host "  [$waitElapsed s] $($jobs.Count - $pending.Count)/$($jobs.Count) jobs done" -ForegroundColor DarkGray
+} while (($jobs.Count -eq 0 -or $pending.Count -gt 0) -and $waitElapsed -lt $maxWaitSeconds)
 
-if ($run.status -ne "completed") {
+if ($jobs.Count -eq 0 -or $pending.Count -gt 0) {
     throw "Timed out after ${waitElapsed}s waiting for run $runId. Check: gh run view $runId --repo $PUBLIC_REPO"
 }
-if ($run.conclusion -ne "success") {
-    throw "release.yml run $runId finished with conclusion '$($run.conclusion)'. Not deploying. Logs: gh run view $runId --repo $PUBLIC_REPO --log-failed"
+$failed = @($jobs | Where-Object { $_.conclusion -notin @('success', 'skipped') })
+if ($failed.Count -gt 0) {
+    $names = ($failed | ForEach-Object { "$($_.name)=$($_.conclusion)" }) -join ', '
+    throw "release.yml run $runId has failed jobs ($names). Not deploying. Logs: gh run view $runId --repo $PUBLIC_REPO --log-failed"
 }
 Write-Host "release.yml succeeded ($Version, $waitElapsed s)." -ForegroundColor Green
+if ($Version -notmatch '-') {
+    Write-Host "Approve the dApp Store upload when ready: gh run view $runId --repo $PUBLIC_REPO --web" -ForegroundColor Yellow
+}
 
 # Verify release assets even after CI succeeds: attachment jobs can fail independently.
 $releaseAssets = gh release view $Version --repo $PUBLIC_REPO --json assets --jq '.assets[].name'
@@ -164,6 +174,11 @@ if ($releaseAssets -notcontains $chromeOsAsset) {
     throw "GitHub Release $Version is missing the Chrome OS asset '$chromeOsAsset'. Not deploying."
 }
 Write-Host "Chrome OS release asset verified: $chromeOsAsset" -ForegroundColor Green
+$androidAsset = "XFChess-android-arm64-$($Version.TrimStart('v')).apk"
+if ($releaseAssets -notcontains $androidAsset) {
+    throw "GitHub Release $Version is missing the Android asset '$androidAsset'. Not deploying."
+}
+Write-Host "Android release asset verified: $androidAsset" -ForegroundColor Green
 
 Write-Host ""
 Write-Host "=== Step 3: deploying to Hetzner ($Server) ===" -ForegroundColor Magenta

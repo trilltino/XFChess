@@ -26,7 +26,7 @@ jobs:
           docker run --rm --network none --entrypoint amtool -v "$PWD/infra/ops/monitoring/alertmanager.yml:/etc/alertmanager/config.yml:ro" prom/alertmanager:v0.34.1 check-config /etc/alertmanager/config.yml
       - name: Linux deployment, proxy and backup fixtures
         run: |
-          docker run --rm -v "$PWD/ops:/work:ro" debian:bookworm-slim bash -c 'apt-get update -qq && apt-get install -y -qq python3 sqlite3 age nginx openssl shellcheck >/dev/null && shellcheck -x -P /work/scripts:/work/monitoring /work/scripts/*.sh /work/backup/*.sh /work/monitoring/*.sh && python3 /work/tests/integration.py'
+          docker run --rm -v "$PWD/infra/ops:/work:ro" debian:bookworm-slim bash -c 'apt-get update -qq && apt-get install -y -qq python3 sqlite3 age nginx openssl shellcheck >/dev/null && shellcheck -x -P /work/scripts:/work/monitoring /work/scripts/*.sh /work/backup/*.sh /work/monitoring/*.sh && python3 /work/tests/integration.py'
       - name: Grafana provisioning and Prometheus connection
         env:
           GRAFANA_ADMIN_PASSWORD: ops-fixture-only

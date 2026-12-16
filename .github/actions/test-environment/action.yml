@@ -21,6 +21,6 @@ runs:
         echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
         cargo install cargo-build-sbf --version 4.5.0 --locked --force
         export PATH="$HOME/.cargo/bin:$HOME/.local/share/solana/install/active_release/bin:$PATH"
-        NO_DNA=1 cargo build-sbf --arch v0 --tools-version v1.58 --manifest-path programs/xfchess-game-sbf/Cargo.toml -- --locked
-        python3 docs/security/fetch_pass_fixture.py
-        python3 docs/security/fetch_dlp_fixture.py
+        NO_DNA=1 CARGO_PROFILE_RELEASE_LTO=off cargo build-sbf --arch v3 --tools-version v1.58 --manifest-path programs/xfchess-game-sbf/Cargo.toml -- --locked
+        python3 scripts/ci/fetch_pass_fixture.py
+        python3 scripts/ci/fetch_dlp_fixture.py

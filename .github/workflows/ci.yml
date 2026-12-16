@@ -35,6 +35,36 @@ jobs:
       - name: Verify application engine dependency boundary
         run: pwsh -NoProfile -File scripts/ci/check_engine_dependencies.ps1
 
+  # Android: the game library must keep compiling for phones, and the Kotlin
+  # host (wallet bridge, Privy, TLS verifier wiring) must keep assembling.
+  android:
+    name: Android
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: Install NDK r27c
+        run: sdkmanager --install "ndk;27.2.12479018"
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+      - name: Check the game library for arm64
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          cargo ndk -t arm64-v8a -P 31 check --lib -p xfchess --features solana
+      - name: Assemble the debug APK and run Kotlin unit tests
+        working-directory: apps/android
+        run: ./gradlew assembleDebug testDebugUnitTest -Pxfchess.allowMissingNative=true --no-daemon
+
   fmt:
     name: Format
     runs-on: ubuntu-latest
@@ -75,6 +105,7 @@ jobs:
         run: |
           cargo clippy -p xfchess --all-targets --features solana -- -D warnings
           cargo clippy -p xfchess-client-bevy --all-targets --features solana -- -D warnings
+          cargo clippy -p xfchess-client-bevy --all-targets --features solana,tournaments -- -D warnings
           cargo clippy -p xfchess-client-network --all-targets --features solana -- -D warnings
           cargo clippy -p backend -p xfchess-rules -p xfchess-stockfish --all-targets -- -D warnings
           cargo clippy -p xfchess-game -- -D warnings
@@ -136,16 +167,18 @@ jobs:
         run: |
           export PATH="$HOME/.cargo/bin:$HOME/.local/share/solana/install/active_release/bin:$PATH"
           export NO_DNA=1
-          cargo build-sbf --arch v0 --tools-version v1.58 --manifest-path programs/xfchess-game-sbf/Cargo.toml -- --locked
+          # Thin LTO links some bitcode-only crates as SBPF v0 objects, which a v3 link rejects.
+          export CARGO_PROFILE_RELEASE_LTO=off
+          cargo build-sbf --arch v3 --tools-version v1.58 --manifest-path programs/xfchess-game-sbf/Cargo.toml -- --locked
       - name: Application and engine tests (isolated from contract features)
         run: cargo test -p xfchess -p backend -p xfchess-rules -p xfchess-stockfish
       - name: Record the built program hash
         run: sha256sum target/deploy/xfchess_game.so && wc -c target/deploy/xfchess_game.so
       - name: Fetch pinned external tournament-pass fixture
-        run: python3 docs/security/fetch_pass_fixture.py
+        run: python3 scripts/ci/fetch_pass_fixture.py
       # Rollback recipient tests run the real MagicBlock Delegation Program binary.
       - name: Fetch pinned Delegation Program fixture
-        run: python3 docs/security/fetch_dlp_fixture.py
+        run: python3 scripts/ci/fetch_dlp_fixture.py
       - name: Contract tests, including host-rules compatibility
         run: cargo test -p xfchess-game -- --test-threads=1
       - name: Remaining workspace tests
@@ -215,7 +248,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: xfchessdotcom
+        working-directory: apps/website
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

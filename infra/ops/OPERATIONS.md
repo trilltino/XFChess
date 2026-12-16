@@ -73,6 +73,31 @@ The `ops` link retains the latest recovery tools across application rollbacks;
 an existing tooling directory is preserved before replacing it with that link.
 See [rollback and database recovery](docs/ROLLBACK_GUIDE.md).
 
+## Android releases
+
+Every `v*` tag builds the Android app next to the desktop installers (`.github/workflows/release.yml`):
+
+1. The `android` job builds the arm64 game library, assembles the APK signed with the release keystore, checks the signature is not a debug one, and attaches `XFChess-android-arm64-<version>.apk` to the GitHub release. The tag sets both `versionName` and `versionCode`.
+2. For final tags (no `-` in the name), the `android-dapp-store` job waits for approval in the `dapp-store` environment, then publishes that same APK to the Solana dApp Store with `dapp-store-cli`. Store review takes a few days; pre-release tags never reach the store.
+
+`just release` waits for every job except the store upload and fails if the Android build fails.
+
+Store review means an older app stays installed for days after a backend change. To stop outdated apps from wagering once the store has approved the new version, set the backend's `MIN_CLIENT_VERSIONS` (for example `android=0.2.0`) and restart it. The client reads it from `GET /api/client/policy`; below the minimum it keeps casual and offline play and shows "Update required" in place of the wagered options.
+
+One-time setup:
+
+| What | Where |
+|---|---|
+| Release keystore, base64 | secret `ANDROID_KEYSTORE_B64`, plus `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` |
+| dApp Store API key and publisher keypair (JSON array) | secrets `DAPP_STORE_API_KEY`, `DAPP_STORE_KEYPAIR_JSON` |
+| Privy Android app client id | secret `XFCHESS_PRIVY_CLIENT_ID` |
+| Approval before store upload | GitHub environment `dapp-store` with a required reviewer |
+| Digital Asset Links | `scripts/build/android-assetlinks.ps1 -Apk <release apk>`, then deploy the website |
+
+Backend changes must keep working with the previous app release for at least 7 days; a change that cannot ships behind `MIN_CLIENT_VERSIONS`. There is no store rollback: undo a bad Android release by tagging a new, higher version built from the reverted code.
+
+Every store update must be signed by the same keystore. Keep two offline copies of it and its passwords; losing it means the app can never be updated in place.
+
 ## Monitoring and backups
 
 Local monitoring: `bash infra/ops/monitoring/setup-local.sh`. Production monitoring:

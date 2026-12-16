@@ -5,9 +5,17 @@ set windows-shell := ["powershell.exe", "-NoProfile", "-NonInteractive", "-Comma
 # Load secrets from untracked .env; defaults are for local development only.
 set dotenv-load := true
 
+# The server the dev commands and debug builds use: the devnet one, where money is play
+# money. Today that is the live server. When xfchess.com moves to mainnet, change this to
+# the devnet server's address, with DEVNET_SERVER_URL in crates/xfchess-client-network and
+# apps/tauri/src/wallet/mod.rs.
+devnet_server := "https://xfchess.com"
+# A server on this PC, used only by the -local commands (server work).
+local_server  := "http://127.0.0.1:8090"
+
 # Public, non-secret config (safe to keep inline)
-export BACKEND_URL             := "http://127.0.0.1:8090"
-export SIGNING_SERVICE_URL     := "http://127.0.0.1:8090"
+export BACKEND_URL             := devnet_server
+export SIGNING_SERVICE_URL     := devnet_server
 export ER_RPC_URL              := "https://devnet.magicblock.app"
 export MAGIC_BLOCK_RPC_URL     := "https://devnet.magicblock.app"
 export PROGRAM_ID              := "6idpQeH5YzXUT4sg8mG8dzxdK7ytmxfEyWkzUcNJJv4N"
@@ -57,9 +65,10 @@ kill-wallets:
 build-backend:
     cargo build -p backend --bin signing-server
 
-# Build game client with Solana features (debug)
+# Build game client with Solana features (debug). `tournaments` is dev-only for now:
+# release.yml and build-release leave it out, so public builds hide those screens.
 build-game:
-    cargo build --bin xfchess --features solana
+    cargo build --bin xfchess --features solana,tournaments
 
 # Build Tauri host (debug) without the tournament admin panel. Only `just admin` and
 # `just admin-dev` build it in (build-tauri-admin); release.yml never does.
@@ -86,12 +95,38 @@ build-all: build-wallet-ui-force build-release build-web
 # Build everything local: UIs, release services/backend/game/Tauri host, and the on-chain program
 king: build-all build-program
 
-# Cross-compile Android native library, then assemble the unsigned release APK
+# Cross-compile the arm64 game library, then assemble the release APK
+# (signed when XFCHESS_KEYSTORE_PATH and friends are set, otherwise unsigned)
 build-android:
-    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build/prepare_stockfish_android.ps1
-    cargo ndk -t arm64-v8a -P 31 -o apps/android/app/src/main/jniLibs build --release --lib --features solana
-    @Get-ChildItem -LiteralPath apps/android/app/src/main/jniLibs/arm64-v8a -Filter *.so | Where-Object { $_.Name -notin @('libxfchess_app.so', 'libstockfish.so') } | Remove-Item -Force -ErrorAction Stop
-    Set-Location mobile; ./gradlew.bat assembleRelease
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build/android.ps1 apk -Abi arm64 -Release
+
+# Compile-check the game library for arm64 phones and the x86_64 emulator
+android-check:
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build/android.ps1 check
+
+# One-time: install the Android emulator + Android 15 x86_64 image and create AVD "xfchess"
+android-emulator-setup:
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build/android.ps1 emulator-setup
+
+# Start the "xfchess" emulator with host GPU acceleration
+android-emulator:
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build/android.ps1 emulator
+
+# Build x86_64 debug, install on the running emulator and start the game
+android-emu:
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build/android.ps1 install -Abi x86_64
+
+# Build arm64 debug, install on the USB-connected phone and start the game
+android-phone:
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build/android.ps1 install -Abi arm64
+
+# Follow the running game's logcat on the connected emulator or phone
+android-log:
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build/android.ps1 log
+
+# Build and install Solana Mobile's mock MWA wallet (for wallet testing on the emulator)
+android-mock-wallet:
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build/android.ps1 mock-wallet
 
 # Build and extract a Linux game folder via Docker
 build-linux:
@@ -107,12 +142,16 @@ release *args:
 
 # Build wallet UI (only if dist is missing or forced)
 build-wallet-ui:
-    @if (-not (Test-Path "apps/tauri/wallet-ui/dist")) { \
+    @$ui = "apps/tauri/wallet-ui"; \
+     $built = Get-Item "$ui/dist/index.html" -ErrorAction SilentlyContinue; \
+     $changed = $null; \
+     if ($built) { $changed = Get-ChildItem "$ui/src", "$ui/public", "$ui/index.html", "$ui/package.json", "$ui/package-lock.json", "$ui/vite.config.ts", "$ui/tsconfig.json", "$ui/.env" -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -gt $built.LastWriteTime } | Select-Object -First 1 }; \
+     if (-not $built -or $changed) { \
         Write-Host "[BUILD] Building Wallet UI..." -ForegroundColor Cyan; \
-        Set-Location apps/tauri/wallet-ui; npm install; npm run build; Set-Location ../.. \
-    } else { \
-        Write-Host "[BUILD] Wallet UI dist exists, skipping (run 'just build-wallet-ui-force' to rebuild)" \
-    }
+        Set-Location $ui; npm install; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; npm run build; exit $LASTEXITCODE \
+     } else { \
+        Write-Host "[BUILD] Wallet UI dist is up to date, skipping" \
+     }
 
 # Build tournament admin UI dist (only if missing) — served by the Tauri shell
 build-admin-ui:
@@ -128,14 +167,9 @@ build-admin-ui-force:
     Set-Location apps/tauri/tournament-admin; npm ci; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; npm run build; exit $LASTEXITCODE
 
 # Admin panel with hot reload on :5176 via XFCHESS_ADMIN_DEV_URL
-admin-dev: build-tauri-admin build-backend
+admin-dev: build-tauri-admin
     @$root = (Get-Location).Path; \
      $bin = "{{bin}}"; \
-     if (-not (netstat -aon | Select-String ":8090.*LISTENING")) { \
-         Write-Host "[ADMIN-DEV] No backend on :8090 - starting one" -ForegroundColor Yellow; \
-         Start-Process powershell -ArgumentList "-NoProfile -NoExit -Command Set-Location '$root\services\backend'; & '$root\$bin\signing-server.exe'" -WindowStyle Normal; \
-         Start-Sleep -Seconds 2 \
-     }; \
      if (-not (netstat -aon | Select-String ":5176.*LISTENING")) { \
          Write-Host "[ADMIN-DEV] Starting Vite dev server on :5176" -ForegroundColor Cyan; \
          Start-Process powershell -ArgumentList "-NoProfile -NoExit -Command Set-Location '$root\apps\tauri\tournament-admin'; npm install; npm run dev" -WindowStyle Normal; \
@@ -173,8 +207,8 @@ backend: build-backend
 
 # Run game client only (builds first)
 game: build-game
-    @Write-Host "[GAME] Starting XFChess" -ForegroundColor Cyan
-    ./{{bin}}/xfchess.exe
+    @Write-Host "[GAME] Starting XFChess against {{devnet_server}}" -ForegroundColor Cyan
+    Remove-Item Env:SOLANA_RPC_URL, Env:HELIUS_API_KEY -ErrorAction SilentlyContinue; ./{{bin}}/xfchess.exe
 
 # Build game with Tracy profiling instrumentation (debug + trace_tracy)
 build-profile:
@@ -190,19 +224,14 @@ profile: build-profile
     @Write-Host "[PROFILE] Make a move to reproduce the stutter — watch for the spike in Tracy" -ForegroundColor Yellow
     ./{{bin}}/xfchess.exe
 
-# Run web frontend dev server
+# Run web frontend dev server; its /api goes to the devnet server (XFCHESS_DEV_BACKEND overrides)
 web:
     Set-Location apps/website; npm run dev
 
 # Open the admin desktop window after rebuilding its UI; admin-dev enables HMR
-admin: build-admin-ui-force build-tauri-admin build-backend
+admin: build-admin-ui-force build-tauri-admin
     @$root = (Get-Location).Path; \
      $bin = "{{bin}}"; \
-     if (-not (netstat -aon | Select-String ":8090.*LISTENING")) { \
-         Write-Host "[ADMIN] No backend on :8090 - starting one in a new window" -ForegroundColor Yellow; \
-         Start-Process powershell -ArgumentList "-NoProfile -NoExit -Command Set-Location '$root\services\backend'; & '$root\$bin\signing-server.exe'" -WindowStyle Normal; \
-         Start-Sleep -Seconds 2 \
-     }; \
      try { \
         Invoke-RestMethod -Method Post -Uri "http://localhost:7454/api/open-tournament-admin" -TimeoutSec 2 -ErrorAction Stop | Out-Null; \
         Write-Host "[ADMIN] Opened admin window in the running Tauri shell" -ForegroundColor Green \
@@ -216,7 +245,7 @@ admin: build-admin-ui-force build-tauri-admin build-backend
 admin-password name:
     cargo run -q -p backend --bin admin_password -- {{name}}
 
-# Run backend + web frontend only (for e2e web testing, e.g. sign up)
+# Run a server on this PC and the website against it (for e2e web testing, e.g. sign up)
 web-stack: kill build-backend build-web-ui
     @Write-Host "" -ForegroundColor White
     @Write-Host "========================================" -ForegroundColor Cyan
@@ -230,15 +259,15 @@ web-stack: kill build-backend build-web-ui
          Write-Host "[LAUNCH] Using Windows Terminal tabs" -ForegroundColor Green; \
          & $wt -w 0 nt --title "Backend" -d "$root/services/backend" powershell -NoProfile -NoExit -Command "& '$root/$bin/signing-server.exe'"; \
          Start-Sleep -Seconds 2; \
-         & $wt -w 0 nt --title "Web Frontend" -d "$root/apps/website" powershell -NoProfile -NoExit -Command "npm run dev" \
+         & $wt -w 0 nt --title "Web Frontend" -d "$root/apps/website" powershell -NoProfile -NoExit -Command "`$env:XFCHESS_DEV_BACKEND='{{local_server}}'; npm run dev" \
      } else { \
          Write-Host "[LAUNCH] Windows Terminal not found, using separate windows" -ForegroundColor Yellow; \
          Start-Process powershell -ArgumentList "-NoProfile -NoExit -Command Set-Location '$root/services/backend'; & '$root/$bin/signing-server.exe'" -WindowStyle Normal; \
          Start-Sleep -Seconds 2; \
-         Start-Process powershell -ArgumentList "-NoProfile -NoExit -Command Set-Location '$root/apps/website'; npm run dev" -WindowStyle Normal \
+         Start-Process powershell -ArgumentList "-NoProfile -NoExit -Command `$env:XFCHESS_DEV_BACKEND='{{local_server}}'; Set-Location '$root/apps/website'; npm run dev" -WindowStyle Normal \
      }
     @Write-Host ""
-    @Write-Host "Backend:      http://127.0.0.1:8090" -ForegroundColor White
+    @Write-Host "Backend:      {{local_server}}" -ForegroundColor White
     @Write-Host "Web Frontend: http://localhost:5173" -ForegroundColor White
     @Write-Host "========================================" -ForegroundColor Cyan
 
@@ -249,10 +278,13 @@ viz-bench:
 
 
 # Build everything then launch full local stack (uses Windows Terminal tabs if available)
-dev: kill build build-wallet-ui build-web-ui
+# Launch the game, wallet app and website against the devnet server (Windows Terminal tabs if
+# available). No server runs on this PC: the game reads Solana through the server, as players' do.
+# For server work use dev-local.
+dev: kill build-game build-tauri build-wallet-ui build-web-ui
     @Write-Host "" -ForegroundColor White
     @Write-Host "========================================" -ForegroundColor Cyan
-    @Write-Host " XFChess Local Dev Stack" -ForegroundColor Cyan
+    @Write-Host " XFChess Dev (devnet server)" -ForegroundColor Cyan
     @Write-Host "========================================" -ForegroundColor Cyan
     @$wt = (Get-Command wt -ErrorAction SilentlyContinue).Source; \
      if (-not $wt) { $cand = "$env:LOCALAPPDATA\Microsoft\WindowsApps\wt.exe"; if (Test-Path $cand) { $wt = $cand } }; \
@@ -260,7 +292,88 @@ dev: kill build build-wallet-ui build-web-ui
      $root = (Get-Location).Path; \
      $tmp = Join-Path $env:TEMP 'XFChess-dev'; \
      New-Item -ItemType Directory -Force -Path $tmp | Out-Null; \
-     $env_common = "`$env:SIGNING_SERVICE_URL='{{SIGNING_SERVICE_URL}}'; `$env:BACKEND_URL='{{BACKEND_URL}}'; `$env:RUST_LOG='{{RUST_LOG}}'; `$env:HELIUS_API_KEY='{{HELIUS_API_KEY}}'; `$env:SOLANA_RPC_URL='{{SOLANA_RPC_URL}}'; `$env:ER_RPC_URL='{{ER_RPC_URL}}'; `$env:PROGRAM_ID='{{PROGRAM_ID}}'; `$env:XFCHESS_WEB_URL='http://localhost:5173'"; \
+     $env_live = "Remove-Item Env:SOLANA_RPC_URL, Env:HELIUS_API_KEY -ErrorAction SilentlyContinue; `$env:SIGNING_SERVICE_URL='{{devnet_server}}'; `$env:BACKEND_URL='{{devnet_server}}'; `$env:RUST_LOG='{{RUST_LOG}}'; `$env:XFCHESS_WEB_URL='http://localhost:5173'"; \
+     Set-Content -Path "$tmp\dev-tauri.ps1" -Value "$env_live; Set-Location '$root'; & '$root/$bin/xfchess-tauri.exe'" -Encoding utf8; \
+     Set-Content -Path "$tmp\dev-game.ps1"  -Value "$env_live; Set-Location '$root'; & '$root/$bin/xfchess.exe'" -Encoding utf8; \
+     Set-Content -Path "$tmp\dev-web.ps1"   -Value "`$env:XFCHESS_DEV_BACKEND='{{devnet_server}}'; Set-Location '$root/apps/website'; npm run dev" -Encoding utf8; \
+     if ($wt) { \
+         Write-Host "[LAUNCH] Using Windows Terminal tabs" -ForegroundColor Green; \
+         & $wt -w 0 nt --title "Wallet UI" -d "$root/apps/tauri/wallet-ui" powershell -NoProfile -NoExit -Command "npm run dev"; \
+         Start-Sleep -Seconds 1; \
+         & $wt -w 0 nt --title "Tauri" -d "$root" powershell -NoProfile -NoExit -File "$tmp\dev-tauri.ps1"; \
+         Start-Sleep -Seconds 1; \
+         & $wt -w 0 nt --title "Game" -d "$root" powershell -NoProfile -NoExit -File "$tmp\dev-game.ps1"; \
+         & $wt -w 0 nt --title "Web Frontend" -d "$root" powershell -NoProfile -NoExit -File "$tmp\dev-web.ps1" \
+     } else { \
+         Write-Host "[LAUNCH] Windows Terminal not found, using separate windows" -ForegroundColor Yellow; \
+         Start-Process powershell -ArgumentList "-NoProfile -NoExit -Command Set-Location '$root/apps/tauri/wallet-ui'; npm run dev" -WindowStyle Normal; \
+         Start-Sleep -Seconds 1; \
+         Start-Process powershell -ArgumentList "-NoProfile -NoExit -File '$tmp\dev-tauri.ps1'" -WindowStyle Minimized; \
+         Start-Sleep -Seconds 1; \
+         Start-Process powershell -ArgumentList "-NoProfile -NoExit -File '$tmp\dev-game.ps1'" -WindowStyle Normal; \
+         Start-Process powershell -ArgumentList "-NoProfile -NoExit -File '$tmp\dev-web.ps1'" -WindowStyle Normal \
+     }
+    @Write-Host ""
+    @Write-Host "Server:           {{devnet_server}} (devnet, play money)" -ForegroundColor White
+    @Write-Host "Wallet UI (dev):  http://localhost:5174" -ForegroundColor White
+    @Write-Host "Wallet Bridge:    http://localhost:7454" -ForegroundColor White
+    @Write-Host "Web Frontend:     http://localhost:5173 (its /api goes to the server)" -ForegroundColor White
+    @Write-Host "========================================" -ForegroundColor Cyan
+
+# Two game instances (P1 and P2 windows, each with tabs) against the devnet server; P1 also opens
+# the tournament admin panel, which signs in to the live server. For server work use dev2-local.
+dev2: kill build-game build-tauri-admin build-wallet-ui build-admin-ui build-web-ui
+    @$root = (Get-Location).Path; \
+     $bin = ("{{bin}}" -replace '/', '\'); \
+     $tmp = Join-Path $env:TEMP 'XFChess-dev'; \
+     New-Item -ItemType Directory -Force -Path $tmp | Out-Null; \
+     $env_live = "Remove-Item Env:SOLANA_RPC_URL, Env:HELIUS_API_KEY -ErrorAction SilentlyContinue; `$env:SIGNING_SERVICE_URL='{{devnet_server}}'; `$env:BACKEND_URL='{{devnet_server}}'; `$env:RUST_LOG='{{RUST_LOG}}'; `$env:XFCHESS_WEB_URL='http://localhost:5173'"; \
+     Set-Content -Path "$tmp\dev2-wallet-p1.ps1" -Value "Set-Location '$root\apps\tauri\wallet-ui'; npm run dev" -Encoding utf8; \
+     Set-Content -Path "$tmp\dev2-tauri-p1.ps1"  -Value "$env_live; `$env:XFCHESS_OPEN_ADMIN='1'; Set-Location '$root'; & '$root\$bin\xfchess-tauri.exe'" -Encoding utf8; \
+     Set-Content -Path "$tmp\dev2-game-p1.ps1"   -Value "$env_live; `$env:XFCHESS_NODE_KEY_PATH='$tmp\node_key_p1'; Set-Location '$root'; & '$root\$bin\xfchess.exe'" -Encoding utf8; \
+     Set-Content -Path "$tmp\dev2-web.ps1"        -Value "`$env:XFCHESS_DEV_BACKEND='{{devnet_server}}'; Set-Location '$root\apps\website'; npm run dev" -Encoding utf8; \
+     Set-Content -Path "$tmp\dev2-wallet-p2.ps1" -Value "`$env:VITE_BRIDGE_PORT='7474'; Set-Location '$root\apps\tauri\wallet-ui'; npx vite --port 5175" -Encoding utf8; \
+     Set-Content -Path "$tmp\dev2-tauri-p2.ps1"  -Value "$env_live; `$env:XFCHESS_WALLET_PORT='7474'; `$env:XFCHESS_WALLET_URL='http://localhost:5175'; Set-Location '$root'; & '$root\$bin\xfchess-tauri.exe'" -Encoding utf8; \
+     Set-Content -Path "$tmp\dev2-game-p2.ps1"   -Value "$env_live; `$env:XFCHESS_WALLET_PORT='7474'; `$env:XFCHESS_NODE_KEY_PATH='$tmp\node_key_p2'; Set-Location '$root'; & '$root\$bin\xfchess.exe'" -Encoding utf8; \
+     $wt = (Get-Command wt -ErrorAction SilentlyContinue).Source; \
+     if (-not $wt) { $cand = "$env:LOCALAPPDATA\Microsoft\WindowsApps\wt.exe"; if (Test-Path $cand) { $wt = $cand } }; \
+     if ($wt) { \
+         Write-Host "[ P1 ] Opening Player 1 window..." -ForegroundColor Cyan; \
+         cmd /c "`"$wt`" -w new nt --title `"Wallet UI`" -d `"$root`" powershell -NoProfile -NoExit -File `"$tmp\dev2-wallet-p1.ps1`" ; nt --title Tauri -d `"$root`" powershell -NoProfile -NoExit -File `"$tmp\dev2-tauri-p1.ps1`" ; nt --title Game -d `"$root`" powershell -NoProfile -NoExit -File `"$tmp\dev2-game-p1.ps1`" ; nt --title `"Web Frontend`" -d `"$root`" powershell -NoProfile -NoExit -File `"$tmp\dev2-web.ps1`""; \
+         Start-Sleep -Seconds 2; \
+         Write-Host "[ P2 ] Opening Player 2 window..." -ForegroundColor Yellow; \
+         cmd /c "`"$wt`" -w new nt --title `"Wallet UI`" -d `"$root`" powershell -NoProfile -NoExit -File `"$tmp\dev2-wallet-p2.ps1`" ; nt --title Tauri -d `"$root`" powershell -NoProfile -NoExit -File `"$tmp\dev2-tauri-p2.ps1`" ; nt --title Game -d `"$root`" powershell -NoProfile -NoExit -File `"$tmp\dev2-game-p2.ps1`"" \
+     } else { \
+         Start-Process powershell -ArgumentList "-NoProfile -NoExit -File '$tmp\dev2-wallet-p1.ps1'" -WindowStyle Normal; \
+         Start-Process powershell -ArgumentList "-NoProfile -NoExit -File '$tmp\dev2-tauri-p1.ps1'" -WindowStyle Minimized; \
+         Start-Process powershell -ArgumentList "-NoProfile -NoExit -File '$tmp\dev2-game-p1.ps1'" -WindowStyle Normal; \
+         Start-Process powershell -ArgumentList "-NoProfile -NoExit -File '$tmp\dev2-web.ps1'" -WindowStyle Normal; \
+         Start-Sleep -Seconds 1; \
+         Start-Process powershell -ArgumentList "-NoProfile -NoExit -File '$tmp\dev2-wallet-p2.ps1'" -WindowStyle Normal; \
+         Start-Process powershell -ArgumentList "-NoProfile -NoExit -File '$tmp\dev2-tauri-p2.ps1'" -WindowStyle Minimized; \
+         Start-Process powershell -ArgumentList "-NoProfile -NoExit -File '$tmp\dev2-game-p2.ps1'" -WindowStyle Normal \
+     }
+    @Write-Host "  Server: {{devnet_server}} (devnet, play money)" -ForegroundColor White
+    @Write-Host "  [P1] Wallet UI :5174  Bridge :7454  (window: XFChess P1)" -ForegroundColor Cyan
+    @Write-Host "  [P2] Wallet UI :5175  Bridge :7474  (window: XFChess P2)" -ForegroundColor Yellow
+    @Write-Host "  Web Frontend: http://localhost:5173 (its /api goes to the server)" -ForegroundColor White
+    @Write-Host "  Tournament Admin: opens from P1; sign in to LIVE SERVER with your admin account" -ForegroundColor Green
+
+# The same stack with a server on this PC, for server work: dev-local launches the game,
+# wallet app and website against it; dev2-local launches two players and the admin panel
+# (LOCAL appears at sign-in while this server runs).
+dev-local: kill build build-wallet-ui build-web-ui
+    @Write-Host "" -ForegroundColor White
+    @Write-Host "========================================" -ForegroundColor Cyan
+    @Write-Host " XFChess Dev (server on this PC)" -ForegroundColor Cyan
+    @Write-Host "========================================" -ForegroundColor Cyan
+    @$wt = (Get-Command wt -ErrorAction SilentlyContinue).Source; \
+     if (-not $wt) { $cand = "$env:LOCALAPPDATA\Microsoft\WindowsApps\wt.exe"; if (Test-Path $cand) { $wt = $cand } }; \
+     $bin = "{{bin}}"; \
+     $root = (Get-Location).Path; \
+     $tmp = Join-Path $env:TEMP 'XFChess-dev'; \
+     New-Item -ItemType Directory -Force -Path $tmp | Out-Null; \
+     $env_common = "`$env:SIGNING_SERVICE_URL='{{local_server}}'; `$env:BACKEND_URL='{{local_server}}'; `$env:RUST_LOG='{{RUST_LOG}}'; `$env:HELIUS_API_KEY='{{HELIUS_API_KEY}}'; `$env:SOLANA_RPC_URL='{{SOLANA_RPC_URL}}'; `$env:ER_RPC_URL='{{ER_RPC_URL}}'; `$env:PROGRAM_ID='{{PROGRAM_ID}}'; `$env:XFCHESS_WEB_URL='http://localhost:5173'"; \
      Set-Content -Path "$tmp\dev-tauri.ps1" -Value "$env_common; Set-Location '$root'; & '$root/$bin/xfchess-tauri.exe'" -Encoding utf8; \
      Set-Content -Path "$tmp\dev-game.ps1"  -Value "$env_common; Set-Location '$root'; & '$root/$bin/xfchess.exe'" -Encoding utf8; \
      if ($wt) { \
@@ -272,7 +385,7 @@ dev: kill build build-wallet-ui build-web-ui
          & $wt -w 0 nt --title "Tauri" -d "$root" powershell -NoProfile -NoExit -File "$tmp\dev-tauri.ps1"; \
          Start-Sleep -Seconds 1; \
          & $wt -w 0 nt --title "Game" -d "$root" powershell -NoProfile -NoExit -File "$tmp\dev-game.ps1"; \
-         & $wt -w 0 nt --title "Web Frontend" -d "$root/apps/website" powershell -NoProfile -NoExit -Command "npm run dev" \
+         & $wt -w 0 nt --title "Web Frontend" -d "$root/apps/website" powershell -NoProfile -NoExit -Command "`$env:XFCHESS_DEV_BACKEND='{{local_server}}'; npm run dev" \
      } else { \
          Write-Host "[LAUNCH] Windows Terminal not found, using separate windows" -ForegroundColor Yellow; \
          Start-Process powershell -ArgumentList "-NoProfile -NoExit -Command Set-Location '$root/services/backend'; & '$root/$bin/signing-server.exe'" -WindowStyle Normal; \
@@ -282,7 +395,7 @@ dev: kill build build-wallet-ui build-web-ui
          Start-Process powershell -ArgumentList "-NoProfile -NoExit -File '$tmp\dev-tauri.ps1'" -WindowStyle Minimized; \
          Start-Sleep -Seconds 1; \
          Start-Process powershell -ArgumentList "-NoProfile -NoExit -File '$tmp\dev-game.ps1'" -WindowStyle Normal; \
-         Start-Process powershell -ArgumentList "-NoProfile -NoExit -Command Set-Location '$root/apps/website'; npm run dev" -WindowStyle Normal \
+         Start-Process powershell -ArgumentList "-NoProfile -NoExit -Command `$env:XFCHESS_DEV_BACKEND='{{local_server}}'; Set-Location '$root/apps/website'; npm run dev" -WindowStyle Normal \
      }
     @Write-Host ""
     @Write-Host "Backend:          http://127.0.0.1:8090" -ForegroundColor White
@@ -292,18 +405,18 @@ dev: kill build build-wallet-ui build-web-ui
     @Write-Host "Program ID:       {{PROGRAM_ID}}" -ForegroundColor White
     @Write-Host "========================================" -ForegroundColor Cyan
 
-# Launch two game instances sharing one backend (P1 and P2 windows, each with tabs); P1 also opens the tournament admin panel
-dev2: kill build build-tauri-admin build-wallet-ui build-admin-ui build-web-ui
+# Two players and the admin panel against a server on this PC.
+dev2-local: kill build build-tauri-admin build-wallet-ui build-admin-ui build-web-ui
     @$root = (Get-Location).Path; \
      $bin = ("{{bin}}" -replace '/', '\'); \
      $tmp = Join-Path $env:TEMP 'XFChess-dev'; \
      New-Item -ItemType Directory -Force -Path $tmp | Out-Null; \
-     $env_common = "`$env:SIGNING_SERVICE_URL='{{SIGNING_SERVICE_URL}}'; `$env:BACKEND_URL='{{BACKEND_URL}}'; `$env:RUST_LOG='{{RUST_LOG}}'; `$env:HELIUS_API_KEY='{{HELIUS_API_KEY}}'; `$env:SOLANA_RPC_URL='{{SOLANA_RPC_URL}}'; `$env:ER_RPC_URL='{{ER_RPC_URL}}'; `$env:PROGRAM_ID='{{PROGRAM_ID}}'; `$env:XFCHESS_WEB_URL='http://localhost:5173'"; \
-     Set-Content -Path "$tmp\dev2-backend.ps1"   -Value "Set-Location '$root\services\backend'; `$env:JWT_SECRET='{{JWT_SECRET}}'; `$env:SIGNING_SERVICE_URL='{{SIGNING_SERVICE_URL}}'; `$env:IDENTITY_ENCRYPTION_KEY='{{IDENTITY_ENCRYPTION_KEY}}'; `$env:IDENTITY_SALT='{{IDENTITY_SALT}}'; `$env:SOLANA_RPC_URL='{{SOLANA_RPC_URL}}'; `$env:ER_RPC_URL='{{ER_RPC_URL}}'; `$env:PROGRAM_ID='{{PROGRAM_ID}}'; `$env:FEE_PAYER_KEYS='{{FEE_PAYER_KEYS}}'; `$env:VPS_AUTHORITY_KEY='{{VPS_AUTHORITY_KEY}}'; `$env:KYC_AUTHORITY_KEY='{{KYC_AUTHORITY_KEY}}'; `$env:TOURNAMENT_FEE_RECIPIENT='{{TOURNAMENT_FEE_RECIPIENT}}'; `$env:RUST_LOG='{{RUST_LOG}}'; & '$root\$bin\signing-server.exe'" -Encoding utf8; \
+     $env_common = "`$env:SIGNING_SERVICE_URL='{{local_server}}'; `$env:BACKEND_URL='{{local_server}}'; `$env:RUST_LOG='{{RUST_LOG}}'; `$env:HELIUS_API_KEY='{{HELIUS_API_KEY}}'; `$env:SOLANA_RPC_URL='{{SOLANA_RPC_URL}}'; `$env:ER_RPC_URL='{{ER_RPC_URL}}'; `$env:PROGRAM_ID='{{PROGRAM_ID}}'; `$env:XFCHESS_WEB_URL='http://localhost:5173'"; \
+     Set-Content -Path "$tmp\dev2-backend.ps1"   -Value "Set-Location '$root\services\backend'; `$env:JWT_SECRET='{{JWT_SECRET}}'; `$env:SIGNING_SERVICE_URL='{{local_server}}'; `$env:IDENTITY_ENCRYPTION_KEY='{{IDENTITY_ENCRYPTION_KEY}}'; `$env:IDENTITY_SALT='{{IDENTITY_SALT}}'; `$env:SOLANA_RPC_URL='{{SOLANA_RPC_URL}}'; `$env:ER_RPC_URL='{{ER_RPC_URL}}'; `$env:PROGRAM_ID='{{PROGRAM_ID}}'; `$env:FEE_PAYER_KEYS='{{FEE_PAYER_KEYS}}'; `$env:VPS_AUTHORITY_KEY='{{VPS_AUTHORITY_KEY}}'; `$env:KYC_AUTHORITY_KEY='{{KYC_AUTHORITY_KEY}}'; `$env:TOURNAMENT_FEE_RECIPIENT='{{TOURNAMENT_FEE_RECIPIENT}}'; `$env:RUST_LOG='{{RUST_LOG}}'; & '$root\$bin\signing-server.exe'" -Encoding utf8; \
      Set-Content -Path "$tmp\dev2-wallet-p1.ps1" -Value "Set-Location '$root\apps\tauri\wallet-ui'; npm run dev" -Encoding utf8; \
      Set-Content -Path "$tmp\dev2-tauri-p1.ps1"  -Value "$env_common; `$env:XFCHESS_OPEN_ADMIN='1'; Set-Location '$root'; & '$root\$bin\xfchess-tauri.exe'" -Encoding utf8; \
      Set-Content -Path "$tmp\dev2-game-p1.ps1"   -Value "$env_common; `$env:XFCHESS_NODE_KEY_PATH='$tmp\node_key_p1'; Set-Location '$root'; & '$root\$bin\xfchess.exe'" -Encoding utf8; \
-     Set-Content -Path "$tmp\dev2-web.ps1"        -Value "Set-Location '$root\apps\website'; npm run dev" -Encoding utf8; \
+     Set-Content -Path "$tmp\dev2-web.ps1"        -Value "`$env:XFCHESS_DEV_BACKEND='{{local_server}}'; Set-Location '$root\apps\website'; npm run dev" -Encoding utf8; \
      Set-Content -Path "$tmp\dev2-wallet-p2.ps1" -Value "`$env:VITE_BRIDGE_PORT='7474'; Set-Location '$root\apps\tauri\wallet-ui'; npx vite --port 5175" -Encoding utf8; \
      Set-Content -Path "$tmp\dev2-tauri-p2.ps1"  -Value "$env_common; `$env:XFCHESS_WALLET_PORT='7474'; `$env:XFCHESS_WALLET_URL='http://localhost:5175'; Set-Location '$root'; & '$root\$bin\xfchess-tauri.exe'" -Encoding utf8; \
      Set-Content -Path "$tmp\dev2-game-p2.ps1"   -Value "$env_common; `$env:XFCHESS_WALLET_PORT='7474'; `$env:XFCHESS_NODE_KEY_PATH='$tmp\node_key_p2'; Set-Location '$root'; & '$root\$bin\xfchess.exe'" -Encoding utf8; \
@@ -333,9 +446,11 @@ dev2: kill build build-tauri-admin build-wallet-ui build-admin-ui build-web-ui
     @Write-Host "  Tournament Admin: opens from P1; sign in on LOCAL with an ADMIN_USERS account (just admin-password <name>)" -ForegroundColor Green
 
 
-# Build Solana program without Anchor IDL generation (works on Windows)
+# Build Solana program without Anchor IDL generation (works on Windows).
+# SBPF v3: since Agave 4.x, devnet refuses new v0-v2 deployments. LTO is off because
+# thin LTO links some bitcode-only crates as v0 objects, which a v3 link rejects.
 build-program:
-    cargo build-sbf --arch v0 --manifest-path programs/xfchess-game-sbf/Cargo.toml
+    $env:CARGO_PROFILE_RELEASE_LTO = 'off'; cargo build-sbf --arch v3 --manifest-path programs/xfchess-game-sbf/Cargo.toml
 
 # Build program and IDL in the Linux Anchor toolchain container
 build-program-docker:
@@ -428,9 +543,9 @@ watch-backend:
     cargo watch -w services/backend/src -w crates -x "build -p backend --bin signing-server"
 
 
-# Open all local service URLs in the default browser (tournament admin is a desktop window: 'just admin')
+# Open the devnet server's health, the local website and Grafana (tournament admin is a desktop window: 'just admin')
 open:
-    @Start-Process "http://127.0.0.1:8090/health"
+    @Start-Process "{{devnet_server}}/health"
     @Start-Process "http://localhost:5173"
     @Start-Process "http://localhost:3000"
     @Write-Host "Opened: backend health, web frontend, Grafana (tournament admin: 'just admin')" -ForegroundColor Green
@@ -450,7 +565,7 @@ logs:
 wallet-logs *args:
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/tail_wallet_signing.ps1 {{args}}
 
-# Launch eight isolated tournament participants; start 'just dev' first
+# Launch eight isolated tournament participants; start 'just dev-local' first (it needs a server on this PC)
 dev8:
     cmd /c scripts\dev\dev8.bat
 
