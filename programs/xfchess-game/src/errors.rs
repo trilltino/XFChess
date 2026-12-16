@@ -344,7 +344,9 @@ pub enum GameErrorCode {
         "The recovery identity does not match this game's original players, wager, or lifecycle."
     )]
     RecoveryIdentityMismatch,
-    #[msg("This legacy Game has no verified FIDE history; only legacy exit/recovery is supported.")]
+    #[msg(
+        "This legacy Game has no verified FIDE history; only legacy exit/recovery is supported."
+    )]
     LegacyGameRules,
     #[msg("The versioned FIDE state is malformed or inconsistent with Game.")]
     InvalidFideState,
@@ -356,6 +358,14 @@ pub enum GameErrorCode {
     DeclaredMoveRequired,
     #[msg("Both players must make at least one move before a draw agreement.")]
     DrawAgreementTooEarly,
+    #[msg("Only the tournament authority or the sponsor it named can fund the USDC prize.")]
+    NotPrizeSponsor,
+    #[msg("This tournament has no USDC prize.")]
+    UsdcPrizeNotConfigured,
+    #[msg("This build accepts only USDC as a tournament prize mint.")]
+    UnsupportedPrizeMint,
+    #[msg("USDC prize money can only go back to the wallet that funded it.")]
+    PrizeRefundRecipientMismatch,
 }
 
 pub use GameErrorCode as XfchessGameError;

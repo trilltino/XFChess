@@ -98,7 +98,7 @@ fn tournament(authority: Pubkey, fee_payer: Pubkey, bump: u8, current_round: u8)
         usdc_prize_pool: 0,
         usdc_prize_funded: false,
         host_treasury: Pubkey::new_unique(),
-        prize_token_mint: None,
+        usdc_prize_sponsor: None,
         payout_type: PayoutType::LumpSum,
         vesting_params: None,
         base_time_seconds: 0,
@@ -305,24 +305,25 @@ async fn tournament_session_v2_funds_game_record_and_wager_from_its_vault() -> a
         + rent.minimum_balance(xfchess_game::fide::GAME_ACCOUNT_SPACE)
         + rent.minimum_balance(8 + RecoveryIdentity::INIT_SPACE);
     ctx.set_account(&vault, &AccountSharedData::from(initial));
-    let mut accounts = xfchess_game::__client_accounts_session_create_game_core::SessionCreateGameCore {
-        tournament: tournament_pda(TOURNAMENT_ID).0,
-        tournament_players_shard_0: shard_pda(TOURNAMENT_ID, 0).0,
-        tournament_players_shard_1: None,
-        tournament_players_shard_2: None,
-        tournament_players_shard_3: None,
-        session_delegation: vault,
-        session_signer: signer.pubkey(),
-        player: field.p1,
-        game: game_pda(GAME_ID),
-        escrow_pda: Pubkey::find_program_address(
-            &[b"escrow", &GAME_ID.to_le_bytes()],
-            &xfchess_game::ID,
-        )
-        .0,
-        system_program: solana_system_interface::program::ID,
-    }
-    .to_account_metas(None);
+    let mut accounts =
+        xfchess_game::__client_accounts_session_create_game_core::SessionCreateGameCore {
+            tournament: tournament_pda(TOURNAMENT_ID).0,
+            tournament_players_shard_0: shard_pda(TOURNAMENT_ID, 0).0,
+            tournament_players_shard_1: None,
+            tournament_players_shard_2: None,
+            tournament_players_shard_3: None,
+            session_delegation: vault,
+            session_signer: signer.pubkey(),
+            player: field.p1,
+            game: game_pda(GAME_ID),
+            escrow_pda: Pubkey::find_program_address(
+                &[b"escrow", &GAME_ID.to_le_bytes()],
+                &xfchess_game::ID,
+            )
+            .0,
+            system_program: solana_system_interface::program::ID,
+        }
+        .to_account_metas(None);
     accounts.push(solana_sdk::instruction::AccountMeta::new(
         recovery_identity_pda(GAME_ID),
         false,

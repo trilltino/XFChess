@@ -56,11 +56,17 @@ mod tests {
     fn a_new_opponent_resets_the_streak() {
         let (a, b) = (Pubkey::new_unique(), Pubkey::new_unique());
         let mut profile = PlayerProfile::default();
-        let weights: Vec<u32> = (0..6).map(|_| note_rated_opponent(&mut profile, &a)).collect();
+        let weights: Vec<u32> = (0..6)
+            .map(|_| note_rated_opponent(&mut profile, &a))
+            .collect();
         assert_eq!(weights, [100, 100, 100, 50, 25, 0]);
         assert_eq!(note_rated_opponent(&mut profile, &b), 100);
         assert_eq!(profile.repeat_streak, 0);
-        assert_eq!(note_rated_opponent(&mut profile, &a), 100, "going back starts over");
+        assert_eq!(
+            note_rated_opponent(&mut profile, &a),
+            100,
+            "going back starts over"
+        );
     }
 
     #[test]

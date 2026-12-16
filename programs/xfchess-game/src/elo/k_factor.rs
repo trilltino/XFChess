@@ -107,7 +107,11 @@ mod tests {
     fn provisional_players_move_twice_as_fast() {
         let (w, _) = calculate_elo_update(side(120_000, 0), side(120_000, 50), SCORE_WIN);
         assert_eq!(w, 122_000, "K=40: +20 points");
-        let (w, _) = calculate_elo_update(side(120_000, PROVISIONAL_GAMES), side(120_000, 50), SCORE_WIN);
+        let (w, _) = calculate_elo_update(
+            side(120_000, PROVISIONAL_GAMES),
+            side(120_000, 50),
+            SCORE_WIN,
+        );
         assert_eq!(w, 121_000, "provisional ends at 30 games");
     }
 
@@ -143,13 +147,19 @@ mod tests {
             let own = 150_000 + gap_points * 100;
             let table = f64::from(expected_score(own, 150_000)) / 10_000.0;
             let exact = 1.0 / (1.0 + 10f64.powf(-f64::from(gap_points) / 400.0));
-            assert!((table - exact).abs() < 0.001, "gap {gap_points}: {table} vs {exact}");
+            assert!(
+                (table - exact).abs() < 0.001,
+                "gap {gap_points}: {table} vs {exact}"
+            );
         }
     }
 
     #[test]
     fn gaps_beyond_the_table_use_its_last_value() {
-        assert_eq!(expected_score(400_000, 100_000), expected_score(180_000, 100_000));
+        assert_eq!(
+            expected_score(400_000, 100_000),
+            expected_score(180_000, 100_000)
+        );
         assert_eq!(expected_score(100_000, 400_000), SCORE_WIN - 9_901);
     }
 
@@ -169,9 +179,26 @@ mod tests {
     #[test]
     fn weight_scales_the_change_and_zero_freezes_it() {
         let full = rating_after(side(120_000, 50), 120_000, SCORE_WIN);
-        let half = rating_after(Side { weight_pct: 50, ..side(120_000, 50) }, 120_000, SCORE_WIN);
-        let none = rating_after(Side { weight_pct: 0, ..side(120_000, 50) }, 120_000, SCORE_WIN);
-        assert_eq!((full - 120_000, half - 120_000, none), (1_000, 500, 120_000));
+        let half = rating_after(
+            Side {
+                weight_pct: 50,
+                ..side(120_000, 50)
+            },
+            120_000,
+            SCORE_WIN,
+        );
+        let none = rating_after(
+            Side {
+                weight_pct: 0,
+                ..side(120_000, 50)
+            },
+            120_000,
+            SCORE_WIN,
+        );
+        assert_eq!(
+            (full - 120_000, half - 120_000, none),
+            (1_000, 500, 120_000)
+        );
     }
 
     #[test]

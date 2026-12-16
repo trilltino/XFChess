@@ -238,7 +238,10 @@ fn authorized_recovery_without_identity_preserves_all_accounts_on_retry() -> any
                 let before = accounts.clone();
                 for _ in 0..2 {
                     // Without a recovery record nothing proves who the players were.
-                    assert_eq!(dispatch(&mut accounts, &data)?, Err(account_not_initialized()));
+                    assert_eq!(
+                        dispatch(&mut accounts, &data)?,
+                        Err(account_not_initialized())
+                    );
                     assert_eq!(
                         accounts, before,
                         "no escrow, rent, recipient or treasury mutation"
@@ -265,13 +268,8 @@ fn recovery_rejects_unauthorized_signer_and_populated_game() -> anyhow::Result<(
         assert_eq!(accounts, before);
         // A real recovery record, so the handler reaches the game check itself.
         let (record_key, bump) = recovery_identity_key();
-        let record = RecoveryIdentity::new(
-            GAME_ID,
-            Pubkey::new_unique(),
-            Pubkey::new_unique(),
-            0,
-            bump,
-        )?;
+        let record =
+            RecoveryIdentity::new(GAME_ID, Pubkey::new_unique(), Pubkey::new_unique(), 0, bump)?;
         accounts = recovery_accounts();
         accounts.push(Fixture::program(
             record_key,

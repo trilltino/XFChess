@@ -53,7 +53,7 @@ fn tournament(winner: Pubkey, prizes_claimed: u16) -> Tournament {
         usdc_prize_pool: 0,
         usdc_prize_funded: false,
         host_treasury: Pubkey::new_unique(),
-        prize_token_mint: None,
+        usdc_prize_sponsor: None,
         payout_type: PayoutType::LumpSum,
         vesting_params: None,
         base_time_seconds: 0,

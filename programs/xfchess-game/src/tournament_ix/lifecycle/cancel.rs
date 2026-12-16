@@ -162,10 +162,12 @@ pub fn handler<'info>(
             usdc_mint.key(),
             GameErrorCode::InvalidMint
         );
+        // The prize goes back to whoever funded it. Tournaments funded before
+        // the sponsor was recorded were funded by the authority.
         require_keys_eq!(
             operator_usdc_ata.owner,
-            ctx.accounts.authority.key(),
-            GameErrorCode::UnauthorizedAccess
+            tournament.usdc_prize_sponsor.unwrap_or(tournament.authority),
+            GameErrorCode::PrizeRefundRecipientMismatch
         );
 
         let usdc_balance = usdc_prize_escrow.amount;

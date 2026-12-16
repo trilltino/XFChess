@@ -34,6 +34,13 @@ pub const TOURNAMENT_ESCROW_SEED: &[u8] = b"t_escrow";
 pub const TOURNAMENT_MATCH_SEED: &[u8] = b"t_match";
 pub const TOURNAMENT_USDC_PRIZE_SEED: &[u8] = b"t_usdc_prize";
 pub const TOURNAMENT_PASS_BINDING_SEED: &[u8] = b"t_pass";
+/// Mainnet USDC (EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v). A mainnet build accepts
+/// only this mint for a tournament prize; devnet and localnet take any classic SPL mint
+/// so tests can use their own.
+pub const MAINNET_USDC_MINT: Pubkey = Pubkey::new_from_array([
+    0xc6, 0xfa, 0x7a, 0xf3, 0xbe, 0xdb, 0xad, 0x3a, 0x3d, 0x65, 0xf3, 0x6a, 0xab, 0xc9, 0x74, 0x31,
+    0xb1, 0xbb, 0xe4, 0xc2, 0xd2, 0xf6, 0xe0, 0xe4, 0x7c, 0xa6, 0x02, 0x03, 0x45, 0x2f, 0x5d, 0x61,
+]);
 /// Seed of this program's registrar PDA, the only signer the pass program accepts for eligibility.
 pub const PASS_REGISTRAR_SEED: &[u8] = b"pass_registrar";
 

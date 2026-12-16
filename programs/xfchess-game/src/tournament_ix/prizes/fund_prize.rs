@@ -65,6 +65,14 @@ pub fn handler(ctx: Context<FundUsdcPrize>, tournament_id: u64, amount: u64) -> 
         GameErrorCode::PrizeAlreadyFunded
     );
 
+    // Funding happens once, so an unrestricted funder could lock in a token prize first
+    // and block the real one. The authority, or the sponsor it named, may fund.
+    let funder = ctx.accounts.operator.key();
+    require!(
+        funder == tournament.authority || tournament.usdc_prize_sponsor == Some(funder),
+        GameErrorCode::NotPrizeSponsor
+    );
+
     let transfer_instruction = TransferChecked {
         from: ctx.accounts.operator_usdc_ata.to_account_info(),
         mint: ctx.accounts.usdc_mint.to_account_info(),
@@ -80,6 +88,8 @@ pub fn handler(ctx: Context<FundUsdcPrize>, tournament_id: u64, amount: u64) -> 
 
     tournament.usdc_prize_pool = amount;
     tournament.usdc_prize_funded = true;
+    // A cancellation and any unawarded remainder go back to whoever paid.
+    tournament.usdc_prize_sponsor = Some(funder);
 
     Ok(())
 }

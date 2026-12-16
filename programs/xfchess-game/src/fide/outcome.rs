@@ -2,9 +2,19 @@ use anchor_lang::prelude::*;
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FideTermination {
-    None, Checkmate, Stalemate, DeadPosition, ThreefoldClaim, FiftyMoveClaim,
-    FivefoldRepetition, SeventyFiveMoves, Agreement, Resignation,
-    ResignationWithoutPossibleMate, FlagFall, FlagFallWithoutPossibleMate,
+    None,
+    Checkmate,
+    Stalemate,
+    DeadPosition,
+    ThreefoldClaim,
+    FiftyMoveClaim,
+    FivefoldRepetition,
+    SeventyFiveMoves,
+    Agreement,
+    Resignation,
+    ResignationWithoutPossibleMate,
+    FlagFall,
+    FlagFallWithoutPossibleMate,
 }
 
 #[cfg(feature = "move-validation")]
@@ -12,12 +22,18 @@ impl From<nimzovich_engine::adjudication::Termination> for FideTermination {
     fn from(reason: nimzovich_engine::adjudication::Termination) -> Self {
         use nimzovich_engine::adjudication::Termination as T;
         match reason {
-            T::Checkmate => Self::Checkmate, T::Stalemate => Self::Stalemate,
-            T::DeadPosition => Self::DeadPosition, T::ThreefoldClaim => Self::ThreefoldClaim,
-            T::FiftyMoveClaim => Self::FiftyMoveClaim, T::FivefoldRepetition => Self::FivefoldRepetition,
-            T::SeventyFiveMoves => Self::SeventyFiveMoves, T::Agreement => Self::Agreement,
-            T::Resignation => Self::Resignation, T::ResignationWithoutPossibleMate => Self::ResignationWithoutPossibleMate,
-            T::FlagFall => Self::FlagFall, T::FlagFallWithoutPossibleMate => Self::FlagFallWithoutPossibleMate,
+            T::Checkmate => Self::Checkmate,
+            T::Stalemate => Self::Stalemate,
+            T::DeadPosition => Self::DeadPosition,
+            T::ThreefoldClaim => Self::ThreefoldClaim,
+            T::FiftyMoveClaim => Self::FiftyMoveClaim,
+            T::FivefoldRepetition => Self::FivefoldRepetition,
+            T::SeventyFiveMoves => Self::SeventyFiveMoves,
+            T::Agreement => Self::Agreement,
+            T::Resignation => Self::Resignation,
+            T::ResignationWithoutPossibleMate => Self::ResignationWithoutPossibleMate,
+            T::FlagFall => Self::FlagFall,
+            T::FlagFallWithoutPossibleMate => Self::FlagFallWithoutPossibleMate,
         }
     }
 }

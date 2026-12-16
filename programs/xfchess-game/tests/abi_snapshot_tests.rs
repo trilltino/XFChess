@@ -168,7 +168,7 @@ fn every_idl_discriminator_is_the_anchor_derivation_of_its_name() -> anyhow::Res
     let instructions = idl["instructions"].as_array().cloned().unwrap_or_default();
     assert_eq!(
         instructions.len(),
-        71,
+        74,
         "instruction count is part of the ABI"
     );
     for ix in &instructions {
@@ -211,6 +211,18 @@ fn compiled_discriminators_agree_with_the_idl_for_representative_instructions() 
     assert_eq!(
         discriminator("recover_stuck_delegation"),
         xfchess_game::instruction::RecoverStuckDelegation::DISCRIMINATOR
+    );
+    assert_eq!(
+        discriminator("set_usdc_prize_sponsor"),
+        xfchess_game::instruction::SetUsdcPrizeSponsor::DISCRIMINATOR
+    );
+    assert_eq!(
+        discriminator("distribute_usdc_prizes"),
+        xfchess_game::instruction::DistributeUsdcPrizes::DISCRIMINATOR
+    );
+    assert_eq!(
+        discriminator("return_usdc_prize_remainder"),
+        xfchess_game::instruction::ReturnUsdcPrizeRemainder::DISCRIMINATOR
     );
     Ok(())
 }

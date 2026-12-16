@@ -2,7 +2,7 @@
 //! deployment can be wiped without a new program ID. Typed accounts cannot be closed this way
 //! after a layout change, so the account is handled as raw bytes.
 //!
-//! Safeguards (see docs/DEVNET_RESET.md):
+//! Safeguards:
 //! - compiled only with the opt-in `devnet-reset` feature, never together with `mainnet`;
 //! - the lamports can only go to the signing authority, never to a caller-chosen address;
 //! - `ProgramConfig` and delegated accounts cannot be closed;

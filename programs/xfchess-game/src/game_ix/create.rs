@@ -61,7 +61,10 @@ pub fn handler(
     )?;
 
     #[cfg(feature = "move-validation")]
-    crate::fide::FideState::initialize(&mut ctx.accounts.game.to_account_info().try_borrow_mut_data()?, &ctx.accounts.game)?;
+    crate::fide::FideState::initialize(
+        &mut ctx.accounts.game.to_account_info().try_borrow_mut_data()?,
+        &ctx.accounts.game,
+    )?;
 
     if wager_amount > 0 {
         anchor_lang::system_program::transfer(

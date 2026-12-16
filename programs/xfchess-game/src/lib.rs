@@ -50,8 +50,8 @@ pub mod tournament_ix;
 // can find them via their `use super::*` chain.
 pub use account_ix::{
     AuthorizeGlobalSessionArgs, AuthorizeGlobalSessionCtx, CreateSession, InitProfile,
-    InitializeConfig, InitializeConfigArgs, LinkExternalElo, RevokeGlobalSessionCtx,
-    RevokeSession, SetUsername, UpdateConfig, UpdateConfigArgs, UpdateElo, VerifyProfile, WithdrawExpiredWager,
+    InitializeConfig, InitializeConfigArgs, LinkExternalElo, RevokeGlobalSessionCtx, RevokeSession,
+    SetUsername, UpdateConfig, UpdateConfigArgs, UpdateElo, VerifyProfile, WithdrawExpiredWager,
     WithdrawGlobalSessionCtx, WithdrawTreasury,
 };
 // Devnet reset tool; never part of a mainnet build.
@@ -68,16 +68,19 @@ pub use delegation_ix::{
     InitializeAfterUndelegation, RequestForceUndelegateCtx, RevokeSessionCtx, UndelegateGameCtx,
 };
 pub use game_ix::{
-    AcceptDraw, CancelGame, ClaimTimeout, CreateGameCore, EndGame, GlobalCreateGameCore, GlobalJoinGameCore,
-    JoinGameCore, OfferDraw, ResignGame,
+    AcceptDraw, CancelGame, ClaimTimeout, CreateGameCore, EndGame, GlobalCreateGameCore,
+    GlobalJoinGameCore, JoinGameCore, OfferDraw, ResignGame,
 };
-pub use governance_ix::{ClaimStaleDispute, DisputeGame, RecoverStuckDelegationCore, ResolveDispute};
+pub use governance_ix::{
+    ClaimStaleDispute, DisputeGame, RecoverStuckDelegationCore, ResolveDispute,
+};
 pub use moves_ix::{ClaimDraw, GlobalRecordMove, RecordMove};
 pub use tournament_ix::{
     AdvanceRound, AdvanceWinner, AuthorizeTournamentSessionArgs, AuthorizeTournamentSessionCtx,
     BindTournamentPass, CancelTournament, ClaimTournamentPrize, CloseTournament,
-    CompleteSwissTournament, CreateTournamentGameCore, DistributeTournamentPrizes, FundSolPrize,
-    FundUsdcPrize, InitializeMatch, InitializeShardsMedium, InitializeShardsSmall,
+    CompleteSwissTournament, CreateTournamentGameCore, DistributeTournamentPrizes,
+    DistributeUsdcPrizes, FundSolPrize, FundUsdcPrize, ReturnUsdcPrizeRemainder,
+    SetUsdcPrizeSponsor, InitializeMatch, InitializeShardsMedium, InitializeShardsSmall,
     InitializeTournament, InitializeTournamentEscrow, InitializeTournamentShards,
     IssuePassEligibility, LeaveTournament, RecordMatchResult, RecordSwissResult, RegisterPlayer,
     RevokePassEligibility, RevokeTournamentSessionCtx, SessionCreateGameCore, SessionJoinGameCore,
@@ -224,6 +227,15 @@ pub mod __client_accounts_fund_usdc_prize {
 }
 pub mod __client_accounts_fund_sol_prize {
     pub use crate::tournament_ix::prizes::fund_sol_prize::__client_accounts_fund_sol_prize::*;
+}
+pub mod __client_accounts_set_usdc_prize_sponsor {
+    pub use crate::tournament_ix::prizes::usdc_sponsor::__client_accounts_set_usdc_prize_sponsor::*;
+}
+pub mod __client_accounts_distribute_usdc_prizes {
+    pub use crate::tournament_ix::prizes::usdc_sponsor::__client_accounts_distribute_usdc_prizes::*;
+}
+pub mod __client_accounts_return_usdc_prize_remainder {
+    pub use crate::tournament_ix::prizes::usdc_sponsor::__client_accounts_return_usdc_prize_remainder::*;
 }
 pub mod __client_accounts_record_swiss_result {
     pub use crate::tournament_ix::matches::record_swiss_result::__client_accounts_record_swiss_result::*;
@@ -714,12 +726,38 @@ pub mod xfchess_game {
         crate::game_ix::accept_draw::handler(ctx, game_id)
     }
 
-    pub fn claim_repetition_draw(ctx: Context<ClaimDraw>, game_id: u64, expected_nonce: u64, claim_nonce: u64, intended_move: Option<[u8; 5]>) -> Result<()> {
-        moves_ix::claims::handler(ctx, game_id, expected_nonce, claim_nonce, intended_move, true)
+    pub fn claim_repetition_draw(
+        ctx: Context<ClaimDraw>,
+        game_id: u64,
+        expected_nonce: u64,
+        claim_nonce: u64,
+        intended_move: Option<[u8; 5]>,
+    ) -> Result<()> {
+        moves_ix::claims::handler(
+            ctx,
+            game_id,
+            expected_nonce,
+            claim_nonce,
+            intended_move,
+            true,
+        )
     }
 
-    pub fn claim_fifty_move_draw(ctx: Context<ClaimDraw>, game_id: u64, expected_nonce: u64, claim_nonce: u64, intended_move: Option<[u8; 5]>) -> Result<()> {
-        moves_ix::claims::handler(ctx, game_id, expected_nonce, claim_nonce, intended_move, false)
+    pub fn claim_fifty_move_draw(
+        ctx: Context<ClaimDraw>,
+        game_id: u64,
+        expected_nonce: u64,
+        claim_nonce: u64,
+        intended_move: Option<[u8; 5]>,
+    ) -> Result<()> {
+        moves_ix::claims::handler(
+            ctx,
+            game_id,
+            expected_nonce,
+            claim_nonce,
+            intended_move,
+            false,
+        )
     }
 
     pub fn claim_timeout(ctx: Context<ClaimTimeout>, game_id: u64) -> Result<()> {
@@ -1039,6 +1077,28 @@ pub mod xfchess_game {
         amount: u64,
     ) -> Result<()> {
         crate::tournament_ix::prizes::fund_sol_prize::handler(ctx, tournament_id, amount)
+    }
+
+    pub fn set_usdc_prize_sponsor(
+        ctx: Context<SetUsdcPrizeSponsor>,
+        tournament_id: u64,
+        sponsor: Pubkey,
+    ) -> Result<()> {
+        crate::tournament_ix::prizes::usdc_sponsor::set_sponsor_handler(ctx, tournament_id, sponsor)
+    }
+
+    pub fn distribute_usdc_prizes<'info>(
+        ctx: Context<'info, DistributeUsdcPrizes<'info>>,
+        tournament_id: u64,
+    ) -> Result<()> {
+        crate::tournament_ix::prizes::usdc_sponsor::distribute_handler(ctx, tournament_id)
+    }
+
+    pub fn return_usdc_prize_remainder(
+        ctx: Context<ReturnUsdcPrizeRemainder>,
+        tournament_id: u64,
+    ) -> Result<()> {
+        crate::tournament_ix::prizes::usdc_sponsor::return_remainder_handler(ctx, tournament_id)
     }
 
     pub fn record_swiss_result(

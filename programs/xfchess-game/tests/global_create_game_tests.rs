@@ -59,15 +59,16 @@ fn global_create_game_ix(
     base_time_seconds: u64,
     increment_seconds: u16,
 ) -> Instruction {
-    let mut accounts = xfchess_game::__client_accounts_global_create_game_core::GlobalCreateGameCore {
-        session_delegation: session_pda,
-        session_signer,
-        player,
-        game: game_pda(game_id).0,
-        escrow_pda: escrow_pda(game_id),
-        system_program: solana_system_interface::program::ID,
-    }
-    .to_account_metas(None);
+    let mut accounts =
+        xfchess_game::__client_accounts_global_create_game_core::GlobalCreateGameCore {
+            session_delegation: session_pda,
+            session_signer,
+            player,
+            game: game_pda(game_id).0,
+            escrow_pda: escrow_pda(game_id),
+            system_program: solana_system_interface::program::ID,
+        }
+        .to_account_metas(None);
     accounts.push(solana_sdk::instruction::AccountMeta::new(
         Pubkey::find_program_address(
             &[

@@ -1,5 +1,5 @@
 program 6idpQeH5YzXUT4sg8mG8dzxdK7ytmxfEyWkzUcNJJv4N
-instructions 71
+instructions 74
 accept_draw 050c17d5c91b75c1 accounts=[game:w,player:s] args=[game_id:u64]
 advance_round e65877503604d4fa accounts=[tournament:w,authority:s] args=[tournament_id:u64,boards_in_round:u16]
 advance_winner 7c28dbe1b293d3a9 accounts=[tournament:w,source_match,target_match:w,authority:w:s] args=[tournament_id:u64,source_match_index:u16,_target_match_index:u16]
@@ -24,6 +24,7 @@ create_tournament_game 318482ab4e812ab1 accounts=[tournament,tournament_players_
 delegate_game 74b7466b70df7ad2 accounts=[game:w,payer:w:s,owner_program,buffer:w,delegation_record:w,delegation_metadata:w,delegation_program,system_program,fee_payer:w:s,recovery_identity:w] args=[game_id:u64,valid_until:i64]
 dispute_game 067c4078ca69cd5b accounts=[game:w,dispute_record:w,player:w:s,system_program] args=[game_id:u64,reason:string,evidence_hash:[u8; 32]]
 distribute_tournament_prizes 580dbb355dcafdbc accounts=[tournament:w,escrow_pda:w,cranker:s] args=[tournament_id:u64]
+distribute_usdc_prizes 5679c24ac6ca6023 accounts=[tournament:w,escrow_pda:w,usdc_prize_escrow_authority,usdc_prize_escrow:w,usdc_mint,cranker:s,token_program] args=[tournament_id:u64]
 finalize_game cbe303a7ba664c0a accounts=[game:w,white_profile:w,black_profile:w,white_authority:w,black_authority:w,escrow_pda:w,treasury_vault:w,fee_payer:w,system_program,recovery_identity:w] args=[game_id:u64]
 force_undelegate_after_timeout 2c0e283c0f544cf9 accounts=[game:w,owner_program,undelegation_request_pda:w,delegation_record_pda:w,delegation_metadata_pda:w,delegation_rent_payer:w,commit_state_pda:w,commit_record_pda:w,commit_reimbursement:w,delegation_program] args=[game_id:u64]
 fund_sol_prize 13ee89506933239a accounts=[tournament:w,escrow_pda:w,operator:w:s,system_program] args=[tournament_id:u64,amount:u64]
@@ -53,6 +54,7 @@ register_player f292c2eaea91e42a accounts=[tournament:w,player_profile,player:w:
 request_force_undelegate f93b37fdc7fd7052 accounts=[game:w,payer:w:s,owner_program,undelegation_request_pda:w,delegation_record_pda,delegation_metadata_pda:w,delegation_program,system_program] args=[game_id:u64]
 resign b1b199605895cee1 accounts=[game:w,player:s] args=[game_id:u64]
 resolve_dispute e706ca0660670ce6 accounts=[game:w,dispute:w,escrow_pda:w,dispute_authority:s,white_account:w,black_account:w,platform_treasury:w,system_program,recovery_identity:w] args=[game_id:u64,resolution:string,winner:Option<pubkey>]
+return_usdc_prize_remainder 8b3e17bc7b95899b accounts=[tournament,usdc_prize_escrow_authority,usdc_prize_escrow:w,sponsor_usdc_ata:w,usdc_mint,caller:s,token_program] args=[tournament_id:u64]
 revoke_global_session 76c8cc140a2917aa accounts=[session_delegation:w,player:w:s] args=[]
 revoke_pass_eligibility 85781a658cbb0c51 accounts=[tournament,pass_binding,player,pass_mint,pass_config,eligibility_record:w,registrar,authority:s,pass_program] args=[tournament_id:u64]
 revoke_session 565cc678900207c2 accounts=[player:w:s,session:w] args=[]
@@ -62,6 +64,7 @@ schedule_time_check 980cdc530b51871f accounts=[payer:w:s,game:w,white,black,magi
 session_create_game 8440f90011aaefd0 accounts=[tournament,tournament_players_shard_0,tournament_players_shard_1:o,tournament_players_shard_2:o,tournament_players_shard_3:o,session_delegation:w,session_signer:s,player,game:w,escrow_pda:w,system_program,recovery_identity:w] args=[tournament_id:u64,game_id:u64,wager_amount:u64,match_type:MatchType,platform_fee:u64,base_time_seconds:u64,increment_seconds:u16]
 session_join_game 284d6cf748475d07 accounts=[tournament,tournament_players_shard_0,tournament_players_shard_1:o,tournament_players_shard_2:o,tournament_players_shard_3:o,session_delegation:w,session_signer:s,player,game:w,escrow_pda:w,white_profile,player_profile,system_program,recovery_identity:w] args=[tournament_id:u64,game_id:u64]
 set_pass_paused a8794f6ab658446b accounts=[tournament,pass_binding,pass_mint,pass_config:w,registrar,authority:s,pass_program] args=[tournament_id:u64,is_paused:bool]
+set_usdc_prize_sponsor d5bb42d756137bcd accounts=[tournament:w,authority:s] args=[tournament_id:u64,sponsor:pubkey]
 set_username 678327241ee44b84 accounts=[player_profile:w,username_record:w,player:w:s,authority,system_program] args=[username:string]
 start_tournament a4a8d09d2b0adcf1 accounts=[tournament:w,tournament_players_shard_0:w,tournament_players_shard_1:w:o,tournament_players_shard_2:w:o,tournament_players_shard_3:w:o,escrow_pda:w,host_treasury:w,authority:w:s,system_program] args=[tournament_id:u64]
 undelegate_game 28919a42306f7f01 accounts=[game:w,payer:w:s,magic_context:w,magic_program] args=[game_id:u64]

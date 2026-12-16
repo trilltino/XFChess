@@ -18,7 +18,7 @@ production = ["move-validation", "mainnet"]
 localnet = []
 devnet = []
 # Devnet reset tool (admin_close_account). Opt-in and never with mainnet: build it only for the
-# wipe, then redeploy a build without it. See docs/DEVNET_RESET.md.
+# wipe, then redeploy a build without it.
 devnet-reset = []
 mainnet = []
 idl-build = ["anchor-spl/idl-build"]
@@ -110,6 +110,10 @@ path = "tests/tournament_prize_tests.rs"
 [[test]]
 name = "tournament_cancel_tests"
 path = "tests/tournament_cancel_tests.rs"
+
+[[test]]
+name = "tournament_usdc_sponsor_tests"
+path = "tests/tournament_usdc_sponsor_tests.rs"
 
 # Permissionless Swiss round advancement (persistency: a round can advance
 # from player signatures + a third-party crank, no backend authority needed).
@@ -255,7 +259,7 @@ required-features = ["move-validation"]
 name = "abi_snapshot_tests"
 path = "tests/abi_snapshot_tests.rs"
 
-# Instruction-by-status transition matrix; see docs/security/state-machine-20261025.md.
+# Instruction-by-status transition matrix.
 [[test]]
 name = "state_machine_tests"
 path = "tests/state_machine_tests.rs"

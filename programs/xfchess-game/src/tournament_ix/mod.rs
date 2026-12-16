@@ -10,10 +10,13 @@ pub use lifecycle::{
     InitializeTournament, InitializeTournamentEscrow, InitializeTournamentShards, StartTournament,
 };
 pub use matches::{
-    AdvanceRound, AdvanceWinner, CompleteSwissTournament, CreateTournamentGameCore, InitializeMatch,
-    RecordMatchResult, RecordSwissResult, SwissMatchResult,
+    AdvanceRound, AdvanceWinner, CompleteSwissTournament, CreateTournamentGameCore,
+    InitializeMatch, RecordMatchResult, RecordSwissResult, SwissMatchResult,
 };
-pub use prizes::{ClaimTournamentPrize, DistributeTournamentPrizes, FundSolPrize, FundUsdcPrize};
+pub use prizes::{
+    ClaimTournamentPrize, DistributeTournamentPrizes, DistributeUsdcPrizes, FundSolPrize,
+    FundUsdcPrize, ReturnUsdcPrizeRemainder, SetUsdcPrizeSponsor,
+};
 pub use registration::{
     BindTournamentPass, IssuePassEligibility, LeaveTournament, RegisterPlayer,
     RevokePassEligibility, SetPassPaused,

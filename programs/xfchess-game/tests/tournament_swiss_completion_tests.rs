@@ -98,7 +98,7 @@ fn tournament(authority: Pubkey, fee_payer: Pubkey, bump: u8, current_round: u8)
         usdc_prize_pool: 0,
         usdc_prize_funded: false,
         host_treasury: Pubkey::new_unique(),
-        prize_token_mint: None,
+        usdc_prize_sponsor: None,
         payout_type: PayoutType::LumpSum,
         vesting_params: None,
         base_time_seconds: 0,

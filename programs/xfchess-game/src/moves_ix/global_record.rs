@@ -43,7 +43,16 @@ pub fn handler(
     #[cfg(feature = "move-validation")]
     {
         let info = game.to_account_info();
-        crate::fide::apply_move(game, &info, moving_player, move_uci, next_board, nonce, parent_nonce, timestamp)?;
+        crate::fide::apply_move(
+            game,
+            &info,
+            moving_player,
+            move_uci,
+            next_board,
+            nonce,
+            parent_nonce,
+            timestamp,
+        )?;
     }
     #[cfg(not(feature = "move-validation"))]
     apply::apply_recorded_move(

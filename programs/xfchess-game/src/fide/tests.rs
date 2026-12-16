@@ -1,21 +1,45 @@
 use super::*;
+use crate::state::*;
 use anchor_lang::prelude::*;
 use anyhow::ensure;
-use crate::state::*;
-use nimzovich_engine::{CompactBoard, validate_and_apply};
+use nimzovich_engine::{validate_and_apply, CompactBoard};
 
 fn game(fen: &str) -> Game {
     Game {
-        game_id: 42, white: Pubkey::new_unique(), black: Pubkey::new_unique(), status: GameStatus::Active,
-        last_move_timestamp: 100, fees_advanced: 0, fee_payer: Pubkey::new_unique(), result: GameResult::None,
-        board_state: CompactBoard::from_fen(fen).to_bytes(), move_count: 0, halfmove_clock: 0, turn: 1,
-        created_at: 100, updated_at: 100, wager_amount: 1_000_000, wager_token: None, game_type: GameType::PvP,
-        match_type: MatchType::Free, country_fee: 0, base_time_seconds: 300, increment_seconds: 0,
-        bump: 0, is_delegated: true, tournament_id: None, nonce: 0, draw_offered_by: None,
+        game_id: 42,
+        white: Pubkey::new_unique(),
+        black: Pubkey::new_unique(),
+        status: GameStatus::Active,
+        last_move_timestamp: 100,
+        fees_advanced: 0,
+        fee_payer: Pubkey::new_unique(),
+        result: GameResult::None,
+        board_state: CompactBoard::from_fen(fen).to_bytes(),
+        move_count: 0,
+        halfmove_clock: 0,
+        turn: 1,
+        created_at: 100,
+        updated_at: 100,
+        wager_amount: 1_000_000,
+        wager_token: None,
+        game_type: GameType::PvP,
+        match_type: MatchType::Free,
+        country_fee: 0,
+        base_time_seconds: 300,
+        increment_seconds: 0,
+        bump: 0,
+        is_delegated: true,
+        tournament_id: None,
+        nonce: 0,
+        draw_offered_by: None,
     }
 }
 
-fn fixture(fen: &str, halfmoves: u16, f: impl FnOnce(&mut Game, &AccountInfo<'_>) -> anyhow::Result<()>) -> anyhow::Result<()> {
+fn fixture(
+    fen: &str,
+    halfmoves: u16,
+    f: impl FnOnce(&mut Game, &AccountInfo<'_>) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
     let mut game = game(fen);
     let mut data = vec![0; FIDE_GAME_SPACE];
     FideState::initialize(&mut data, &game)?;
@@ -38,8 +62,21 @@ fn fixture(fen: &str, halfmoves: u16, f: impl FnOnce(&mut Game, &AccountInfo<'_>
 fn play(game: &mut Game, info: &AccountInfo<'_>, uci: [u8; 5]) -> anyhow::Result<()> {
     let mut preview = CompactBoard::from_bytes(&game.board_state).to_on_chain_game();
     validate_and_apply(&mut preview, &uci).map_err(|_| anyhow::anyhow!("invalid fixture move"))?;
-    let mover = if game.turn % 2 == 1 { game.white } else { game.black };
-    apply_move(game, info, mover, uci, preview.to_compact_board().to_bytes(), game.nonce + 1, Some(game.nonce), 101)?;
+    let mover = if game.turn % 2 == 1 {
+        game.white
+    } else {
+        game.black
+    };
+    apply_move(
+        game,
+        info,
+        mover,
+        uci,
+        preview.to_compact_board().to_bytes(),
+        game.nonce + 1,
+        Some(game.nonce),
+        101,
+    )?;
     Ok(())
 }
 
@@ -56,14 +93,20 @@ fn a_zero_move_timeout_cancels_instead_of_paying_the_side_still_on_time() -> any
         ensure!(finish_timeout(game, info, 100 + window, false).is_err());
         assert_eq!(game.status, GameStatus::Active);
         ensure!(finish_timeout(game, info, late, false)?);
-        assert_eq!((game.status, game.result), (GameStatus::Cancelled, GameResult::None));
+        assert_eq!(
+            (game.status, game.result),
+            (GameStatus::Cancelled, GameResult::None)
+        );
         Ok(())
     })?;
     // The crank's optional check waits the same window and cancels the same way.
     fixture(start, 0, |game, info| {
         ensure!(!finish_timeout(game, info, 100 + window, true)?);
         ensure!(finish_timeout(game, info, late, true)?);
-        assert_eq!((game.status, game.result), (GameStatus::Cancelled, GameResult::None));
+        assert_eq!(
+            (game.status, game.result),
+            (GameStatus::Cancelled, GameResult::None)
+        );
         Ok(())
     })
 }
@@ -73,7 +116,13 @@ fn third_claims_and_fifth_automatically_finishes_without_moving_money() -> anyho
     let start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
     fixture(start, 0, |game, info| {
         let balance = info.lamports();
-        for ply in 0..8 { play(game, info, [*b"g1f3\0", *b"g8f6\0", *b"f3g1\0", *b"f6g8\0"][ply % 4])?; }
+        for ply in 0..8 {
+            play(
+                game,
+                info,
+                [*b"g1f3\0", *b"g8f6\0", *b"f3g1\0", *b"f6g8\0"][ply % 4],
+            )?;
+        }
         assert_eq!(game.status, GameStatus::Active);
         let current = game.board_state;
         adjudicate_claim(game, info, game.white, game.nonce, 0, None, true, 101)?;
@@ -85,7 +134,13 @@ fn third_claims_and_fifth_automatically_finishes_without_moving_money() -> anyho
         Ok(())
     })?;
     fixture(start, 0, |game, info| {
-        for ply in 0..16 { play(game, info, [*b"g1f3\0", *b"g8f6\0", *b"f3g1\0", *b"f6g8\0"][ply % 4])?; }
+        for ply in 0..16 {
+            play(
+                game,
+                info,
+                [*b"g1f3\0", *b"g8f6\0", *b"f3g1\0", *b"f6g8\0"][ply % 4],
+            )?;
+        }
         assert_eq!(game.result, GameResult::Draw);
         let mut bytes = info.try_borrow_mut_data()?;
         let state = FideState::load(&mut bytes, game)?;
@@ -95,11 +150,21 @@ fn third_claims_and_fifth_automatically_finishes_without_moving_money() -> anyho
 }
 
 #[test]
-fn current_and_prospective_fifty_claims_preserve_board_and_100_is_nonterminal() -> anyhow::Result<()> {
+fn current_and_prospective_fifty_claims_preserve_board_and_100_is_nonterminal() -> anyhow::Result<()>
+{
     let fen = "8/8/4k3/8/8/4K3/8/R7 w - - 0 1";
     fixture(fen, 99, |game, info| {
         let before = game.board_state;
-        adjudicate_claim(game, info, game.white, game.nonce, 0, Some(*b"a1a2\0"), false, 101)?;
+        adjudicate_claim(
+            game,
+            info,
+            game.white,
+            game.nonce,
+            0,
+            Some(*b"a1a2\0"),
+            false,
+            101,
+        )?;
         assert_eq!(game.result, GameResult::Draw);
         assert_eq!(game.board_state, before);
         assert_eq!(game.move_count, 200);
@@ -127,25 +192,46 @@ fn current_and_prospective_fifty_claims_preserve_board_and_100_is_nonterminal() 
 
 #[test]
 fn false_claim_penalty_obligation_and_replay_guard_are_durable() -> anyhow::Result<()> {
-    fixture("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", 0, |game, info| {
-        let before = game.board_state;
-        adjudicate_claim(game, info, game.white, game.nonce, 0, Some(*b"g1f3 "), true, 101)?;
-        assert_eq!(game.status, GameStatus::Active);
-        assert_eq!(game.board_state, before);
-        assert_eq!(game.draw_offered_by, Some(game.white));
-        let persisted = info.try_borrow_data()?.to_vec();
-        assert!(adjudicate_claim(game, info, game.white, game.nonce, 0, None, true, 101).is_err());
-        assert_eq!(&**info.try_borrow_data()?, persisted.as_slice());
-        {
-            let mut data = info.try_borrow_mut_data()?;
-            let state = FideState::load(&mut data, game)?;
-            assert_eq!(state.clock(game)?.remaining(-1).map_err(|e| anyhow::anyhow!("{e:?}"))?, 420_000);
-            assert_eq!(state.claims(game)?.mandatory_move(), Some(*b"g1f3\0"));
-        }
-        assert!(play(game, info, *b"b1c3\0").is_err());
-        play(game, info, *b"g1f3\0")?;
-        Ok(())
-    })
+    fixture(
+        "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        0,
+        |game, info| {
+            let before = game.board_state;
+            adjudicate_claim(
+                game,
+                info,
+                game.white,
+                game.nonce,
+                0,
+                Some(*b"g1f3 "),
+                true,
+                101,
+            )?;
+            assert_eq!(game.status, GameStatus::Active);
+            assert_eq!(game.board_state, before);
+            assert_eq!(game.draw_offered_by, Some(game.white));
+            let persisted = info.try_borrow_data()?.to_vec();
+            assert!(
+                adjudicate_claim(game, info, game.white, game.nonce, 0, None, true, 101).is_err()
+            );
+            assert_eq!(&**info.try_borrow_data()?, persisted.as_slice());
+            {
+                let mut data = info.try_borrow_mut_data()?;
+                let state = FideState::load(&mut data, game)?;
+                assert_eq!(
+                    state
+                        .clock(game)?
+                        .remaining(-1)
+                        .map_err(|e| anyhow::anyhow!("{e:?}"))?,
+                    420_000
+                );
+                assert_eq!(state.claims(game)?.mandatory_move(), Some(*b"g1f3\0"));
+            }
+            assert!(play(game, info, *b"b1c3\0").is_err());
+            play(game, info, *b"g1f3\0")?;
+            Ok(())
+        },
+    )
 }
 
 #[test]
@@ -159,7 +245,10 @@ fn legacy_accounts_fail_closed_and_borsh_prefix_writes_preserve_history() -> any
     game.result = GameResult::Winner(game.white);
     game.draw_offered_by = Some(game.black);
     game.try_serialize(&mut bytes.as_mut_slice())?;
-    ensure!(bytes[LEGACY_GAME_SPACE..] == tail, "variable Borsh prefix overwrote FIDE state");
+    ensure!(
+        bytes[LEGACY_GAME_SPACE..] == tail,
+        "variable Borsh prefix overwrote FIDE state"
+    );
     Ok(())
 }
 

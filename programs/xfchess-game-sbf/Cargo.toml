@@ -21,7 +21,7 @@ production = ["move-validation", "mainnet"]
 localnet = []
 devnet = []
 # Devnet reset tool (admin_close_account). Opt-in and never with mainnet: build it only for the
-# wipe, then redeploy a build without it. See docs/DEVNET_RESET.md.
+# wipe, then redeploy a build without it.
 devnet-reset = []
 mainnet = []
 idl-build = ["anchor-spl/idl-build"]

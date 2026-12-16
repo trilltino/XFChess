@@ -101,6 +101,14 @@ pub fn handler(ctx: Context<RegisterPlayer>, tournament_id: u64) -> Result<()> {
             GameErrorCode::PrizeNotFunded
         );
     }
+    // A USDC prize can only be funded before the first registration, so nobody may
+    // enter on the strength of one that is not locked in yet.
+    if tournament.usdc_prize_mint.is_some() {
+        require!(
+            tournament.usdc_prize_funded,
+            GameErrorCode::UsdcPrizeNotFunded
+        );
+    }
     // The rating comes from the player's own profile, never from the caller.
     let elo = display_rating(&ctx.accounts.player_profile, tournament.base_time_seconds);
     require!(

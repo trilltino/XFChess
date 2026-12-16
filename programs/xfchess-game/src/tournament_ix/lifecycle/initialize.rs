@@ -88,6 +88,16 @@ pub fn handler(
     if ctx.accounts.usdc_prize_escrow.is_some() {
         require!(usdc_mint.is_some(), GameErrorCode::InvalidGameStatus);
     }
+    // The recorded prize mint must be the one whose escrow was just created, or the
+    // prize could never be funded.
+    require!(
+        usdc_mint == ctx.accounts.usdc_mint.as_ref().map(|mint| mint.key()),
+        GameErrorCode::InvalidMint
+    );
+    #[cfg(feature = "mainnet")]
+    if let Some(mint) = usdc_mint {
+        require_keys_eq!(mint, MAINNET_USDC_MINT, GameErrorCode::UnsupportedPrizeMint);
+    }
 
     let final_prize_shares = if winner_takes_all {
         crate::state::tournament::get_default_prize_shares(max_players, true)

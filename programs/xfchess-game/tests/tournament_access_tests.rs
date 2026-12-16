@@ -92,7 +92,7 @@ fn tournament(authority: Pubkey, host_treasury: Pubkey, status: TournamentStatus
         usdc_prize_pool: 0,
         usdc_prize_funded: false,
         host_treasury,
-        prize_token_mint: None,
+        usdc_prize_sponsor: None,
         payout_type: PayoutType::LumpSum,
         vesting_params: None,
         // Blitz: registration reads the profile's blitz rating.
@@ -326,26 +326,27 @@ fn waiting_game(white: Pubkey, tournament_id: Option<u64>) -> anyhow::Result<Acc
 }
 
 fn session_join_ix(white: Pubkey, player: Pubkey, session_signer: Pubkey) -> Instruction {
-    let mut accounts = xfchess_game::__client_accounts_session_join_game_core::SessionJoinGameCore {
-        tournament: tournament_pda().0,
-        tournament_players_shard_0: shard0_pda(),
-        tournament_players_shard_1: None,
-        tournament_players_shard_2: None,
-        tournament_players_shard_3: None,
-        session_delegation: tournament_session_pda(&player).0,
-        session_signer,
-        player,
-        game: game_pda(GAME_ID).0,
-        escrow_pda: Pubkey::find_program_address(
-            &[b"escrow", &GAME_ID.to_le_bytes()],
-            &xfchess_game::ID,
-        )
-        .0,
-        white_profile: profile_pda(&white).0,
-        player_profile: profile_pda(&player).0,
-        system_program: solana_system_interface::program::ID,
-    }
-    .to_account_metas(None);
+    let mut accounts =
+        xfchess_game::__client_accounts_session_join_game_core::SessionJoinGameCore {
+            tournament: tournament_pda().0,
+            tournament_players_shard_0: shard0_pda(),
+            tournament_players_shard_1: None,
+            tournament_players_shard_2: None,
+            tournament_players_shard_3: None,
+            session_delegation: tournament_session_pda(&player).0,
+            session_signer,
+            player,
+            game: game_pda(GAME_ID).0,
+            escrow_pda: Pubkey::find_program_address(
+                &[b"escrow", &GAME_ID.to_le_bytes()],
+                &xfchess_game::ID,
+            )
+            .0,
+            white_profile: profile_pda(&white).0,
+            player_profile: profile_pda(&player).0,
+            system_program: solana_system_interface::program::ID,
+        }
+        .to_account_metas(None);
     // `SessionJoinGame` wraps the core accounts and adds the game's recovery record.
     accounts.push(solana_sdk::instruction::AccountMeta::new(
         recovery_identity_pda(GAME_ID).0,

@@ -47,7 +47,11 @@ pub struct Tournament {
     pub usdc_prize_pool: u64,
     pub usdc_prize_funded: bool,
     pub host_treasury: Pubkey,
-    pub prize_token_mint: Option<Pubkey>,
+    /// Who may fund the USDC prize besides the authority (named with
+    /// `set_usdc_prize_sponsor`), then who did: a cancellation and any unawarded
+    /// remainder go back to this wallet. It replaced the never-written
+    /// `prize_token_mint` in place, so older accounts read it as `None`.
+    pub usdc_prize_sponsor: Option<Pubkey>,
     pub payout_type: PayoutType,
     pub vesting_params: Option<VestingParams>,
     pub base_time_seconds: u64,

@@ -1,7 +1,6 @@
 //! P2: every instruction is only reachable from its documented Game statuses.
 //! For each status outside an instruction's allowed set the call must fail and
-//! leave the Game account byte-for-byte unchanged. The allowed sets mirror the
-//! table in docs/security/state-machine-20261025.md.
+//! leave the Game account byte-for-byte unchanged.
 #[path = "common/agave.rs"]
 pub mod agave;
 use anyhow::Context as _;

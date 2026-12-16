@@ -162,7 +162,8 @@ fn new_side(rating: u32) -> Side {
 }
 
 #[tokio::test]
-async fn finalize_game_applies_the_provisional_k_update_to_winner_and_loser() -> anyhow::Result<()> {
+async fn finalize_game_applies_the_provisional_k_update_to_winner_and_loser() -> anyhow::Result<()>
+{
     let white = Pubkey::new_unique();
     let black = Pubkey::new_unique();
     let fee_payer = Keypair::new();
@@ -447,7 +448,10 @@ async fn finalize_game_below_the_minimum_wager_settles_but_does_not_move_ratings
 
     let white_profile = fetch_profile(&mut ctx, &white).await?;
     let black_profile = fetch_profile(&mut ctx, &black).await?;
-    assert_eq!(white_profile.elo_rating, rating, "no rating change below the minimum");
+    assert_eq!(
+        white_profile.elo_rating, rating,
+        "no rating change below the minimum"
+    );
     assert_eq!(black_profile.elo_rating, rating);
     assert_eq!(white_profile.games_classical, 0);
     assert_eq!(white_profile.last_rated_opponent, [0u8; 8]);
