@@ -14,8 +14,8 @@ from verify_deployed_program import account, base58
 
 PROGRAM = "DELeGGvXpWV2fqJUhqcF5ZSYMS4JTLjteaAMARRSaeSh"
 PROGRAMDATA = "Ew1j4p6jU82qmLFLJe2SVp5ZKoNokMP6J1Bf5LaZ6GyE"
-EXPECTED_SHA256 = "1bc71771d324fa6c4bbf06651a9065ac6686d63e5b37779e8170e9dc8627b00f"
-EXPECTED_BYTES = 502_240  # code plus the zero allocation padding
+EXPECTED_SHA256 = "8ec3eb6ada13b8796710f30c180bc732bbfc6283454469b8e16c7422155fb467"
+EXPECTED_BYTES = 398_248  # code plus the zero allocation padding
 LOADER = "BPFLoaderUpgradeab1e11111111111111111111111"
 
 parser = argparse.ArgumentParser(description=__doc__)
