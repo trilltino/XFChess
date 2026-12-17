@@ -16,8 +16,9 @@ use tokio::sync::mpsc;
 use tracing::{error, info, warn};
 
 use crate::signing::elimination::{self, EliminationError, EliminationService, GameApplied};
+use crate::signing::fair_play;
 use crate::signing::storage::tournament::{
-    FormatState, GameOutcome, TournamentRecord, TournamentStore,
+    FormatState, GameOutcome, TournamentRecord, TournamentStatus, TournamentStore,
 };
 use crate::signing::swiss::{self, SwissService, SwissServiceError};
 
@@ -162,12 +163,42 @@ impl TournamentOrchestrator {
         let Some(cfg) = &self.on_chain else {
             return;
         };
+        let release = self.fair_play_release(t).await;
         match &t.state {
             FormatState::Elimination(_) => {
-                elimination::chain::reconcile(&self.elimination, cfg, t).await
+                elimination::chain::reconcile(&self.elimination, cfg, t, release).await
             }
-            FormatState::Swiss(_) => swiss::chain::reconcile(&self.store, cfg, t).await,
+            FormatState::Swiss(_) => swiss::chain::reconcile(&self.store, cfg, t, release).await,
         }
+    }
+
+    /// Whether a finished event may be finished on chain, which opens its prizes, and
+    /// a record of when a hold starts and ends. A running event's last result does not
+    /// exist yet, so there is nothing to decide.
+    async fn fair_play_release(&self, t: &TournamentRecord) -> bool {
+        if t.status != TournamentStatus::Completed {
+            return false;
+        }
+        let now = chrono::Utc::now().timestamp();
+        let decision = fair_play::release_decision(self.store.pool(), t, now).await;
+        let tournament_id = t.tournament_id;
+        if decision.release {
+            if t.prize_hold_since.is_some() {
+                info!("[fair-play] tournament {tournament_id}: prizes released");
+                self.store
+                    .update(tournament_id, |t| t.prize_hold_since = None)
+                    .await;
+            }
+        } else if t.prize_hold_since.is_none() {
+            warn!(
+                "[fair-play] tournament {tournament_id}: prizes held: {:?}",
+                decision.reasons
+            );
+            self.store
+                .update(tournament_id, |t| t.prize_hold_since = Some(now))
+                .await;
+        }
+        decision.release
     }
 
     async fn reconcile_all(&self) {
@@ -177,6 +208,15 @@ impl TournamentOrchestrator {
         for t in self.store.chain_sync_pending().await {
             self.reconcile_record(&t).await;
         }
+        let held = self
+            .store
+            .with_status(TournamentStatus::Completed)
+            .await
+            .iter()
+            .filter(|t| t.prize_hold_since.is_some())
+            .count();
+        crate::telemetry::worker_metrics::PRIZE_EVENTS_HELD
+            .store(held as u64, std::sync::atomic::Ordering::Relaxed);
     }
 }
 

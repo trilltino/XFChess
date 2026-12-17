@@ -105,3 +105,22 @@ groups:
       summary: Anti-cheat analysis queue is backing up
       description: '{{ $value }} games waiting on Stockfish analysis for 10+ minutes
         — finalized games may be settling without review.'
+  - alert: AntiCheatGamesNotChecked
+    expr: xfchess_anticheat_not_checked_games > 0
+    for: 5m
+    labels:
+      severity: warning
+    annotations:
+      summary: Games could not be checked for fair play
+      description: '{{ $value }} games failed analysis on every attempt. Any prize that
+        depends on them is held. Check that Stockfish runs (STOCKFISH_PATH), then
+        decide the held events in the admin panel.'
+  - alert: PrizesHeldForDecision
+    expr: xfchess_prize_events_held > 0
+    for: 2h
+    labels:
+      severity: info
+    annotations:
+      summary: Tournament prizes are waiting for a decision
+      description: '{{ $value }} finished events have held prizes. Open Held prizes in
+        the admin panel.'

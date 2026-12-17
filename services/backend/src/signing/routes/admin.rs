@@ -86,6 +86,16 @@ async fn add_audit(pool: Option<sqlx::SqlitePool>, action: &str, target: &str, r
     }
 }
 
+/// Stores a fair play decision in the admin audit log: who made it, on what, and why.
+pub(crate) async fn record_admin_decision(
+    state: &AppState,
+    action: &str,
+    target: &str,
+    note: &str,
+) {
+    add_audit(Some(state.store.pool()), action, target, note).await;
+}
+
 #[derive(Deserialize)]
 pub struct ListQuery {
     pub limit: Option<i32>,
@@ -1594,8 +1604,8 @@ async fn metrics_summary(
         "prizes": {
             "distributed_total": n(&PRIZE_DISTRIBUTED_TOTAL),
             "held_total": n(&PRIZE_DISTRIBUTION_HELD_TOTAL),
-            "flagged_total": n(&PRIZE_DISTRIBUTION_FLAGGED_TOTAL),
-            "awaiting_approval_total": n(&PRIZE_DISTRIBUTION_AWAITING_APPROVAL_TOTAL)
+            "events_held": n(&PRIZE_EVENTS_HELD),
+            "not_checked_games": n(&ANTICHEAT_NOT_CHECKED_GAMES)
         },
         "guards": {
             "auth_unconfigured_relay_rejected_total": n(&AUTH_UNCONFIGURED_RELAY_REJECTED_TOTAL),

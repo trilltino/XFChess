@@ -149,18 +149,35 @@ impl TestUsdc {
 /// How a game goes. White always opens, so every game has moves on the rollup.
 #[derive(Clone, Copy, Debug)]
 enum Script {
+    /// Under 10 half-moves: the fair play checks hold the prizes for a person to look at.
     WhiteMates,
-    BlackMates,
-    AgreedDraw,
+    /// Long enough to be analysed; a clean result pays without anyone deciding.
+    LongWhiteMates,
+    LongBlackMates,
+    LongAgreedDraw,
 }
 
 impl Script {
     fn moves(self) -> &'static [&'static str] {
         match self {
             Self::WhiteMates => &["e2e4", "e7e5", "d1h5", "b8c6", "f1c4", "g8f6", "h5f7"],
-            Self::BlackMates => &["f2f3", "e7e5", "g2g4", "d8h4"],
-            Self::AgreedDraw => &["e2e4", "e7e5"],
+            // Legall's mate, 13 half-moves.
+            Self::LongWhiteMates => &[
+                "e2e4", "e7e5", "g1f3", "d7d6", "f1c4", "c8g4", "b1c3", "g7g6", "f3e5", "g4d1",
+                "c4f7", "e8e7", "c3d5",
+            ],
+            // A slow fool's mate, 10 half-moves.
+            Self::LongBlackMates => &[
+                "f2f3", "e7e5", "a2a3", "a7a6", "b2b3", "b7b6", "c2c3", "c7c6", "g2g4", "d8h4",
+            ],
+            Self::LongAgreedDraw => &[
+                "e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "f8c5", "b1c3", "g8f6", "d2d3", "d7d6",
+            ],
         }
+    }
+
+    fn agreed_draw(self) -> bool {
+        matches!(self, Self::LongAgreedDraw)
     }
 }
 
@@ -363,7 +380,7 @@ impl Live {
             ensure!(last.is_empty(), "game {game_id} move {uci}: {last}");
         }
 
-        if matches!(script, Script::AgreedDraw) {
+        if script.agreed_draw() {
             let er = solana::routing::er_rpc_for_game(&self.config, game_id)
                 .await
                 .map_err(|e| anyhow!(e))?;
@@ -437,8 +454,9 @@ impl Live {
         before: &[(String, u64)],
         shares: [u64; 3],
     ) -> Result<()> {
+        // Every game is analysed by Stockfish first; nothing is paid before.
         let t = self
-            .wait_until(id, "the prizes", Duration::from_secs(420), |t| {
+            .wait_until(id, "the prizes", Duration::from_secs(1200), |t| {
                 t.prizes_distributed
             })
             .await?;
@@ -631,6 +649,10 @@ impl Live {
         let sponsor_before = block_in_place(|| usdc.balance(&self.rpc, &usdc.sponsor.pubkey()));
         let games = self.play_out(id, [Script::WhiteMates].into_iter()).await?;
         ensure!(games == 1, "expected one final, played {games}");
+        // Seven half-moves: cut too short to judge, so a person looks first.
+        self.expect_held(id, "ended_early").await?;
+        self.bypasses_are_refused(id, Some(&usdc.mint))?;
+        self.approve(id).await?;
 
         self.wait_until(id, "the prizes", Duration::from_secs(420), |t| {
             t.prizes_distributed
@@ -682,6 +704,129 @@ impl Live {
     }
 
     /// Full bracket with entry fees: two semi-finals, one drawn and replayed, a final.
+    /// The event is played but its prizes are held: players see "Results under review",
+    /// the admin list says why, and the event is not finished on chain.
+    async fn expect_held(&self, id: u64, reason: &str) -> Result<()> {
+        self.wait_until(id, "the hold", Duration::from_secs(900), |t| {
+            t.status == TournamentStatus::Completed && t.prize_hold_since.is_some()
+        })
+        .await?;
+        let (_, view) = self.app.get(&format!("/api/tournament/{id}")).await?;
+        ensure!(
+            view["results_under_review"] == json!(true),
+            "players should see results under review: {view}"
+        );
+        ensure!(
+            view.get("prize_hold_kept").is_none() && view.get("prize_hold_since").is_none(),
+            "players must not see why: {view}"
+        );
+        let (status, held) = self
+            .app
+            .admin_request("GET", "/admin/tournament/held", None)
+            .await?;
+        ensure!(status == StatusCode::OK, "held list: {status} {held}");
+        let event = held["events"]
+            .as_array()
+            .and_then(|events| events.iter().find(|e| e["tournament_id"] == json!(id)))
+            .context("the held event is missing from the admin list")?;
+        ensure!(
+            event["reasons"]
+                .as_array()
+                .is_some_and(|r| r.iter().any(|r| r["reason"] == json!(reason))),
+            "expected a {reason} hold: {event}"
+        );
+        let ledger = block_in_place(|| fetch_prize_ledger(&self.rpc, &self.program, id))
+            .map_err(|e| anyhow!(e))?;
+        ensure!(
+            ledger.status != TOURNAMENT_STATUS_COMPLETED,
+            "a held event must not be finished on chain"
+        );
+        ensure!(
+            !self.record(id).await?.prizes_distributed,
+            "a held event was paid"
+        );
+        println!("  held ({reason}); players see \"Results under review\"");
+        Ok(())
+    }
+
+    /// E1 to E3: while an event is held, nobody can take a prize straight from the
+    /// program, neither the winner by claiming nor anyone by pushing the payout.
+    fn bypasses_are_refused(&self, id: u64, usdc_mint: Option<&Pubkey>) -> Result<()> {
+        let refused = |what: &str, result: Result<Signature>| -> Result<()> {
+            match result {
+                Ok(sig) => bail!("{what} went through while held: {sig}"),
+                Err(e) => {
+                    let e = format!("{e:#}");
+                    ensure!(
+                        e.contains("custom program error") || e.contains("Custom("),
+                        "{what} failed for a reason other than the program refusing: {e}"
+                    );
+                    Ok(())
+                }
+            }
+        };
+        block_in_place(|| -> Result<()> {
+            let winners: Vec<Pubkey> = self.players.iter().map(Signer::pubkey).collect();
+            for player in &self.players {
+                let claim = solana::claim_prize_ix(&self.program, id, &player.pubkey(), usdc_mint);
+                refused("E1 claim", send_as_wallet(&self.rpc, player, &[], &[claim]))?;
+            }
+            let push = solana::distribute_tournament_prizes_ix(
+                &self.program,
+                id,
+                &self.funder.pubkey(),
+                &winners,
+            );
+            refused(
+                "E2 SOL payout",
+                send_as_wallet(&self.rpc, &self.funder, &[], &[push]),
+            )?;
+            if let Some(mint) = usdc_mint {
+                let push = solana::usdc_prize::distribute_usdc_prizes_ix(
+                    &self.program,
+                    id,
+                    &self.funder.pubkey(),
+                    mint,
+                    &winners,
+                );
+                refused(
+                    "E3 USDC payout",
+                    send_as_wallet(&self.rpc, &self.funder, &[], &[push]),
+                )?;
+            }
+            Ok(())
+        })?;
+        println!("  claims and payouts straight to the program were refused");
+        Ok(())
+    }
+
+    async fn approve(&self, id: u64) -> Result<()> {
+        self.admin(
+            &format!("/admin/tournament/{id}/approve-prize-release"),
+            &json!({ "note": "live test: pay as played" }),
+        )
+        .await?;
+        println!("  approved");
+        Ok(())
+    }
+
+    /// Stands in for the detector flagging one side of a game.
+    async fn flag(&self, game_id: u64) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO anticheat_verdicts
+             (game_id, engine_version, white_pubkey, black_pubkey, white_verdict,
+              black_verdict, white_score, black_score, white_signals, black_signals)
+             VALUES (?, 'live-test-flag', 'flagged-by-the-live-test', '', 'Flag', 'Clean',
+                     1, 0, '{}', '{}')",
+        )
+        .bind(game_id.to_string())
+        .execute(&self.app.state.store.pool())
+        .await?;
+        Ok(())
+    }
+
+    /// An open event of brand-new wallets, played with games long enough to be
+    /// analysed: it pays from sign-up to payout without anyone deciding anything.
     async fn bracket(&self) -> Result<()> {
         let id = self
             .create(
@@ -703,10 +848,10 @@ impl Live {
             .play_out(
                 id,
                 [
-                    Script::WhiteMates,
-                    Script::AgreedDraw,
-                    Script::BlackMates,
-                    Script::WhiteMates,
+                    Script::LongWhiteMates,
+                    Script::LongAgreedDraw,
+                    Script::LongBlackMates,
+                    Script::LongWhiteMates,
                 ]
                 .into_iter(),
             )
@@ -718,7 +863,9 @@ impl Live {
         self.check_prizes(id, &before, [6_000, 3_000, 1_000]).await
     }
 
-    /// Free Swiss event with an odd field, so every round has a bye.
+    /// Free Swiss event with an odd field, so every round has a bye. One game is
+    /// flagged: the event stays unpaid, "Keep holding" keeps it so, and only an
+    /// approval pays it as played.
     async fn swiss(&self) -> Result<()> {
         let id = self
             .create(
@@ -740,10 +887,25 @@ impl Live {
         .await?;
         println!("  started");
         let before = self.balances()?;
+        let first = TournamentStore::swiss_game_id(id, 1, 1).context("game id")?;
+        self.flag(first).await?;
         let games = self
-            .play_out(id, [Script::WhiteMates, Script::AgreedDraw].into_iter())
+            .play_out(
+                id,
+                [Script::LongWhiteMates, Script::LongAgreedDraw].into_iter(),
+            )
             .await?;
         ensure!(games == 2, "expected one game a round, played {games}");
+        self.expect_held(id, "flagged").await?;
+        self.bypasses_are_refused(id, None)?;
+        self.admin(
+            &format!("/admin/tournament/{id}/keep-holding"),
+            &json!({ "note": "live test: looking at it" }),
+        )
+        .await?;
+        tokio::time::sleep(Duration::from_secs(70)).await;
+        self.expect_held(id, "kept_by_admin").await?;
+        self.approve(id).await?;
         self.check_prizes(id, &before, [6_000, 3_000, 1_000]).await
     }
 
@@ -905,6 +1067,9 @@ async fn bracket_swiss_and_cancelled_tournaments_run_to_the_payout() -> Result<(
         .with_writer(backend::telemetry::logging::RedactingStdout)
         .try_init();
 
+    // The USDC scenario's 500-unit prize would make a large event, which waits 48 hours
+    // for player reports; the approval path is the same, so the test skips the wait.
+    std::env::set_var("PRIZE_AUTO_RELEASE_THRESHOLD_USDC_UNITS", "1000000000000");
     let authority = live::keypair_from("XFCHESS_LIVE_TOURNAMENT_AUTHORITY")?;
     let config = SigningConfig {
         solana_rpc_url: solana::rpc_url_or_devnet(),

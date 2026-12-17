@@ -5,6 +5,7 @@ pub mod blinks;
 pub mod config;
 pub mod elimination;
 pub mod elo_cache;
+pub mod fair_play;
 pub mod feepayer;
 pub mod game_pgn;
 pub mod identity;

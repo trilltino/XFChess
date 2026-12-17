@@ -67,6 +67,10 @@ pub struct CreateTournamentReq {
     /// The USDC prize as a decimal amount, such as "500".
     #[serde(default)]
     pub usdc_prize: Option<String>,
+    /// "Who may enter": checked games a wallet needs to sign up. Omitted or 0 makes an
+    /// open event, which anyone not banned may enter.
+    #[serde(default)]
+    pub checked_games_needed: u32,
 }
 
 /// A sponsored USDC prize, as the create request asks for it.
@@ -189,6 +193,10 @@ pub struct TournamentSummary {
     pub max_elo: u32,
     pub format: String,
     pub scheduled_at: Option<i64>,
+    /// "Who may enter": checked games a wallet needs. 0 is an open event.
+    pub checked_games_needed: u32,
+    /// The event is finished and its results are being checked before prizes are paid.
+    pub results_under_review: bool,
 }
 
 fn format_label(format: &TournamentFormat) -> String {
@@ -596,6 +604,7 @@ async fn create_tournament(
         req.kyc_required,
     );
     let mut record = record;
+    record.checked_games_needed = req.checked_games_needed;
     if let Some(prize) = usdc_prize {
         record.usdc_mint = Some(prize.mint.to_string());
         record.usdc_sponsor = Some(prize.sponsor.to_string());
@@ -649,6 +658,7 @@ async fn create_tournament(
         "is_private": is_private,
         "scheduled_at": req.scheduled_at,
         "kyc_required": req.kyc_required,
+        "checked_games_needed": req.checked_games_needed,
         "usdc_prize": usdc_prize.map(|prize| serde_json::json!({
             "mint": prize.mint.to_string(),
             "sponsor": prize.sponsor.to_string(),
@@ -753,6 +763,8 @@ async fn list_tournaments(
     let summaries = all
         .into_iter()
         .map(|t| TournamentSummary {
+            results_under_review: crate::signing::fair_play::results_under_review(&t),
+            checked_games_needed: t.checked_games_needed,
             tournament_id: t.tournament_id,
             format: format_label(&t.format()),
             name: t.name,
@@ -785,6 +797,8 @@ async fn list_my_tournaments(
         .into_iter()
         .filter(|t| t.players.contains(player))
         .map(|t| TournamentSummary {
+            results_under_review: crate::signing::fair_play::results_under_review(&t),
+            checked_games_needed: t.checked_games_needed,
             tournament_id: t.tournament_id,
             format: format_label(&t.format()),
             name: t.name,
@@ -835,29 +849,66 @@ fn public_tournament_view(tournament: &TournamentRecord) -> serde_json::Value {
     if let Some(fields) = view.as_object_mut() {
         fields.remove("password_hash");
         fields.remove("node_ids");
+        // Players learn that results are under review, never why.
+        fields.remove("prize_hold_kept");
+        fields.remove("prize_hold_since");
         fields.insert(
             "is_private".into(),
             serde_json::Value::Bool(tournament.password_hash.is_some()),
+        );
+        fields.insert(
+            "results_under_review".into(),
+            serde_json::Value::Bool(crate::signing::fair_play::results_under_review(tournament)),
         );
     }
     view
 }
 
+#[derive(Deserialize)]
+struct RegistrationInfoQuery {
+    /// The wallet about to sign up. With it, the answer says whether it may.
+    player: Option<String>,
+}
+
+/// What the game needs to build its sign-up transaction. With `?player=`, also whether
+/// that wallet may enter, so the game can refuse before the player pays: the game sends
+/// the sign-up straight to the program, and a refusal after that would keep the fee.
 async fn get_registration_info(
     Path(id): Path<u64>,
     State(state): State<AppState>,
+    Query(query): Query<RegistrationInfoQuery>,
+    headers: axum::http::HeaderMap,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let tournament = state
         .tournament_store
         .get(id)
         .await
         .ok_or(StatusCode::NOT_FOUND)?;
-    Ok(Json(serde_json::json!({
+    let mut info = serde_json::json!({
         "tournament_id": id,
         "program_id": state.config.program_id,
         "max_players": tournament.max_players,
         "host_treasury": state.vps_authority.pubkey().to_string(),
-    })))
+        "checked_games_needed": tournament.checked_games_needed,
+    });
+    if let Some(player) = query.player.as_deref() {
+        let refusal =
+            if let Some(minimum) = crate::signing::routes::debug::update_required(&headers) {
+                Some(format!(
+                    "Update XFChess to {minimum} or newer to join tournaments"
+                ))
+            } else {
+                entry_checks(&state.store.pool(), &tournament, player)
+                    .await
+                    .err()
+                    .map(|r| r.message().to_string())
+            };
+        info["entry"] = serde_json::json!({
+            "allowed": refusal.is_none(),
+            "message": refusal,
+        });
+    }
+    Ok(Json(info))
 }
 
 async fn register_node(
@@ -1116,6 +1167,7 @@ async fn get_bracket(
     Ok(Json(serde_json::json!({
         "tournament_id": t.tournament_id,
         "status": format!("{:?}", t.status),
+        "results_under_review": crate::signing::fair_play::results_under_review(&t),
         "max_players": t.max_players,
         "players": t.players,
         "matches": matches,
@@ -1421,8 +1473,17 @@ async fn join_tournament(
     Path(id): Path<u64>,
     State(state): State<AppState>,
     caller: RequireWallet,
+    headers: axum::http::HeaderMap,
     Json(body): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
+    if let Some(minimum) = crate::signing::routes::debug::update_required(&headers) {
+        return Ok(Json(serde_json::json!({
+            "ok": false,
+            "update_required": true,
+            "minimum_version": minimum,
+            "message": format!("Update XFChess to {minimum} or newer to join tournaments"),
+        })));
+    }
     let player = body
         .get("player")
         .and_then(|v| v.as_str())
@@ -1436,17 +1497,29 @@ async fn join_tournament(
     // Load tournament early so we can check kyc_required before mutating state.
     let tournament = store.get(id).await.ok_or(StatusCode::NOT_FOUND)?;
 
-    let bans = crate::db::repository::BanRepository::new(state.store.pool());
-    if bans.is_banned(player).await.unwrap_or(false) {
-        info!(
-            "[tournament] Banned wallet {} rejected from tournament {}",
-            player, id
-        );
-        return Ok(Json(serde_json::json!({
-            "ok": false,
-            "banned": true,
-            "message": "This wallet is banned."
-        })));
+    match entry_checks(&state.store.pool(), &tournament, player).await {
+        Ok(()) => {}
+        Err(AdmissionRefusal::Banned) => {
+            info!(
+                "[tournament] Banned wallet {} rejected from tournament {}",
+                player, id
+            );
+            return Ok(Json(serde_json::json!({
+                "ok": false,
+                "banned": true,
+                "message": "This wallet is banned."
+            })));
+        }
+        Err(AdmissionRefusal::NotQualified) => {
+            info!("[tournament] {player} lacks the checked games tournament {id} asks for");
+            return Ok(Json(serde_json::json!({
+                "ok": false,
+                "not_qualified": true,
+                "checked_games_needed": tournament.checked_games_needed,
+                "message": AdmissionRefusal::NotQualified.message(),
+            })));
+        }
+        Err(refusal) => return Err(refusal.status()),
     }
 
     // Require active kyc_records when kyc_required is set; bypass this on devnet.
@@ -1618,6 +1691,11 @@ pub(crate) enum AdmissionRefusal {
     PasswordRequired,
     EloOutOfRange,
     Banned,
+    /// The event asks for more checked games than this wallet has ("Who may enter").
+    NotQualified,
+    /// The ban list or the player's history could not be read. Refused rather than
+    /// guessed; the player can try again.
+    CheckFailed,
 }
 
 impl AdmissionRefusal {
@@ -1625,7 +1703,10 @@ impl AdmissionRefusal {
         match self {
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::NotInRegistration | Self::AlreadyRegistered | Self::Full => StatusCode::CONFLICT,
-            Self::PasswordRequired | Self::EloOutOfRange | Self::Banned => StatusCode::FORBIDDEN,
+            Self::PasswordRequired | Self::EloOutOfRange | Self::Banned | Self::NotQualified => {
+                StatusCode::FORBIDDEN
+            }
+            Self::CheckFailed => StatusCode::SERVICE_UNAVAILABLE,
         }
     }
 
@@ -1641,6 +1722,36 @@ impl AdmissionRefusal {
             }
             Self::EloOutOfRange => "Your rating is outside this tournament's range",
             Self::Banned => "This wallet cannot enter tournaments",
+            Self::NotQualified => {
+                "This event is for players with more checked games. Open events and free games count toward it"
+            }
+            Self::CheckFailed => "Entry could not be checked right now. Please try again shortly",
+        }
+    }
+}
+
+/// The checks every way into an event makes before the player pays: the ban list and
+/// the event's "Who may enter" setting. A lookup that fails refuses entry.
+pub(crate) async fn entry_checks(
+    pool: &sqlx::SqlitePool,
+    tournament: &TournamentRecord,
+    wallet: &str,
+) -> Result<(), AdmissionRefusal> {
+    let bans = crate::db::repository::BanRepository::new(pool.clone());
+    match bans.is_banned(wallet).await {
+        Ok(false) => {}
+        Ok(true) => return Err(AdmissionRefusal::Banned),
+        Err(e) => {
+            warn!("[tournament] ban lookup failed for {wallet}: {e}");
+            return Err(AdmissionRefusal::CheckFailed);
+        }
+    }
+    match crate::signing::fair_play::meets_entry_requirement(pool, tournament, wallet).await {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(AdmissionRefusal::NotQualified),
+        Err(e) => {
+            warn!("[tournament] history lookup failed for {wallet}: {e}");
+            Err(AdmissionRefusal::CheckFailed)
         }
     }
 }
@@ -1693,11 +1804,10 @@ pub(crate) async fn admit_registered_player(
         }
     }
     // A registration sent outside `build-register-tx` (a Blink, or straight to the
-    // program) skips the ban check in `join_tournament`, so it is made here too.
-    let bans = crate::db::repository::BanRepository::new(store.pool().clone());
-    if bans.is_banned(&wallet).await.unwrap_or(false) {
-        warn!("[tournament] banned wallet {wallet} kept off the roster of tournament {id}");
-        return Err(AdmissionRefusal::Banned);
+    // program) skips the checks in `join_tournament`, so they are made here too.
+    if let Err(refusal) = entry_checks(store.pool(), &tournament, &wallet).await {
+        warn!("[tournament] {wallet} kept off the roster of tournament {id}: {refusal:?}");
+        return Err(refusal);
     }
 
     // Re-checked under the store's write lock: two confirmations may race.
@@ -1812,10 +1922,11 @@ async fn build_register_transaction(
     Path(id): Path<u64>,
     State(state): State<AppState>,
     caller: RequireWallet,
+    headers: axum::http::HeaderMap,
     Query(query): Query<RegisterPlayerQuery>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let body = serde_json::json!({ "player": query.player, "elo": query.elo });
-    join_tournament(Path(id), State(state), caller, Json(body)).await
+    join_tournament(Path(id), State(state), caller, headers, Json(body)).await
 }
 
 #[derive(Deserialize)]
@@ -2393,18 +2504,134 @@ async fn set_round_deadline(
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
+#[derive(Deserialize, Default)]
+struct PrizeDecisionReq {
+    /// Why, in the admin's words; stored in the audit log.
+    #[serde(default)]
+    note: Option<String>,
+}
+
+/// "Approve and pay": the event is paid as played. A large event's report window must
+/// have ended first.
 async fn approve_prize_release(
     Path(id): Path<u64>,
     State(state): State<AppState>,
+    Json(req): Json<PrizeDecisionReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    use crate::signing::fair_play;
+    let not_found = || {
+        (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "ok": false, "error": "Tournament not found" })),
+        )
+    };
+    let t = state.tournament_store.get(id).await.ok_or_else(not_found)?;
+    let now = chrono::Utc::now().timestamp();
+    if fair_play::is_large_event(&t) {
+        let until = fair_play::report_window_end(&t, now);
+        if now < until || t.status != TournamentStatus::Completed {
+            return Err((
+                StatusCode::CONFLICT,
+                Json(serde_json::json!({
+                    "ok": false,
+                    "error": "A large event can be approved once it is finished and its 48-hour report window has ended",
+                    "report_window_ends_at": until,
+                })),
+            ));
+        }
+    }
+    let updated = state
+        .tournament_store
+        .update(id, |t| {
+            t.prize_release_approved = true;
+            t.prize_hold_kept = false;
+        })
+        .await;
+    if !updated {
+        return Err(not_found());
+    }
+    crate::signing::routes::admin::record_admin_decision(
+        &state,
+        "prize_release_approved",
+        &format!("tournament:{id}"),
+        req.note.as_deref().unwrap_or(""),
+    )
+    .await;
+    if let Some(tx) = &state.orchestrator_tx {
+        let _ = tx
+            .send(crate::signing::orchestrator::OrchestratorEvent::Reconcile { tournament_id: id })
+            .await;
+    }
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+/// "Keep holding": the prizes stay held, even once every game is clean, until approved.
+async fn keep_prize_hold(
+    Path(id): Path<u64>,
+    State(state): State<AppState>,
+    Json(req): Json<PrizeDecisionReq>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let updated = state
         .tournament_store
-        .update(id, |t| t.prize_release_approved = true)
+        .update(id, |t| {
+            t.prize_hold_kept = true;
+            t.prize_release_approved = false;
+        })
         .await;
     if !updated {
         return Err(StatusCode::NOT_FOUND);
     }
+    crate::signing::routes::admin::record_admin_decision(
+        &state,
+        "prize_hold_kept",
+        &format!("tournament:{id}"),
+        req.note.as_deref().unwrap_or(""),
+    )
+    .await;
     Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+/// Finished events whose prizes are not paid out, with what holds each one.
+async fn held_prize_events(State(state): State<AppState>) -> Json<serde_json::Value> {
+    use crate::signing::fair_play;
+    let now = chrono::Utc::now().timestamp();
+    let pool = state.store.pool();
+    let mut events = Vec::new();
+    for t in state
+        .tournament_store
+        .with_status(TournamentStatus::Completed)
+        .await
+    {
+        if !fair_play::has_prizes(&t) || t.prizes_distributed {
+            continue;
+        }
+        let decision = fair_play::release_decision(&pool, &t, now).await;
+        // Released and finished on chain: the distributor is paying it.
+        if decision.release && !t.chain_sync_pending() {
+            continue;
+        }
+        let games: Vec<serde_json::Value> = decision
+            .games
+            .iter()
+            .map(|(game_id, check)| serde_json::json!({ "game_id": game_id, "check": check }))
+            .collect();
+        events.push(serde_json::json!({
+            "tournament_id": t.tournament_id,
+            "name": t.name,
+            "prize_pool": t.prize_pool,
+            "usdc_prize_units": t.usdc_prize_units,
+            "large": decision.large,
+            "completed_at": t.completed_at,
+            "held_since": t.prize_hold_since,
+            "report_window_ends_at": decision.large.then(|| fair_play::report_window_end(&t, now)),
+            "approved": t.prize_release_approved,
+            "kept": t.prize_hold_kept,
+            "release": decision.release,
+            "reasons": decision.reasons,
+            "games": games,
+        }));
+    }
+    Json(serde_json::json!({ "events": events }))
 }
 
 pub fn admin_tournament_routes() -> Router<AppState> {
@@ -2427,6 +2654,8 @@ pub fn admin_tournament_routes() -> Router<AppState> {
         .route("/{id}/reseed", post(reseed_players))
         .route("/{id}/set-round-deadline", post(set_round_deadline))
         .route("/{id}/approve-prize-release", post(approve_prize_release))
+        .route("/{id}/keep-holding", post(keep_prize_hold))
+        .route("/held", get(held_prize_events))
 }
 
 #[derive(Deserialize)]
@@ -2709,6 +2938,7 @@ mod tests {
             usdc_mint: None,
             usdc_sponsor: None,
             usdc_prize: None,
+            checked_games_needed: 0,
         };
 
         let json = serde_json::to_string(&req);
@@ -2791,6 +3021,8 @@ mod tests {
             max_elo: u32::MAX,
             format: "swiss".to_string(),
             scheduled_at: None,
+            checked_games_needed: 0,
+            results_under_review: false,
         };
 
         let json = serde_json::to_string(&summary);
@@ -2816,6 +3048,8 @@ mod tests {
             format: "swiss".to_string(),
             // Exercise the populated variant of the field added to this struct.
             scheduled_at: Some(1_700_000_000),
+            checked_games_needed: 0,
+            results_under_review: false,
         };
         let json: serde_json::Value =
             serde_json::to_value(&summary).context("test setup failed")?;
@@ -2892,6 +3126,7 @@ mod tests {
                 usdc_mint: None,
                 usdc_sponsor: None,
                 usdc_prize: None,
+                checked_games_needed: 0,
             };
             assert_eq!(req.max_players, count);
         }
@@ -2919,6 +3154,7 @@ mod tests {
             usdc_mint: None,
             usdc_sponsor: None,
             usdc_prize: None,
+            checked_games_needed: 0,
         };
 
         let default_shares = if req_large.winner_takes_all {
@@ -2959,6 +3195,7 @@ mod tests {
             usdc_mint: None,
             usdc_sponsor: None,
             usdc_prize: None,
+            checked_games_needed: 0,
         };
 
         let default_shares = if req_small.winner_takes_all {
@@ -3001,6 +3238,7 @@ mod tests {
                 usdc_mint: None,
                 usdc_sponsor: None,
                 usdc_prize: None,
+                checked_games_needed: 0,
             };
             assert_eq!(req.entry_fee_lamports, Some(fee));
         }
@@ -3029,6 +3267,7 @@ mod tests {
                 usdc_mint: None,
                 usdc_sponsor: None,
                 usdc_prize: None,
+                checked_games_needed: 0,
             };
             assert_eq!(req.tournament_id, id);
         }

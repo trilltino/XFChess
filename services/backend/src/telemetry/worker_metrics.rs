@@ -37,8 +37,10 @@ pub static LINKAGE_HARD_BLOCKED_TOTAL: AtomicU64 = AtomicU64::new(0);
 
 pub static PRIZE_DISTRIBUTED_TOTAL: AtomicU64 = AtomicU64::new(0);
 pub static PRIZE_DISTRIBUTION_HELD_TOTAL: AtomicU64 = AtomicU64::new(0);
-pub static PRIZE_DISTRIBUTION_FLAGGED_TOTAL: AtomicU64 = AtomicU64::new(0);
-pub static PRIZE_DISTRIBUTION_AWAITING_APPROVAL_TOTAL: AtomicU64 = AtomicU64::new(0);
+/// Finished events whose prizes the fair play checks hold right now.
+pub static PRIZE_EVENTS_HELD: AtomicU64 = AtomicU64::new(0);
+/// Games whose analysis failed every attempt; they hold any money that depends on them.
+pub static ANTICHEAT_NOT_CHECKED_GAMES: AtomicU64 = AtomicU64::new(0);
 
 pub static AUTH_UNCONFIGURED_RELAY_REJECTED_TOTAL: AtomicU64 = AtomicU64::new(0);
 
@@ -149,9 +151,9 @@ pub fn render_prometheus() -> String {
          # HELP xfchess_prize_distribution_held_total Distribution ticks deferred for pending anti-cheat analysis\n\
          # TYPE xfchess_prize_distribution_held_total counter\n\
          xfchess_prize_distribution_held_total {}\n\
-         # HELP xfchess_prize_distribution_flagged_total Prize places withheld due to flagged anti-cheat verdicts\n\
-         # TYPE xfchess_prize_distribution_flagged_total counter\n\
-         xfchess_prize_distribution_flagged_total {}\n\
+         # HELP xfchess_prize_events_held Finished events whose prizes the fair play checks hold\n\
+         # TYPE xfchess_prize_events_held gauge\n\
+         xfchess_prize_events_held {}\n\
          # HELP xfchess_linkage_flagged_total Wallets surfaced for review by Sybil-linkage signals\n\
          # TYPE xfchess_linkage_flagged_total counter\n\
          xfchess_linkage_flagged_total {}\n\
@@ -170,9 +172,9 @@ pub fn render_prometheus() -> String {
          # HELP xfchess_auth_unconfigured_relay_rejected_total Session-signing requests rejected because RELAY_SHARED_SECRET is unset and no valid JWT was presented (misconfiguration signal)\n\
          # TYPE xfchess_auth_unconfigured_relay_rejected_total counter\n\
          xfchess_auth_unconfigured_relay_rejected_total {}\n\
-         # HELP xfchess_prize_distribution_awaiting_approval_total Distribution ticks deferred for a large prize pool awaiting manual admin approval\n\
-         # TYPE xfchess_prize_distribution_awaiting_approval_total counter\n\
-         xfchess_prize_distribution_awaiting_approval_total {}\n\
+         # HELP xfchess_anticheat_not_checked_games Games whose analysis failed every attempt\n\
+         # TYPE xfchess_anticheat_not_checked_games gauge\n\
+         xfchess_anticheat_not_checked_games {}\n\
          # HELP xfchess_session_create_throttled_total /session/create calls refused by the per-wallet fee-payer funding guard\n\
          # TYPE xfchess_session_create_throttled_total counter\n\
          xfchess_session_create_throttled_total {}\n\
@@ -211,14 +213,14 @@ pub fn render_prometheus() -> String {
         c(&xfchess_anticheat::metrics::ANALYSIS_MILLIS_LAST),
         c(&PRIZE_DISTRIBUTED_TOTAL),
         c(&PRIZE_DISTRIBUTION_HELD_TOTAL),
-        c(&PRIZE_DISTRIBUTION_FLAGGED_TOTAL),
+        c(&PRIZE_EVENTS_HELD),
         c(&LINKAGE_FLAGGED_TOTAL),
         c(&LINKAGE_HARD_BLOCKED_TOTAL),
         c(&RATES_FETCH_FAILED_TOTAL),
         c(&RATES_SANITY_REJECTED_TOTAL),
         c(&RATES_SOURCE_DIVERGENCE_TOTAL),
         c(&AUTH_UNCONFIGURED_RELAY_REJECTED_TOTAL),
-        c(&PRIZE_DISTRIBUTION_AWAITING_APPROVAL_TOTAL),
+        c(&ANTICHEAT_NOT_CHECKED_GAMES),
         c(&SESSION_CREATE_THROTTLED_TOTAL),
         c(&SPONSORSHIP_BUDGET_EXHAUSTED_TOTAL),
     )

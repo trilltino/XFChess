@@ -591,104 +591,11 @@ pub fn spawn_tournament_scheduler(
 
 const PRIZE_DISTRIBUTION_TICK: Duration = Duration::from_secs(60);
 
-const PRIZE_HOLD_WINDOW_SECS: i64 = 15 * 60;
-
-const DEFAULT_PRIZE_AUTO_RELEASE_THRESHOLD_LAMPORTS: u64 = 5_000_000_000; // 5 SOL
-
-fn prize_auto_release_threshold_lamports() -> u64 {
-    std::env::var("PRIZE_AUTO_RELEASE_THRESHOLD_LAMPORTS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(DEFAULT_PRIZE_AUTO_RELEASE_THRESHOLD_LAMPORTS)
-}
-
-fn awaiting_prize_release_approval(prize_pool: u64, approved: bool, threshold: u64) -> bool {
-    prize_pool > threshold && !approved
-}
-
 /// What one distributor pass did for a tournament.
 enum Distribution {
     Paid(solana_sdk::signature::Signature),
     /// Winners claimed every funded place themselves.
     NothingOwed,
-    /// This many funded places are flagged; the instruction cannot skip them.
-    Withheld(usize),
-}
-
-enum PrizeGate {
-    Hold,
-    Proceed { flagged: Vec<String> },
-}
-
-async fn anticheat_gate(
-    pool: &sqlx::SqlitePool,
-    t: &crate::signing::storage::tournament::TournamentRecord,
-) -> PrizeGate {
-    // Every game of the event, either format, replays included.
-    let game_ids: Vec<String> = t
-        .state
-        .game_ids(t.tournament_id)
-        .into_iter()
-        .map(|g| g.to_string())
-        .collect();
-    if game_ids.is_empty() {
-        return PrizeGate::Proceed {
-            flagged: Vec::new(),
-        };
-    }
-
-    let placeholders = vec!["?"; game_ids.len()].join(",");
-
-    // Any of this tournament's games still awaiting analysis?
-    let pending: i64 = {
-        let sql = format!("SELECT COUNT(*) FROM anticheat_queue WHERE game_id IN ({placeholders})");
-        // SAFETY: the only dynamic part is `placeholders`, a run of literal
-        // "?" bind markers sized to `game_ids.len()` — every actual value is
-        // bound below, never interpolated into the SQL text.
-        let mut q = sqlx::query_as::<_, (i64,)>(sqlx::AssertSqlSafe(sql));
-        for id in &game_ids {
-            q = q.bind(id);
-        }
-        q.fetch_one(pool).await.map(|(n,)| n).unwrap_or(0)
-    };
-    let now = chrono::Utc::now().timestamp();
-    let within_window = t
-        .completed_at
-        .map(|c| now < c + PRIZE_HOLD_WINDOW_SECS)
-        .unwrap_or(false);
-    if pending > 0 && within_window {
-        return PrizeGate::Hold;
-    }
-
-    // Collect wallets with a Flag verdict in any of this tournament's games.
-    let flagged: Vec<String> = {
-        let sql = format!(
-            "SELECT white_pubkey, black_pubkey, white_verdict, black_verdict
-             FROM anticheat_verdicts WHERE game_id IN ({placeholders})
-             AND (white_verdict = 'Flag' OR black_verdict = 'Flag')"
-        );
-        // SAFETY: same as above — only the "?" placeholder run is dynamic.
-        let mut q = sqlx::query_as::<_, (String, String, String, String)>(sqlx::AssertSqlSafe(sql));
-        for id in &game_ids {
-            q = q.bind(id);
-        }
-        q.fetch_all(pool)
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .flat_map(|(w, b, wv, bv)| {
-                let mut out = Vec::new();
-                if wv == "Flag" {
-                    out.push(w);
-                }
-                if bv == "Flag" {
-                    out.push(b);
-                }
-                out
-            })
-            .collect()
-    };
-    PrizeGate::Proceed { flagged }
 }
 
 pub fn spawn_prize_distributor(
@@ -721,30 +628,16 @@ pub fn spawn_prize_distributor(
                 Ordering::Relaxed,
             );
             for t in store.awaiting_prizes().await {
-                let flagged = match anticheat_gate(&pool, &t).await {
-                    PrizeGate::Hold => {
-                        worker_metrics::PRIZE_DISTRIBUTION_HELD_TOTAL
-                            .fetch_add(1, Ordering::Relaxed);
-                        info!(
-                            "[prize-distributor] Tournament {} held — anti-cheat analysis pending",
-                            t.tournament_id
-                        );
-                        continue;
-                    }
-                    PrizeGate::Proceed { flagged } => flagged,
-                };
-
-                if awaiting_prize_release_approval(
-                    t.prize_pool,
-                    t.prize_release_approved,
-                    prize_auto_release_threshold_lamports(),
-                ) {
-                    worker_metrics::PRIZE_DISTRIBUTION_AWAITING_APPROVAL_TOTAL
-                        .fetch_add(1, Ordering::Relaxed);
-                    warn!(
-                        "[prize-distributor] Tournament {} prize pool ({} lamports) exceeds the \
-                         auto-release threshold — held pending POST /admin/tournament/{}/approve-prize-release",
-                        t.tournament_id, t.prize_pool, t.tournament_id
+                // The event only finishes on chain once the fair play checks release it,
+                // so this is normally already true. Checked again so that nothing is
+                // pushed out for an event an admin has since chosen to keep holding.
+                let now = chrono::Utc::now().timestamp();
+                let decision = crate::signing::fair_play::release_decision(&pool, &t, now).await;
+                if !decision.release {
+                    worker_metrics::PRIZE_DISTRIBUTION_HELD_TOTAL.fetch_add(1, Ordering::Relaxed);
+                    info!(
+                        "[prize-distributor] Tournament {} held by the fair play checks",
+                        t.tournament_id
                     );
                     continue;
                 }
@@ -784,13 +677,6 @@ pub fn spawn_prize_distributor(
                             )?;
                         }
                         return Ok(Distribution::NothingOwed);
-                    }
-                    let flagged_places = wallets
-                        .iter()
-                        .filter(|w| flagged.contains(&w.to_string()))
-                        .count();
-                    if flagged_places > 0 {
-                        return Ok(Distribution::Withheld(flagged_places));
                     }
                     if let Some(mint) = usdc_mint {
                         // A USDC prize pays each place its USDC and SOL shares together.
@@ -844,18 +730,6 @@ pub fn spawn_prize_distributor(
                         store
                             .update(tournament_id, |t| t.prizes_distributed = true)
                             .await;
-                    }
-                    Ok(Ok(Distribution::Withheld(places))) => {
-                        worker_metrics::PRIZE_DISTRIBUTION_FLAGGED_TOTAL
-                            .fetch_add(places as u64, Ordering::Relaxed);
-                        // Withholding is advisory: claim_tournament_prize is
-                        // permissionless, so it does not stop a flagged winner
-                        // who claims directly. See docs/development/backlog.md.
-                        warn!(
-                            "[prize-distributor] Tournament {}: {} funded place(s) flagged by \
-                             anti-cheat — distribution withheld for governance review",
-                            tournament_id, places
-                        );
                     }
                     Ok(Err(e)) => warn!(
                         "[prize-distributor] Tournament {} distribution failed (will retry): {}",
@@ -1058,6 +932,8 @@ mod tests {
         Ok({
             let mut t = TournamentRecord::new(1, "t", 0);
             t.completed_at = completed_at;
+            t.prize_pool = 1_000_000;
+            t.status = crate::signing::storage::tournament::TournamentStatus::Completed;
             let mut bracket =
                 EliminationState::draw(1, &["white".to_string(), "black".to_string()]);
             bracket.matches[0].game_id = Some(game_id);
@@ -1069,11 +945,12 @@ mod tests {
         })
     }
 
+    /// The old gate paid an unchecked game after 15 minutes. Now it waits for a result,
+    /// however long that takes, or for an admin.
     #[tokio::test]
-    async fn prize_gate_pays_unanalyzed_game_after_hold_window_expires() -> anyhow::Result<()> {
+    async fn an_unchecked_game_holds_the_prizes_however_long_ago_it_ended() -> anyhow::Result<()> {
         let pool = anticheat_migrated_pool().await?;
         let game_id = 555_u64;
-
         sqlx::query("INSERT INTO anticheat_queue (game_id) VALUES (?)")
             .bind(game_id.to_string())
             .execute(&pool)
@@ -1081,133 +958,37 @@ mod tests {
             .context("test setup failed")?;
 
         let now = chrono::Utc::now().timestamp();
-        let t = tournament_with_one_match(game_id, Some(now - PRIZE_HOLD_WINDOW_SECS - 10))?;
-
-        let gate = anticheat_gate(&pool, &t).await;
+        let t = tournament_with_one_match(game_id, Some(now - 30 * 24 * 60 * 60))?;
+        let decision = crate::signing::fair_play::release_decision(&pool, &t, now).await;
         assert!(
-            matches!(gate, PrizeGate::Proceed { flagged } if flagged.is_empty()),
-            "past the hold window, an unanalyzed game must pay out (Proceed), not Hold forever"
+            !decision.release,
+            "an unchecked game must never pay out by timeout"
         );
         Ok(())
     }
 
     #[tokio::test]
-    async fn prize_gate_holds_unanalyzed_game_within_hold_window() -> anyhow::Result<()> {
+    async fn a_flag_outside_the_event_does_not_hold_it() -> anyhow::Result<()> {
         let pool = anticheat_migrated_pool().await?;
-        let game_id = 556_u64;
-
-        sqlx::query("INSERT INTO anticheat_queue (game_id) VALUES (?)")
-            .bind(game_id.to_string())
-            .execute(&pool)
-            .await
-            .context("test setup failed")?;
-
-        let now = chrono::Utc::now().timestamp();
-        let t = tournament_with_one_match(game_id, Some(now - 60))?; // 1 minute ago
-
-        let gate = anticheat_gate(&pool, &t).await;
-        assert!(
-            matches!(gate, PrizeGate::Hold),
-            "inside the hold window, pending analysis must hold distribution"
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn small_prize_pool_never_needs_approval() {
-        assert!(!awaiting_prize_release_approval(
-            1_000_000,
-            false,
-            5_000_000_000
-        ));
-        assert!(!awaiting_prize_release_approval(
-            1_000_000,
-            true,
-            5_000_000_000
-        ));
-    }
-
-    #[test]
-    fn large_unapproved_prize_pool_is_held() {
-        assert!(awaiting_prize_release_approval(
-            10_000_000_000,
-            false,
-            5_000_000_000
-        ));
-    }
-
-    #[test]
-    fn large_approved_prize_pool_proceeds() {
-        assert!(!awaiting_prize_release_approval(
-            10_000_000_000,
-            true,
-            5_000_000_000
-        ));
-    }
-
-    #[test]
-    fn threshold_boundary_is_exclusive() {
-        // Exactly at the threshold: still auto-releases (only pools that
-        // *exceed* the threshold need approval).
-        assert!(!awaiting_prize_release_approval(
-            5_000_000_000,
-            false,
-            5_000_000_000
-        ));
-        assert!(awaiting_prize_release_approval(
-            5_000_000_001,
-            false,
-            5_000_000_000
-        ));
-    }
-
-    static PRIZE_THRESHOLD_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    #[test]
-    fn threshold_env_var_overrides_default() -> anyhow::Result<()> {
-        let _guard = PRIZE_THRESHOLD_ENV_LOCK
-            .lock()
-            .map_err(|error| anyhow::anyhow!("{error:?}"))
-            .context("test setup failed")?;
-        std::env::set_var("PRIZE_AUTO_RELEASE_THRESHOLD_LAMPORTS", "123");
-        assert_eq!(prize_auto_release_threshold_lamports(), 123);
-        std::env::remove_var("PRIZE_AUTO_RELEASE_THRESHOLD_LAMPORTS");
-        assert_eq!(
-            prize_auto_release_threshold_lamports(),
-            DEFAULT_PRIZE_AUTO_RELEASE_THRESHOLD_LAMPORTS
-        );
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn flagged_verdict_is_invisible_outside_its_own_tournaments_gate_query(
-    ) -> anyhow::Result<()> {
-        let pool = anticheat_migrated_pool().await?;
-        let unrelated_game_id = "42";
-
         sqlx::query(
             "INSERT INTO anticheat_verdicts
              (game_id, white_pubkey, black_pubkey, white_verdict, black_verdict,
               white_score, black_score, white_signals, black_signals)
-             VALUES (?, 'white_wallet', 'black_wallet', 'Flag', 'Clean', 0.9, 0.1, '{}', '{}')",
+             VALUES ('42', 'white', 'black', 'Flag', 'Clean', 0.9, 0.1, '{}', '{}'),
+                    ('999', 'white', 'black', 'Clean', 'Clean', 0.1, 0.1, '{}', '{}')",
         )
-        .bind(unrelated_game_id)
         .execute(&pool)
         .await
         .context("test setup failed")?;
 
-        // A different tournament whose matches never reference `unrelated_game_id`.
         let t = tournament_with_one_match(999, Some(0))?;
-        let gate = anticheat_gate(&pool, &t).await;
-        assert!(
-            matches!(gate, PrizeGate::Proceed { flagged } if flagged.is_empty()),
-            "a Flag verdict for a game outside this tournament's own matches must not surface here"
-        );
+        let decision = crate::signing::fair_play::release_decision(&pool, &t, 1).await;
+        assert!(decision.release, "{:?}", decision.reasons);
         Ok(())
     }
 
     #[tokio::test]
-    async fn prize_gate_checks_swiss_board_games_too() -> anyhow::Result<()> {
+    async fn a_flagged_swiss_board_holds_the_event() -> anyhow::Result<()> {
         let pool = anticheat_migrated_pool().await?;
         let mut sd = SwissStorageData::new(1);
         sd.current_round = 1;
@@ -1223,6 +1004,7 @@ mod tests {
             float_ups: vec![],
         }];
         let mut t = TournamentRecord::new(3, "t", 0);
+        t.prize_pool = 1_000_000;
         t.state = FormatState::Swiss(sd);
         let board_game =
             crate::signing::storage::tournament::TournamentStore::swiss_game_id(3, 1, 1)
@@ -1238,11 +1020,12 @@ mod tests {
         .await
         .context("test setup failed")?;
 
-        let gate = anticheat_gate(&pool, &t).await;
-        assert!(
-            matches!(gate, PrizeGate::Proceed { ref flagged } if flagged == &["cheater"]),
-            "a flagged Swiss game must withhold that player's prize"
-        );
+        let decision = crate::signing::fair_play::release_decision(&pool, &t, 1).await;
+        assert!(!decision.release);
+        assert!(decision.reasons.iter().any(|r| matches!(
+            r,
+            crate::signing::fair_play::HoldReason::Flagged { wallets, .. } if wallets == &["cheater"]
+        )));
         Ok(())
     }
 }

@@ -289,6 +289,16 @@ pub struct TournamentRecord {
     /// The USDC prize the sponsor is asked to fund, in base units (6 decimals).
     #[serde(default)]
     pub usdc_prize_units: u64,
+    /// "Who may enter": the checked games a wallet needs to sign up. 0 is an open event,
+    /// which every event made before this setting existed is.
+    #[serde(default)]
+    pub checked_games_needed: u32,
+    /// An admin chose "Keep holding": the prizes stay held until approved.
+    #[serde(default)]
+    pub prize_hold_kept: bool,
+    /// While the fair play checks hold the event's prizes, since when.
+    #[serde(default)]
+    pub prize_hold_since: Option<i64>,
 }
 
 impl TournamentRecord {
@@ -364,7 +374,7 @@ impl TournamentRecord {
     pub fn awaiting_prizes(&self) -> bool {
         self.status == TournamentStatus::Completed
             && !self.prizes_distributed
-            && self.prize_pool > 0
+            && (self.prize_pool > 0 || self.usdc_prize_units > 0)
             && self.winner.is_some()
     }
 
@@ -1144,6 +1154,9 @@ impl Default for TournamentRecord {
             usdc_mint: None,
             usdc_sponsor: None,
             usdc_prize_units: 0,
+            checked_games_needed: 0,
+            prize_hold_kept: false,
+            prize_hold_since: None,
         }
     }
 }

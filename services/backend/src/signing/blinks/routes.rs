@@ -167,10 +167,12 @@ async fn register_transaction(
     if let Some(refusal) = refusal {
         return Err(refusal.into());
     }
-    let bans = crate::db::repository::BanRepository::new(state.store.pool());
-    if bans.is_banned(&req.account).await.unwrap_or(false) {
-        return Err(AdmissionRefusal::Banned.into());
-    }
+    crate::signing::routes::tournament::entry_checks(
+        &state.store.pool(),
+        &tournament,
+        &req.account,
+    )
+    .await?;
     let validation = validate_registration(
         id,
         &player,

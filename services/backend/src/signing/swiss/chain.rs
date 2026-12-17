@@ -33,7 +33,15 @@ const BOARD_ALREADY_RECORDED: &str = "Custom(6093)";
 
 /// Brings the on-chain tournament up to the store: record every decided board of
 /// the on-chain round, advance once all are in, and complete after the last round.
-pub async fn reconcile(store: &TournamentStore, cfg: &ChainConfig, t: &TournamentRecord) {
+/// `release` says whether the fair play checks let the event finish on chain
+/// ([`crate::signing::fair_play`]); until then `complete_swiss_tournament`, which opens
+/// the prizes, is kept back.
+pub async fn reconcile(
+    store: &TournamentStore,
+    cfg: &ChainConfig,
+    t: &TournamentRecord,
+    release: bool,
+) {
     let FormatState::Swiss(sd) = &t.state else {
         return;
     };
@@ -46,7 +54,7 @@ pub async fn reconcile(store: &TournamentStore, cfg: &ChainConfig, t: &Tournamen
     };
     let tournament_id = t.tournament_id;
     let max_players = t.max_players;
-    let off_chain_completed = t.status == TournamentStatus::Completed;
+    let off_chain_completed = t.status == TournamentStatus::Completed && release;
     let places: Vec<String> = sd
         .standings
         .iter()

@@ -186,15 +186,32 @@ pub fn spawn_reingest_sweep(state: std::sync::Arc<AppState>) {
 
 async fn sweep_once(state: &AppState, max_attempts: i64) {
     let pool = state.store.pool();
+    // Games past their last attempt are "not checked": they hold the money that depends on
+    // them until an admin decides, and the alert on this gauge says so.
+    match sqlx::query_as::<_, (i64,)>(
+        "SELECT COUNT(*) FROM anticheat_queue q
+         LEFT JOIN anticheat_verdicts v ON v.game_id = q.game_id
+         WHERE v.game_id IS NULL AND q.attempts >= ?",
+    )
+    .bind(max_attempts)
+    .fetch_one(&pool)
+    .await
+    {
+        Ok((n,)) => {
+            worker_metrics::ANTICHEAT_NOT_CHECKED_GAMES.store(n.max(0) as u64, Ordering::Relaxed)
+        }
+        Err(e) => warn!("[anticheat] could not count games that were not checked: {e}"),
+    }
     let rows: Vec<(String,)> = sqlx::query_as(
         "SELECT q.game_id FROM anticheat_queue q
          LEFT JOIN anticheat_verdicts v ON v.game_id = q.game_id
          WHERE v.game_id IS NULL
            AND q.attempts < ?
-           AND q.queued_at < strftime('%s','now') - ?
+           AND q.queued_at < strftime('%s','now') - (? << q.attempts)
          ORDER BY q.queued_at ASC LIMIT ?",
     )
     .bind(max_attempts)
+    // Each failed attempt doubles the wait: 10, 20, then 40 minutes after the game.
     .bind(REINGEST_MIN_AGE_SECS)
     .bind(REINGEST_BATCH)
     .fetch_all(&pool)

@@ -441,7 +441,7 @@
     },
     {
       "id": 15,
-      "title": "Prize Distribution \u2014 Held / Flagged",
+      "title": "Prize Distribution \u2014 Events Held",
       "type": "timeseries",
       "targets": [
         {
@@ -450,7 +450,7 @@
           "refId": "A"
         },
         {
-          "expr": "rate(xfchess_prize_distribution_flagged_total[15m])",
+          "expr": "xfchess_prize_events_held",
           "legendFormat": "flagged places withheld",
           "refId": "B"
         }

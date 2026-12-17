@@ -92,3 +92,41 @@ tests:
     exp_samples:
     - labels: '{job="node",mountpoint="/",fstype="ext4"}'
       value: 0.96
+- name: a game that could not be checked raises an alert
+  interval: 1m
+  input_series:
+  - series: xfchess_anticheat_not_checked_games{job="xfchess-backend",instance="localhost:8090"}
+    values: 1x10
+  alert_rule_test:
+  - eval_time: 6m
+    alertname: AntiCheatGamesNotChecked
+    exp_alerts:
+    - exp_labels:
+        job: xfchess-backend
+        instance: localhost:8090
+        severity: warning
+      exp_annotations:
+        summary: Games could not be checked for fair play
+        description: 1 games failed analysis on every attempt. Any prize that depends
+          on them is held. Check that Stockfish runs (STOCKFISH_PATH), then decide the
+          held events in the admin panel.
+- name: held prizes wait two hours before an alert
+  interval: 1m
+  input_series:
+  - series: xfchess_prize_events_held{job="xfchess-backend",instance="localhost:8090"}
+    values: 1x200
+  alert_rule_test:
+  - eval_time: 60m
+    alertname: PrizesHeldForDecision
+    exp_alerts: []
+  - eval_time: 125m
+    alertname: PrizesHeldForDecision
+    exp_alerts:
+    - exp_labels:
+        job: xfchess-backend
+        instance: localhost:8090
+        severity: info
+      exp_annotations:
+        summary: Tournament prizes are waiting for a decision
+        description: 1 finished events have held prizes. Open Held prizes in the admin
+          panel.

@@ -56,8 +56,17 @@ pub async fn join(
     }
 
     let bans = crate::db::repository::BanRepository::new(app_state.store.pool());
-    if bans.is_banned(&req.pubkey).await.unwrap_or(false) {
-        return Err((StatusCode::FORBIDDEN, "This wallet is banned.".to_string()));
+    // A failed lookup refuses rather than letting a banned wallet into a money game.
+    match bans.is_banned(&req.pubkey).await {
+        Ok(false) => {}
+        Ok(true) => return Err((StatusCode::FORBIDDEN, "This wallet is banned.".to_string())),
+        Err(e) => {
+            tracing::warn!("[matchmaking] ban lookup failed for {}: {e}", req.pubkey);
+            return Err((
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Entry could not be checked right now. Please try again shortly".to_string(),
+            ));
+        }
     }
 
     let cached_elo = state.elo_cache.get_elo(&req.pubkey).await.map_err(|e| {

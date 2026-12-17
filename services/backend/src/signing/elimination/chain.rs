@@ -128,8 +128,15 @@ pub fn initialize_matches(
     Ok(())
 }
 
-/// Brings the on-chain bracket up to the store and records what landed.
-pub async fn reconcile(service: &EliminationService, cfg: &ChainConfig, t: &TournamentRecord) {
+/// Brings the on-chain bracket up to the store and records what landed. The final's
+/// result, which finishes the event on chain and opens its prizes, waits for `release`
+/// from the fair play checks ([`crate::signing::fair_play`]).
+pub async fn reconcile(
+    service: &EliminationService,
+    cfg: &ChainConfig,
+    t: &TournamentRecord,
+    release: bool,
+) {
     let FormatState::Elimination(bracket) = &t.state else {
         return;
     };
@@ -143,7 +150,7 @@ pub async fn reconcile(service: &EliminationService, cfg: &ChainConfig, t: &Tour
     let tournament_id = t.tournament_id;
     let (cfg, bracket) = (cfg.clone(), bracket.clone());
     let progress = match tokio::task::spawn_blocking(move || {
-        mirror_to_chain(&cfg, &program_id, tournament_id, &bracket)
+        mirror_to_chain(&cfg, &program_id, tournament_id, &bracket, release)
     })
     .await
     {
@@ -178,6 +185,7 @@ fn mirror_to_chain(
     program_id: &Pubkey,
     tournament_id: u64,
     bracket: &EliminationState,
+    release: bool,
 ) -> ChainProgress {
     let rpc = match make_rpc(&cfg.rpc_url) {
         Ok(rpc) => rpc,
@@ -190,6 +198,10 @@ fn mirror_to_chain(
     };
     let mut progress = ChainProgress::default();
     for m in bracket.unsynced() {
+        if m.next_match_for_winner.is_none() && !release {
+            // The final: held until every game of the event has a result.
+            break;
+        }
         match sync_match(&rpc, program_id, &cfg.authority, tournament_id, m) {
             Ok(()) => progress.synced.push(m.match_index),
             Err(e) => {

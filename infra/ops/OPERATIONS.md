@@ -54,6 +54,25 @@ powershell -File infra\ops\scripts\deploy.ps1 -Server 178.104.55.19 -Domain xfch
 powershell -File infra\ops\scripts\rollback.ps1 -Server 178.104.55.19
 ```
 
+Every game with money on it is analysed by Stockfish on the server. Without a working
+engine no game gets a result and every tournament prize stays held, so a new server needs:
+
+```sh
+apt-get install -y stockfish
+printf '#!/bin/sh\nexec nice -n 15 /usr/games/stockfish "$@"\n' > /usr/local/bin/xfchess-stockfish
+chmod 755 /usr/local/bin/xfchess-stockfish
+```
+
+and `STOCKFISH_PATH=/usr/local/bin/xfchess-stockfish` with `AC_WORKERS=1` in `/opt/xfchess/.env`.
+The engine then uses one processor at low priority. Above about 32 players per event, move
+the analysis to a second small server.
+
+Tournament prizes are released only once every game has a result. A game the analysis
+could not check, one sent to review or flagged, and one the players ended early hold the
+event until you decide under **Held prizes** in the admin panel. Large events (5 SOL or
+500 USDC and up) also wait 48 hours and need your approval. The alerts
+`AntiCheatGamesNotChecked` and `PrizesHeldForDecision` say when something waits for you.
+
 The anti-cheat rules and thresholds are in the private repository `xfchess-anticheat`.
 Clone it to `~/.xfchess/anticheat`, or pass `-DetectorRepo`. `deploy.ps1` adds its last
 commit to the release in place of the public placeholder, and a production server refuses

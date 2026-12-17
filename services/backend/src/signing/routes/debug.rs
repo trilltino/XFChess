@@ -144,6 +144,39 @@ pub fn parse_min_client_versions(raw: &str) -> std::collections::BTreeMap<String
         .collect()
 }
 
+/// Whether `current` is older than `minimum`. Both are `x.y.z`, optionally with a `v` in
+/// front and a pre-release after `-`, which counts as older than its release. A version
+/// that does not parse is never called too old.
+pub fn version_below(current: &str, minimum: &str) -> bool {
+    fn parse(v: &str) -> Option<((u64, u64, u64), bool)> {
+        let v = v.trim().trim_start_matches('v');
+        let (core, pre) = match v.split_once('-') {
+            Some((core, _)) => (core, true),
+            None => (v, false),
+        };
+        let mut parts = core.split('.').map(|p| p.parse::<u64>().ok());
+        let triple = (parts.next()??, parts.next()??, parts.next()??);
+        parts.next().is_none().then_some((triple, pre))
+    }
+    match (parse(current), parse(minimum)) {
+        (Some((cur, cur_pre)), Some((min, _))) => cur < min || (cur == min && cur_pre),
+        _ => false,
+    }
+}
+
+/// The version this request's app must update to before it may join money play, when
+/// `MIN_CLIENT_VERSIONS` asks more of its platform than it runs. The game sends
+/// `X-Client-Version` and `X-Client-Platform`; a request without them (the website, or an
+/// app too old to send them) is not refused here.
+pub fn update_required(headers: &axum::http::HeaderMap) -> Option<String> {
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    let version = header("x-client-version")?;
+    let platform = header("x-client-platform")?.to_ascii_lowercase();
+    let raw = std::env::var("MIN_CLIENT_VERSIONS").unwrap_or_default();
+    let minimum = parse_min_client_versions(&raw).remove(&platform)?;
+    version_below(version, &minimum).then_some(minimum)
+}
+
 pub async fn client_policy() -> impl IntoResponse {
     let raw = std::env::var("MIN_CLIENT_VERSIONS").unwrap_or_default();
     Json(ClientPolicyResponse {
@@ -480,6 +513,19 @@ async fn check_memory() -> (Option<String>, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn versions_compare_by_number_and_pre_release() {
+        assert!(version_below("0.1.2", "0.2.0"));
+        assert!(version_below("v0.9.9", "0.10.0"));
+        assert!(version_below("0.2.0-beta", "0.2.0"));
+        assert!(!version_below("0.2.0", "0.2.0"));
+        assert!(!version_below("0.2.1", "0.2.0"));
+        assert!(
+            !version_below("garbage", "0.2.0"),
+            "an unparseable version never blocks"
+        );
+    }
 
     #[test]
     fn min_client_versions_keep_only_well_formed_entries() {
