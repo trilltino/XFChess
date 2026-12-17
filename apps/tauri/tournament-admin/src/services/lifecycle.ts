@@ -37,11 +37,12 @@ export function nextStep(t: TournamentDetail, ctx: LifecycleContext = {}): NextS
     if (t.prizes_distributed) {
       return { tone: "done", title: "Finished — prizes paid", detail: "Winners have been paid on-chain." };
     }
+    const held = Boolean(t.results_under_review);
     return {
-      tone: "action",
-      title: "Finished — payout pending",
-      detail: "Prizes are paid automatically after the anti-cheat hold. Large prize pools also need your approval.",
-      action: t.prize_release_approved ? undefined : "approve-release",
+      tone: held ? "action" : "waiting",
+      title: held ? "Finished — results under review" : "Finished — payout pending",
+      detail: "Prizes are paid once every game is checked and clean. Anything else waits for you under Held prizes. Large events (5 SOL or 500 USDC and up) also wait 48 hours and need your approval.",
+      action: held && !t.prize_release_approved ? "approve-release" : undefined,
     };
   }
 

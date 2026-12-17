@@ -276,6 +276,24 @@ export default function CreateTournament({ onTournamentCreated, onCancel, initia
         REQUIRE KYC / CACF CLEARANCE
       </label>
       <div>
+        <label style={labelStyle}>WHO MAY ENTER</label>
+        <select
+          value={(form.checked_games_needed ?? 0) > 0 ? "qualified" : "open"}
+          onChange={e => set("checked_games_needed", e.target.value === "qualified" ? 20 : 0)}
+          style={inputStyle}
+          aria-label="Who may enter"
+        >
+          <option value="open">Open: anyone who is not banned</option>
+          <option value="qualified">Qualified: players with enough checked games</option>
+        </select>
+        {(form.checked_games_needed ?? 0) > 0 && (
+          <input type="number" min={1} value={form.checked_games_needed}
+            onChange={e => set("checked_games_needed", Math.max(1, parseInt(e.target.value, 10) || 1))}
+            style={{ ...inputStyle, marginTop: "0.5rem" }} aria-label="Checked games needed" />
+        )}
+        <Hint>Every game is checked and prizes are held either way. Open events suit the early days: keep their prizes small.</Hint>
+      </div>
+      <div>
         <label style={labelStyle}>JOIN PASSWORD (OPTIONAL — MAKES IT PRIVATE)</label>
         <input type="text" value={form.password ?? ""} onChange={e => set("password", e.target.value || undefined)} placeholder="Leave blank for a public tournament" style={inputStyle} aria-label="Join password" />
         <Hint>Stored only as an argon2 hash.</Hint>

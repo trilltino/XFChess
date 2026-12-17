@@ -28,6 +28,10 @@ export interface TournamentDetail {
   min_players?: number | null;
   prizes_distributed?: boolean;
   prize_release_approved?: boolean;
+  /** Finished, with prizes held by the fair play checks. */
+  results_under_review?: boolean;
+  /** "Who may enter": checked games a wallet needs. 0 is an open event. */
+  checked_games_needed?: number;
   /** A join password exists; the hash itself is never served. */
   is_private?: boolean;
   /** A sponsored USDC prize and whether its sponsor has funded it yet. */

@@ -1,3 +1,4 @@
+import HeldPrizes from "./HeldPrizes";
 import TournamentList from "./TournamentList";
 
 interface TournamentsPageProps {
@@ -18,6 +19,7 @@ export default function TournamentsPage({ onTournamentSelect, onCreate }: Tourna
           + New tournament
         </button>
       </div>
+      <HeldPrizes />
       <TournamentList onTournamentSelect={onTournamentSelect} />
     </div>
   );

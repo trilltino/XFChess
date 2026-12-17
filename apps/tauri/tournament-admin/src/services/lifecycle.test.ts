@@ -30,8 +30,11 @@ describe("nextStep", () => {
 
   it("active events run themselves; completed ones lead to payout", () => {
     expect(nextStep(base({ status: "Active" })).tone).toBe("waiting");
-    expect(nextStep(base({ status: "Completed" })).action).toBe("approve-release");
-    expect(nextStep(base({ status: "Completed", prize_release_approved: true })).action).toBeUndefined();
+    expect(nextStep(base({ status: "Completed" })).action).toBeUndefined();
+    expect(nextStep(base({ status: "Completed", results_under_review: true })).action).toBe("approve-release");
+    expect(
+      nextStep(base({ status: "Completed", results_under_review: true, prize_release_approved: true })).action,
+    ).toBeUndefined();
     expect(nextStep(base({ status: "Completed", prizes_distributed: true })).tone).toBe("done");
     expect(nextStep(base({ status: "Cancelled" })).tone).toBe("done");
   });

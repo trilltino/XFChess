@@ -190,8 +190,19 @@ class ApiClient {
     return this.request<{ ok: boolean }>(`/admin/tournament/${id}/result`, { method: "POST", body: JSON.stringify(result) });
   }
 
-  async approvePrizeRelease(id: number) {
-    return this.request<{ ok: boolean }>(`/admin/tournament/${id}/approve-prize-release`, { method: "POST", body: JSON.stringify({}) });
+  /** "Approve and pay": the event is paid as played. `note` goes to the audit log. */
+  async approvePrizeRelease(id: number, note = "") {
+    return this.request<{ ok: boolean }>(`/admin/tournament/${id}/approve-prize-release`, { method: "POST", body: JSON.stringify({ note }) });
+  }
+
+  /** "Keep holding": the prizes stay held, even once every game is clean, until approved. */
+  async keepPrizeHold(id: number, note = "") {
+    return this.request<{ ok: boolean }>(`/admin/tournament/${id}/keep-holding`, { method: "POST", body: JSON.stringify({ note }) });
+  }
+
+  /** Finished events whose prizes are held, with what holds each one. */
+  async getHeldPrizeEvents() {
+    return this.request<{ events: HeldPrizeEvent[] }>("/admin/tournament/held");
   }
 
   async getTournaments() {
@@ -791,4 +802,42 @@ export interface CreateTournamentRequest {
   usdc_sponsor?: string;
   /** The USDC prize as a decimal amount, such as "500". */
   usdc_prize?: string;
+  /** "Who may enter": checked games a wallet needs. 0 or omitted is an open event. */
+  checked_games_needed?: number;
+}
+
+/** One game's anti-cheat result, as the prize hold sees it. */
+export type GameCheck =
+  | { result: "pending" }
+  | { result: "clean" }
+  | { result: "too_short"; plies: number }
+  | { result: "not_checked"; reason: string }
+  | { result: "review" }
+  | { result: "flag"; wallets: string[] };
+
+export type HoldReason =
+  | { reason: "unchecked"; games: number[] }
+  | { reason: "not_checked"; games: number[] }
+  | { reason: "review"; games: number[] }
+  | { reason: "flagged"; games: number[]; wallets: string[] }
+  | { reason: "ended_early"; games: number[] }
+  | { reason: "report_window"; until: number }
+  | { reason: "needs_approval" }
+  | { reason: "kept_by_admin" }
+  | { reason: "lookup_failed"; error: string };
+
+export interface HeldPrizeEvent {
+  tournament_id: number;
+  name: string;
+  prize_pool: number;
+  usdc_prize_units: number;
+  large: boolean;
+  completed_at: number | null;
+  held_since: number | null;
+  report_window_ends_at: number | null;
+  approved: boolean;
+  kept: boolean;
+  release: boolean;
+  reasons: HoldReason[];
+  games: { game_id: number; check: GameCheck }[];
 }
