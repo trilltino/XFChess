@@ -28,6 +28,9 @@ pub struct TournamentSummary {
     pub round_deadline_at: Option<i64>,
     #[serde(default)]
     pub format: String,
+    /// Finished, and the results are checked before prizes are paid.
+    #[serde(default)]
+    pub results_under_review: bool,
 }
 
 fn default_tournament_source() -> String {

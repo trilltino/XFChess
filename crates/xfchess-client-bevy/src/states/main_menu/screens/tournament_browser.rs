@@ -424,6 +424,10 @@ fn render_card_summary(ui: &mut egui::Ui, t: &TournamentSummary) {
                     ("● Registration", egui::Color32::from_rgb(60, 200, 100))
                 }
                 s if s.contains("active") => ("● Active", egui::Color32::from_rgb(255, 180, 0)),
+                s if s.contains("completed") && t.results_under_review => (
+                    "● Results under review",
+                    egui::Color32::from_rgb(230, 190, 120),
+                ),
                 s if s.contains("completed") => ("● Completed", egui::Color32::from_gray(140)),
                 s if s.contains("cancelled") => {
                     ("✕ Cancelled", egui::Color32::from_rgb(220, 80, 80))
@@ -650,6 +654,9 @@ fn render_card_details(
         let status_text = match t.status.to_lowercase().as_str() {
             s if s.contains("registration") => "  Open for registration",
             s if s.contains("active") => "  In progress",
+            s if s.contains("completed") && t.results_under_review => {
+                "  Finished: results under review before prizes are paid"
+            }
             s if s.contains("completed") => "  Finished",
             s if s.contains("cancelled") => "  Cancelled",
             _ => "  Unknown status",
