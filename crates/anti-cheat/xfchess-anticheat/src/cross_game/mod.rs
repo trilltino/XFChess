@@ -4,6 +4,7 @@ use anyhow::Context as _;
 use serde::{Deserialize, Serialize};
 use sqlx::{SqliteConnection, SqlitePool};
 
+use crate::config::CrossGameTuning;
 use crate::types::{SideAnalysis, Verdict};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -18,8 +19,8 @@ pub struct PlayerStats {
 }
 
 impl PlayerStats {
-    pub fn has_sufficient_history(&self) -> bool {
-        self.last_30_cpls.len() >= 5
+    pub fn has_sufficient_history(&self, tuning: &CrossGameTuning) -> bool {
+        self.last_30_cpls.len() >= tuning.min_history
     }
 
     pub fn rolling_avg_cpl(&self) -> f64 {
@@ -179,6 +180,7 @@ pub(crate) async fn update_stats_on(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Tuning;
     use crate::types::{PlyEval, SignalValues, TimingSource, Verdict};
 
     async fn memory_pool() -> anyhow::Result<SqlitePool> {
@@ -229,7 +231,7 @@ mod tests {
         let pool = memory_pool().await?;
         let stats = load_stats(&pool, "nobody").await?;
         assert_eq!(stats.games_analysed, 0);
-        assert!(!stats.has_sufficient_history());
+        assert!(!stats.has_sufficient_history(&Tuning::default().cross_game));
         Ok(())
     }
 
@@ -254,12 +256,13 @@ mod tests {
         }
 
         let stats = load_stats(&pool, "player1").await?;
-        assert!(stats.has_sufficient_history());
+        let tuning = Tuning::default().cross_game;
+        assert!(stats.has_sufficient_history(&tuning));
 
         // This game: 5 CPL — dramatically better than their own history.
         let z = stats.game_z_score(5.0);
         assert!(
-            z > 2.0,
+            z >= tuning.z_alert,
             "expected a high z-score for an outlier game, got {z}"
         );
 

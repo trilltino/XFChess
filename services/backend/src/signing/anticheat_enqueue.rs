@@ -69,7 +69,12 @@ pub async fn enqueue_game_analysis(state: &AppState, game: FinalizedGame) {
     // Discard claimed think times that cannot fit the server-observed game
     // duration; fall back to server or unavailable timing.
     let reported_at: Vec<Option<i64>> = raw_moves.iter().map(|r| r.7).collect();
-    audit_think_times(&mut rows, &reported_at, &game_id_str);
+    audit_think_times(
+        &mut rows,
+        &reported_at,
+        &game_id_str,
+        queue.config().tuning.timing.think_time_slack,
+    );
 
     let white_elo = fetch_elo(state, &game.white).await;
     let black_elo = fetch_elo(state, &game.black).await;
@@ -107,7 +112,8 @@ pub async fn enqueue_game_analysis(state: &AppState, game: FinalizedGame) {
     // Casual free games use engine analysis only when timing flags them; staked games always do.
     let stakes = game.wager_lamports > 0 || tournament_id.is_some();
     if !stakes {
-        let screen = xfchess_anticheat::features::screen::t0_screen(&record);
+        let screen =
+            xfchess_anticheat::features::screen::t0_screen(&record, &queue.config().tuning);
         if !screen.suspicious {
             worker_metrics::ANTICHEAT_SCREENED_OUT_TOTAL.fetch_add(1, Ordering::Relaxed);
             // Persist the screen result so cross-game queries can see the
@@ -156,9 +162,7 @@ pub async fn enqueue_game_analysis(state: &AppState, game: FinalizedGame) {
     worker_metrics::ANTICHEAT_QUEUE_DEPTH.store(queue.depth() as u64, Ordering::Relaxed);
 }
 
-const BUDGET_SLACK: f64 = 1.25;
-
-fn audit_think_times(rows: &mut [MoveRow], reported_at: &[Option<i64>], game_id: &str) {
+fn audit_think_times(rows: &mut [MoveRow], reported_at: &[Option<i64>], game_id: &str, slack: f64) {
     // Strongest available wall-clock estimate, in ms.
     let move_span_ms = match (rows.first(), rows.last()) {
         (Some(f), Some(l)) => ((l.timestamp - f.timestamp).max(0) * 1000) as u64,
@@ -173,7 +177,7 @@ fn audit_think_times(rows: &mut [MoveRow], reported_at: &[Option<i64>], game_id:
     if wall_ms == 0 {
         return; // No usable clock — leave think times for the resolver to judge.
     }
-    let budget = (wall_ms as f64 * BUDGET_SLACK) as u64;
+    let budget = (wall_ms as f64 * slack) as u64;
 
     // Per-side claimed-think sum. A side can't have thought longer than the
     // whole game; if it claims to have, its telemetry is fabricated.
@@ -204,10 +208,10 @@ const REINGEST_MIN_AGE_SECS: i64 = 10 * 60;
 const REINGEST_BATCH: i64 = 50;
 
 pub fn spawn_reingest_sweep(state: std::sync::Arc<AppState>) {
-    if state.anticheat_queue.is_none() {
+    let Some(queue) = &state.anticheat_queue else {
         return;
-    }
-    let max_attempts = xfchess_anticheat::config::AcConfig::from_env().max_attempts as i64;
+    };
+    let max_attempts = i64::from(queue.config().max_attempts);
     tokio::spawn(async move {
         info!(
             "[anticheat] re-ingest sweep started ({}s interval)",

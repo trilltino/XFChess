@@ -2,12 +2,10 @@ use sqlx::{SqliteConnection, SqlitePool};
 use std::path::Path;
 use tracing::{info, warn};
 
-use crate::config::AcConfig;
+use crate::config::{AcConfig, CrossGameTuning};
 use crate::cross_game;
 use crate::report::{json, txt};
 use crate::types::{AcReport, SideAnalysis, Verdict};
-
-const CROSS_GAME_Z_ALERT: f64 = 2.0;
 
 pub async fn save_report(
     pool: &SqlitePool,
@@ -67,8 +65,8 @@ pub async fn save_report(
     // Compare against each player's own rolling baseline *before* this game
     // gets folded into it below.
     if existing == 0 {
-        log_cross_game_evidence(&mut transaction, &report.white).await?;
-        log_cross_game_evidence(&mut transaction, &report.black).await?;
+        log_cross_game_evidence(&mut transaction, &report.white, &cfg.tuning.cross_game).await?;
+        log_cross_game_evidence(&mut transaction, &report.black, &cfg.tuning.cross_game).await?;
         cross_game::update_stats_on(&mut transaction, &report.white).await?;
         cross_game::update_stats_on(&mut transaction, &report.black).await?;
     }
@@ -80,13 +78,14 @@ pub async fn save_report(
 async fn log_cross_game_evidence(
     connection: &mut SqliteConnection,
     side: &SideAnalysis,
+    tuning: &CrossGameTuning,
 ) -> crate::error::AcResult<()> {
     let stats = cross_game::load_stats_on(connection, &side.pubkey).await?;
-    if !stats.has_sufficient_history() {
+    if !stats.has_sufficient_history(tuning) {
         return Ok(());
     }
     let z = stats.game_z_score(side.signals.avg_cpl);
-    if z >= CROSS_GAME_Z_ALERT {
+    if z >= tuning.z_alert {
         warn!(
             "[anticheat] {} — this game's avg CPL ({:.1}) is {:.1}σ below their own \
              {}-game rolling average ({:.1}); unusually strong relative to their own \
@@ -119,7 +118,7 @@ async fn write_report_files(report: &AcReport, cfg: &AcConfig) -> crate::error::
     let txt_path = base.with_extension("txt");
     let json_path = base.with_extension("json");
 
-    tokio::fs::write(&txt_path, txt::render(report)).await?;
+    tokio::fs::write(&txt_path, txt::render(report, &cfg.tuning)).await?;
     tokio::fs::write(
         &json_path,
         serde_json::to_string_pretty(&json::render(report))?,

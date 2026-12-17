@@ -12,7 +12,7 @@ pub mod types;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use config::AcConfig;
+use config::{AcConfig, Tuning};
 use engine::stockfish::StockfishHandle;
 use error::AcResult;
 use features::{accuracy, blur, complexity, timing};
@@ -46,7 +46,7 @@ pub async fn analyse_game(game: GameRecord, cfg: &AcConfig) -> AcResult<AcReport
         &white_evals,
         &moves_clone,
         0,
-        cfg,
+        &cfg.tuning,
     );
     let black = build_side_analysis(
         &black_ref.pubkey,
@@ -54,7 +54,7 @@ pub async fn analyse_game(game: GameRecord, cfg: &AcConfig) -> AcResult<AcReport
         &black_evals,
         &moves_clone,
         1,
-        cfg,
+        &cfg.tuning,
     );
 
     let elapsed = SystemTime::now()
@@ -106,7 +106,7 @@ fn evaluate_all_plies(
             eval_after_played_move(sf, &mv.fen_after, cfg.analysis_depth, cfg.movetime_ms)?;
         let cpl = cpl_from_evals(pos.top1_cp, played_eval);
         let is_t1 = pos.best_move == mv.move_uci;
-        let cplx = complexity::classify(pos.top1_cp, pos.top2_cp, cfg);
+        let cplx = complexity::classify(pos.top1_cp, pos.top2_cp, &cfg.tuning);
 
         let eval = PlyEval {
             ply: mv.ply,
@@ -157,13 +157,13 @@ fn build_side_analysis(
     evals: &[PlyEval],
     moves: &[types::MoveRecord],
     parity: usize,
-    cfg: &AcConfig,
+    tuning: &Tuning,
 ) -> SideAnalysis {
     let avg_cpl = accuracy::avg_cpl(evals);
     let t1 = accuracy::t1_rate(evals);
-    let cpl_signal = accuracy::cpl_signal(elo, evals);
-    let timing_source = timing::source_for(moves, parity);
-    let timing = timing::timing_anomaly(evals, moves, timing_source, cfg);
+    let cpl_signal = accuracy::cpl_signal(elo, evals, &tuning.elo_baseline);
+    let timing_source = timing::source_for(moves, parity, &tuning.timing);
+    let timing = timing::timing_anomaly(evals, moves, timing_source, &tuning.timing);
     let complex_count = accuracy::complex_ply_count(evals);
     let blur_rate = blur::blur_rate(moves, parity);
 
@@ -177,10 +177,10 @@ fn build_side_analysis(
         timing_source,
     };
 
-    let (score, verdict) = if complex_count < cfg.min_complex_plies {
+    let (score, verdict) = if complex_count < tuning.min_complex_plies {
         (0.0, types::Verdict::Clean)
     } else {
-        scoring::score(&signals, cfg)
+        scoring::score(&signals, tuning)
     };
 
     SideAnalysis {

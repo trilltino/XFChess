@@ -1,10 +1,7 @@
-use crate::config::AcConfig;
+use crate::config::TimingTuning;
 use crate::types::{Complexity, MoveRecord, PlyEval, TimingSource};
 
-const CLIENT_COVERAGE_MIN: f64 = 0.8;
-const MIN_PLAUSIBLE_MS_PER_PLY: u64 = 500;
-
-pub fn source_for(moves: &[MoveRecord], parity: usize) -> TimingSource {
+pub fn source_for(moves: &[MoveRecord], parity: usize, tuning: &TimingTuning) -> TimingSource {
     let side: Vec<&MoveRecord> = moves
         .iter()
         .enumerate()
@@ -15,22 +12,23 @@ pub fn source_for(moves: &[MoveRecord], parity: usize) -> TimingSource {
         return TimingSource::None;
     }
     let with_think = side.iter().filter(|m| m.think_ms.is_some()).count();
-    if with_think as f64 / side.len() as f64 >= CLIENT_COVERAGE_MIN {
+    if with_think as f64 / side.len() as f64 >= tuning.client_coverage_min {
         return TimingSource::Client;
     }
-    if server_timing_plausible(moves) {
+    if server_timing_plausible(moves, tuning) {
         return TimingSource::Server;
     }
     TimingSource::None
 }
 
-pub fn server_timing_plausible(moves: &[MoveRecord]) -> bool {
+pub fn server_timing_plausible(moves: &[MoveRecord], tuning: &TimingTuning) -> bool {
     if moves.len() < 2 {
         return false;
     }
     let first = moves.first().map(|m| m.signed_at_ms).unwrap_or(0);
     let last = moves.last().map(|m| m.signed_at_ms).unwrap_or(0);
-    last.saturating_sub(first) >= moves.len() as u64 * MIN_PLAUSIBLE_MS_PER_PLY
+    last.saturating_sub(first)
+        >= (moves.len() as u64).saturating_mul(tuning.min_plausible_ms_per_ply)
 }
 
 pub fn effective_latency(m: &MoveRecord, source: TimingSource) -> u32 {
@@ -45,7 +43,7 @@ pub fn timing_anomaly(
     plies: &[PlyEval],
     moves: &[MoveRecord],
     source: TimingSource,
-    cfg: &AcConfig,
+    tuning: &TimingTuning,
 ) -> f64 {
     // No trustworthy timing for this side — disable the signal entirely
     // rather than feed it garbage (batch-collapsed or absent data).
@@ -69,11 +67,10 @@ pub fn timing_anomaly(
             .unwrap_or(u32::MAX);
 
         // Without per-ply clocks, fast endgame moves are only a proxy for time trouble.
-        let endgame_leniency = eval.ply > 60;
-        let effective_threshold = if endgame_leniency {
-            cfg.timing_fast_threshold_ms / 2
+        let effective_threshold = if eval.ply > tuning.endgame_ply {
+            tuning.endgame_fast_threshold_ms
         } else {
-            cfg.timing_fast_threshold_ms
+            tuning.fast_threshold_ms
         };
 
         complex_count += 1;
@@ -92,8 +89,12 @@ pub fn timing_anomaly(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::AcConfig;
+    use crate::config::Tuning;
     use crate::types::{Complexity, MoveRecord, PlyEval};
+
+    fn cfg() -> TimingTuning {
+        Tuning::default().timing
+    }
 
     fn eval(ply: u32, complexity: Complexity, latency_ms: u32) -> PlyEval {
         PlyEval {
@@ -134,7 +135,7 @@ mod tests {
 
     #[test]
     fn all_fast_complex_is_suspicious() {
-        let cfg = AcConfig::default();
+        let cfg = cfg();
         let plies = vec![
             eval(4, Complexity::Complex, 300),
             eval(6, Complexity::Complex, 400),
@@ -147,7 +148,7 @@ mod tests {
 
     #[test]
     fn all_slow_complex_is_clean() {
-        let cfg = AcConfig::default();
+        let cfg = cfg();
         let plies = vec![
             eval(4, Complexity::Complex, 5_000),
             eval(6, Complexity::Complex, 8_000),
@@ -159,7 +160,7 @@ mod tests {
 
     #[test]
     fn forced_plies_ignored() {
-        let cfg = AcConfig::default();
+        let cfg = cfg();
         let plies = vec![
             eval(2, Complexity::Forced, 100),
             eval(4, Complexity::Forced, 100),
@@ -170,7 +171,7 @@ mod tests {
 
     #[test]
     fn none_source_disables_signal() {
-        let cfg = AcConfig::default();
+        let cfg = cfg();
         // Fast moves that would read as 1.0 under Server are silenced by None.
         let plies = vec![eval(4, Complexity::Complex, 100)];
         let moves = vec![mv(4, 100)];
@@ -190,8 +191,8 @@ mod tests {
                 m
             })
             .collect();
-        assert!(!server_timing_plausible(&moves));
-        assert_eq!(source_for(&moves, 0), TimingSource::None);
+        assert!(!server_timing_plausible(&moves, &cfg()));
+        assert_eq!(source_for(&moves, 0, &cfg()), TimingSource::None);
     }
 
     #[test]
@@ -204,8 +205,8 @@ mod tests {
                 m
             })
             .collect();
-        assert!(server_timing_plausible(&moves));
-        assert_eq!(source_for(&moves, 0), TimingSource::Server);
+        assert!(server_timing_plausible(&moves, &cfg()));
+        assert_eq!(source_for(&moves, 0, &cfg()), TimingSource::Server);
     }
 
     #[test]
@@ -223,9 +224,9 @@ mod tests {
                 }
             })
             .collect();
-        assert_eq!(source_for(&moves, 0), TimingSource::Client);
+        assert_eq!(source_for(&moves, 0, &cfg()), TimingSource::Client);
         // Black has no think times and the wall clock is collapsed → None.
-        assert_eq!(source_for(&moves, 1), TimingSource::None);
+        assert_eq!(source_for(&moves, 1, &cfg()), TimingSource::None);
     }
 
     #[test]

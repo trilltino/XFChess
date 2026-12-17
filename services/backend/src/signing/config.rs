@@ -126,6 +126,7 @@ impl SigningConfig {
         ];
         // Without a usable admin account nobody can sign in to the admin panel or the CLIs.
         let admin_problem = crate::infrastructure::admin_session::configuration_problem();
+        let anticheat_problem = xfchess_anticheat::config::configuration_problem();
 
         let mut problems: Vec<&str> = checks
             .into_iter()
@@ -137,6 +138,9 @@ impl SigningConfig {
                 .push("FEE_PAYER_KEYS empty — backend cannot pay transaction fees in production");
         }
         if let Some(problem) = &admin_problem {
+            problems.push(problem);
+        }
+        if let Some(problem) = &anticheat_problem {
             problems.push(problem);
         }
         if prod && self.vps_authority_key.is_none() {
@@ -247,10 +251,55 @@ mod tests {
         let _env = crate::test_env::lock().await;
         std::env::set_var("APP_ENV", "production");
         set_admin_users()?;
+        let tuning = private_tuning_file("valid", |tuning| tuning.flag_threshold = 0.9)?;
+        std::env::set_var("AC_TUNING_FILE", &tuning);
         let result = base_config().validate();
         std::env::remove_var("APP_ENV");
         std::env::remove_var("ADMIN_USERS");
+        std::env::remove_var("AC_TUNING_FILE");
+        std::fs::remove_file(tuning)?;
         assert!(result.is_ok(), "{result:?}");
+        Ok(())
+    }
+
+    /// A tuning file for the test called `name`: the public example, changed by `edit`.
+    fn private_tuning_file(
+        name: &str,
+        edit: impl FnOnce(&mut xfchess_anticheat::config::Tuning),
+    ) -> anyhow::Result<std::path::PathBuf> {
+        let mut tuning = xfchess_anticheat::config::Tuning::default();
+        edit(&mut tuning);
+        let file = format!("xfchess-tuning-{name}-{}.json", std::process::id());
+        let path = std::env::temp_dir().join(file);
+        std::fs::write(&path, serde_json::to_string(&tuning)?)?;
+        Ok(path)
+    }
+
+    #[tokio::test]
+    async fn missing_or_unusable_anticheat_tuning_is_fatal_in_production() -> anyhow::Result<()> {
+        let _env = crate::test_env::lock().await;
+        std::env::set_var("APP_ENV", "production");
+        set_admin_users()?;
+        std::env::remove_var("AC_TUNING_FILE");
+        let mut results = vec![base_config().validate()];
+        let example = private_tuning_file("example", |_| {})?;
+        let invalid = private_tuning_file("invalid", |tuning| tuning.flag_threshold = 2.0)?;
+        let absent = example.with_extension("absent");
+        for path in [&example, &invalid, &absent] {
+            std::env::set_var("AC_TUNING_FILE", path);
+            results.push(base_config().validate());
+        }
+        std::env::remove_var("APP_ENV");
+        std::env::remove_var("ADMIN_USERS");
+        std::env::remove_var("AC_TUNING_FILE");
+        std::fs::remove_file(example)?;
+        std::fs::remove_file(invalid)?;
+        for result in results {
+            let err = result
+                .err()
+                .context("a missing or unusable AC_TUNING_FILE must be fatal in production")?;
+            assert!(err.contains("AC_TUNING_FILE"), "{err}");
+        }
         Ok(())
     }
 

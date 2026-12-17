@@ -33,6 +33,8 @@ these once per server:
    Set real keys and match every chain endpoint, program and mint to one network.
    The template uses devnet; `APP_ENV=production` controls application security.
    Keep the file root-owned and mode 600; systemd passes its environment to `xfchess`.
+   Copy the private anti-cheat values to `/opt/xfchess/anticheat-tuning.json`, owned by
+   `root:xfchess` with mode 640, because the backend reads that file itself.
 3. For a new server, install `nginx/{routes,proxy}.conf` as
    `/etc/nginx/snippets/xfchess-{routes,proxy}.conf`, install
    `xfchess_rate_limit.conf` under `/etc/nginx/conf.d/`, and enable

@@ -27,9 +27,9 @@ pub fn t1_rate(plies: &[PlyEval]) -> f64 {
     top as f64 / count as f64
 }
 
-pub fn cpl_signal(elo: u32, plies: &[PlyEval]) -> f64 {
+pub fn cpl_signal(elo: u32, plies: &[PlyEval], elo_baseline: &[(u32, f64, f64)]) -> f64 {
     let observed = avg_cpl(plies);
-    cpl_vs_elo_signal(elo, observed)
+    cpl_vs_elo_signal(elo, observed, elo_baseline)
 }
 
 pub fn complex_ply_count(plies: &[PlyEval]) -> u32 {

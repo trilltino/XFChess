@@ -117,6 +117,8 @@ apps/android/.gradle/
 apps/android/local.properties
 
 xfchess-anticheat-crate-*.md
+# The real thresholds; only the .example.json belongs here.
+anticheat-tuning.json
 
 # Local per-package build dir used to avoid lock contention with rust-analyzer
 /target-backend/

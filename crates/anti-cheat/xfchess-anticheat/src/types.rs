@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::config::Tuning;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GameRecord {
     pub game_id: String,
@@ -99,10 +101,10 @@ pub enum Verdict {
 }
 
 impl Verdict {
-    pub fn from_score(score: f64) -> Self {
-        if score >= 0.80 {
+    pub fn from_score(score: f64, tuning: &Tuning) -> Self {
+        if score >= tuning.flag_threshold {
             Verdict::Flag
-        } else if score >= 0.60 {
+        } else if score >= tuning.review_threshold {
             Verdict::Review
         } else {
             Verdict::Clean

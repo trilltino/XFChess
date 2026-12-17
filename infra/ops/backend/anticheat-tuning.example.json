@@ -1,0 +1,45 @@
+{
+  "forced_delta_cp": 10,
+  "complex_delta_cp": 40,
+  "min_complex_plies": 10,
+  "review_threshold": 0.5,
+  "flag_threshold": 0.75,
+  "weight_timing": 0.3,
+  "weight_cpl_vs_elo": 0.3,
+  "weight_t1_rate": 0.4,
+  "weight_blur": 0.2,
+  "timing": {
+    "fast_threshold_ms": 1000,
+    "endgame_ply": 80,
+    "endgame_fast_threshold_ms": 500,
+    "client_coverage_min": 0.9,
+    "min_plausible_ms_per_ply": 250,
+    "think_time_slack": 1.5
+  },
+  "screen": {
+    "min_samples": 10,
+    "book_plies_per_side": 5,
+    "suspicious_score": 0.5,
+    "flat_min_mean_ms": 5000.0,
+    "flat_strong_cv": 0.2,
+    "flat_strong_score": 0.6,
+    "flat_weak_cv": 0.4,
+    "flat_weak_score": 0.3,
+    "snap_move_ms": 1000,
+    "no_snap_score": 0.2,
+    "blur_high_rate": 0.8,
+    "blur_high_score": 0.6,
+    "blur_medium_rate": 0.5,
+    "blur_medium_score": 0.3
+  },
+  "cross_game": {
+    "min_history": 4,
+    "z_alert": 3.0
+  },
+  "elo_baseline": [
+    [600, 300.0, 90.0],
+    [1200, 120.0, 36.0],
+    [1800, 40.0, 12.0],
+    [2400, 10.0, 3.0]
+  ]
+}

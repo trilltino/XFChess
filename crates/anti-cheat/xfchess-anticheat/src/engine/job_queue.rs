@@ -16,6 +16,7 @@ pub struct AnalysisJob {
 #[derive(Clone)]
 pub struct AnalysisQueue {
     tx: mpsc::Sender<AnalysisJob>,
+    cfg: Arc<AcConfig>,
 }
 
 impl AnalysisQueue {
@@ -25,6 +26,11 @@ impl AnalysisQueue {
             .try_send(AnalysisJob { game })
             .map_err(|_| crate::error::AcError::QueueFull)?;
         Ok(job_id)
+    }
+
+    /// The settings the workers use, so callers judge games by the same numbers.
+    pub fn config(&self) -> &AcConfig {
+        &self.cfg
     }
 
     pub fn depth(&self) -> usize {
@@ -100,7 +106,7 @@ pub fn spawn_workers(cfg: Arc<AcConfig>, pool: sqlx::SqlitePool) -> AcResult<Ana
         });
     }
 
-    Ok(AnalysisQueue { tx })
+    Ok(AnalysisQueue { tx, cfg })
 }
 
 pub(crate) async fn save_and_complete(

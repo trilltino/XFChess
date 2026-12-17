@@ -1,10 +1,5 @@
+use crate::config::Tuning;
 use crate::types::GameRecord;
-
-const MIN_SAMPLES: usize = 12;
-const BOOK_PLIES_PER_SIDE: usize = 4;
-const FLAT_MIN_MEAN_MS: f64 = 3_000.0;
-const SNAP_MOVE_MS: u32 = 1_500;
-const SUSPICIOUS_SCORE: f64 = 0.5;
 
 #[derive(Debug, Clone, Copy)]
 pub struct ScreenResult {
@@ -13,34 +8,37 @@ pub struct ScreenResult {
     pub suspicious: bool,
 }
 
-pub fn t0_screen(game: &GameRecord) -> ScreenResult {
-    let white_score = side_score(game, 0);
-    let black_score = side_score(game, 1);
+pub fn t0_screen(game: &GameRecord, tuning: &Tuning) -> ScreenResult {
+    let white_score = side_score(game, 0, tuning);
+    let black_score = side_score(game, 1, tuning);
+    let limit = tuning.screen.suspicious_score;
     ScreenResult {
         white_score,
         black_score,
-        suspicious: white_score >= SUSPICIOUS_SCORE || black_score >= SUSPICIOUS_SCORE,
+        suspicious: white_score >= limit || black_score >= limit,
     }
 }
 
-fn side_score(game: &GameRecord, parity: usize) -> f64 {
+fn side_score(game: &GameRecord, parity: usize, tuning: &Tuning) -> f64 {
     use crate::features::timing::{effective_latency, source_for};
+
+    let screen = &tuning.screen;
 
     let mut score: f64 = 0.0;
 
     // Collapsed batches lack per-move timing; return None rather than infer instant moves.
-    let source = source_for(&game.moves, parity);
+    let source = source_for(&game.moves, parity, &tuning.timing);
     if source != crate::types::TimingSource::None {
         let latencies: Vec<f64> = game
             .moves
             .iter()
             .enumerate()
             .filter(|(i, _)| i % 2 == parity)
-            .skip(BOOK_PLIES_PER_SIDE)
+            .skip(screen.book_plies_per_side)
             .map(|(_, m)| effective_latency(m, source) as f64)
             .collect();
 
-        if latencies.len() >= MIN_SAMPLES {
+        if latencies.len() >= screen.min_samples {
             let n = latencies.len() as f64;
             let mean = latencies.iter().sum::<f64>() / n;
             if mean > 0.0 {
@@ -48,11 +46,11 @@ fn side_score(game: &GameRecord, parity: usize) -> f64 {
                 let cv = variance.sqrt() / mean;
 
                 // Low timing variation over a slow game triggers the metronome heuristic.
-                if mean >= FLAT_MIN_MEAN_MS {
-                    if cv < 0.35 {
-                        score += 0.7;
-                    } else if cv < 0.5 {
-                        score += 0.4;
+                if mean >= screen.flat_min_mean_ms {
+                    if cv < screen.flat_strong_cv {
+                        score += screen.flat_strong_score;
+                    } else if cv < screen.flat_weak_cv {
+                        score += screen.flat_weak_score;
                     }
                 }
 
@@ -60,10 +58,10 @@ fn side_score(game: &GameRecord, parity: usize) -> f64 {
                 // and forced replies; an engine relay round-trips every move.
                 let snaps = latencies
                     .iter()
-                    .filter(|l| **l < SNAP_MOVE_MS as f64)
+                    .filter(|l| **l < f64::from(screen.snap_move_ms))
                     .count();
                 if snaps == 0 {
-                    score += 0.3;
+                    score += screen.no_snap_score;
                 }
             }
         }
@@ -71,10 +69,10 @@ fn side_score(game: &GameRecord, parity: usize) -> f64 {
 
     // Frequent client-reported blur triggers full analysis regardless of timing source.
     let blur = crate::features::blur::blur_rate(&game.moves, parity);
-    if blur >= 0.7 {
-        score += 0.5;
-    } else if blur >= 0.4 {
-        score += 0.25;
+    if blur >= screen.blur_high_rate {
+        score += screen.blur_high_score;
+    } else if blur >= screen.blur_medium_rate {
+        score += screen.blur_medium_score;
     }
 
     score.min(1.0)
@@ -84,6 +82,10 @@ fn side_score(game: &GameRecord, parity: usize) -> f64 {
 mod tests {
     use super::*;
     use crate::types::{GameContext, GameRecord, GameResult, MoveRecord, PlayerRef, TimeControl};
+
+    fn limit() -> f64 {
+        Tuning::default().screen.suspicious_score
+    }
 
     fn game(plies: usize, white_ms: &[u32], black_ms: &[u32]) -> GameRecord {
         let mut clock: u64 = 1_700_000_000_000;
@@ -136,9 +138,9 @@ mod tests {
             &[7_900, 8_000, 8_100],
             &[500, 3_000, 12_000, 25_000, 1_000],
         );
-        let r = t0_screen(&g);
-        assert!(r.white_score >= SUSPICIOUS_SCORE, "white {}", r.white_score);
-        assert!(r.black_score < SUSPICIOUS_SCORE, "black {}", r.black_score);
+        let r = t0_screen(&g, &Tuning::default());
+        assert!(r.white_score >= limit(), "white {}", r.white_score);
+        assert!(r.black_score < limit(), "black {}", r.black_score);
         assert!(r.suspicious);
     }
 
@@ -146,7 +148,7 @@ mod tests {
     fn human_variance_is_clean() {
         let human = &[800, 2_500, 15_000, 4_000, 600, 30_000, 9_000, 1_200];
         let g = game(60, human, human);
-        let r = t0_screen(&g);
+        let r = t0_screen(&g, &Tuning::default());
         assert!(
             !r.suspicious,
             "white {} black {}",
@@ -157,7 +159,7 @@ mod tests {
     #[test]
     fn short_games_abstain() {
         let g = game(16, &[8_000], &[8_000]);
-        let r = t0_screen(&g);
+        let r = t0_screen(&g, &Tuning::default());
         assert_eq!(r.white_score, 0.0);
         assert!(!r.suspicious);
     }
@@ -166,7 +168,7 @@ mod tests {
     fn fast_uniform_bullet_is_not_flagged() {
         // Uniformly fast play is normal blitz behavior, not metronoming.
         let g = game(60, &[900, 1_000, 1_100], &[900, 1_000, 1_100]);
-        let r = t0_screen(&g);
+        let r = t0_screen(&g, &Tuning::default());
         assert!(
             !r.suspicious,
             "white {} black {}",
@@ -184,8 +186,8 @@ mod tests {
                 m.blurred = true;
             }
         }
-        let r = t0_screen(&g);
-        assert!(r.white_score >= SUSPICIOUS_SCORE, "white {}", r.white_score);
+        let r = t0_screen(&g, &Tuning::default());
+        assert!(r.white_score >= limit(), "white {}", r.white_score);
         assert!(r.suspicious);
     }
 
@@ -197,7 +199,7 @@ mod tests {
         for (i, m) in g.moves.iter_mut().enumerate() {
             m.signed_at_ms = base + i as u64 * 5; // ~5ms apart: implausible
         }
-        let r = t0_screen(&g);
+        let r = t0_screen(&g, &Tuning::default());
         assert!(
             !r.suspicious,
             "white {} black {}",
@@ -217,8 +219,8 @@ mod tests {
                 m.think_ms = Some(8_000); // white: metronome think times
             }
         }
-        let r = t0_screen(&g);
-        assert!(r.white_score >= SUSPICIOUS_SCORE, "white {}", r.white_score);
+        let r = t0_screen(&g, &Tuning::default());
+        assert!(r.white_score >= limit(), "white {}", r.white_score);
         assert_eq!(r.black_score, 0.0, "black has no trusted timing");
     }
 }

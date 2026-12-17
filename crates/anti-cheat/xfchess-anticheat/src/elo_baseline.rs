@@ -1,60 +1,28 @@
-const TABLE: &[(u32, f64, f64)] = &[
-    (600, 280.0, 84.0),
-    (700, 240.0, 72.0),
-    (800, 200.0, 60.0),
-    (900, 168.0, 50.0),
-    (1000, 140.0, 42.0),
-    (1100, 115.0, 34.0),
-    (1200, 95.0, 28.0),
-    (1300, 78.0, 23.0),
-    (1400, 65.0, 19.0),
-    (1500, 54.0, 16.0),
-    (1600, 44.0, 13.0),
-    (1700, 36.0, 11.0),
-    (1800, 30.0, 9.0),
-    (1900, 24.0, 7.2),
-    (2000, 20.0, 6.0),
-    (2100, 16.0, 4.8),
-    (2200, 13.0, 3.9),
-    (2300, 10.5, 3.2),
-    (2400, 8.5, 2.6),
-    (2500, 7.0, 2.1),
-    (2600, 5.8, 1.7),
-    (2700, 4.8, 1.4),
-    (2800, 4.0, 1.2),
-];
-
-pub fn expected_cpl(elo: u32) -> (f64, f64) {
-    let elo_f = elo as f64;
-
-    // Below the lowest entry
-    if elo_f <= TABLE[0].0 as f64 {
-        return (TABLE[0].1, TABLE[0].2);
+/// Expected average centipawn loss and its standard deviation for a rating, between the
+/// two nearest rows of `table` (`Tuning::elo_baseline`, sorted by Elo).
+pub fn expected_cpl(elo: u32, table: &[(u32, f64, f64)]) -> (f64, f64) {
+    let (Some(first), Some(last)) = (table.first(), table.last()) else {
+        return (0.0, 0.0);
+    };
+    if elo <= first.0 {
+        return (first.1, first.2);
     }
-    // Above the highest entry
-    let last = TABLE[TABLE.len() - 1];
-    if elo_f >= last.0 as f64 {
-        return (last.1, last.2);
-    }
-
-    // Linear interpolation
-    for window in TABLE.windows(2) {
+    for window in table.windows(2) {
         let (lo_elo, lo_cpl, lo_sig) = window[0];
         let (hi_elo, hi_cpl, hi_sig) = window[1];
-        if elo_f >= lo_elo as f64 && elo_f < hi_elo as f64 {
-            let t = (elo_f - lo_elo as f64) / (hi_elo as f64 - lo_elo as f64);
+        if elo >= lo_elo && elo < hi_elo {
+            let t = f64::from(elo - lo_elo) / f64::from(hi_elo - lo_elo);
             return (
                 lo_cpl + t * (hi_cpl - lo_cpl),
                 lo_sig + t * (hi_sig - lo_sig),
             );
         }
     }
-
-    (TABLE[0].1, TABLE[0].2)
+    (last.1, last.2)
 }
 
-pub fn cpl_vs_elo_signal(elo: u32, observed_cpl: f64) -> f64 {
-    let (expected, sigma) = expected_cpl(elo);
+pub fn cpl_vs_elo_signal(elo: u32, observed_cpl: f64, table: &[(u32, f64, f64)]) -> f64 {
+    let (expected, sigma) = expected_cpl(elo, table);
     if sigma <= 0.0 {
         return 0.0;
     }
@@ -71,32 +39,31 @@ fn sigmoid(x: f64) -> f64 {
 mod tests {
     use super::*;
 
+    const TABLE: &[(u32, f64, f64)] = &[(1_000, 100.0, 20.0), (2_000, 20.0, 4.0)];
+
     #[test]
-    fn expected_cpl_1500() {
-        let (cpl, sigma) = expected_cpl(1500);
-        assert!((cpl - 54.0).abs() < 1.0);
-        assert!(sigma > 0.0);
+    fn interpolates_between_rows_and_clamps_outside_them() {
+        assert_eq!(expected_cpl(1_000, TABLE), (100.0, 20.0));
+        assert_eq!(expected_cpl(1_500, TABLE), (60.0, 12.0));
+        assert_eq!(expected_cpl(400, TABLE), (100.0, 20.0));
+        assert_eq!(expected_cpl(2_000, TABLE), (20.0, 4.0));
+        assert_eq!(expected_cpl(3_000, TABLE), (20.0, 4.0));
     }
 
     #[test]
-    fn expected_cpl_interpolates() {
-        let (cpl_1500, _) = expected_cpl(1500);
-        let (cpl_1600, _) = expected_cpl(1600);
-        let (cpl_1550, _) = expected_cpl(1550);
-        assert!(cpl_1550 > cpl_1600 && cpl_1550 < cpl_1500);
-    }
-
-    #[test]
-    fn cpl_vs_elo_high_when_unusually_good() {
-        // 1500 ELO player averaging 5 CPL is extremely suspicious
-        let signal = cpl_vs_elo_signal(1500, 5.0);
+    fn signal_is_high_when_unusually_good() {
+        let signal = cpl_vs_elo_signal(1_500, 5.0, TABLE);
         assert!(signal > 0.9, "signal={signal}");
     }
 
     #[test]
-    fn cpl_vs_elo_low_when_expected() {
-        // 1500 ELO player averaging 54 CPL is normal
-        let signal = cpl_vs_elo_signal(1500, 54.0);
-        assert!(signal < 0.55, "signal={signal}");
+    fn signal_is_neutral_when_expected() {
+        let signal = cpl_vs_elo_signal(1_500, 60.0, TABLE);
+        assert!((signal - 0.5).abs() < 0.01, "signal={signal}");
+    }
+
+    #[test]
+    fn empty_table_gives_no_signal() {
+        assert_eq!(cpl_vs_elo_signal(1_500, 5.0, &[]), 0.0);
     }
 }
