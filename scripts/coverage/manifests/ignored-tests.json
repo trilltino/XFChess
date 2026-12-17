@@ -114,10 +114,10 @@
   },
   {
     "id": "programs/xfchess-game/tests/tournament_registration_e2e_tests.rs::register_player_deposits_entry_fee_and_adds_to_shard",
-    "reason": "needs keys/vps_authority.json (devnet-only, gitignored) â€” see docs/development/verification.md",
+    "reason": "needs vps_authority.json in the keys folder (XFCHESS_KEYS_DIR, default ~/.xfchess/keys); devnet-only",
     "owner": "contract maintainers",
     "disposition": "nightly-live",
-    "prerequisites": "needs keys/vps_authority.json (devnet-only, gitignored) â€” see docs/development/verification.md"
+    "prerequisites": "needs vps_authority.json in the keys folder (XFCHESS_KEYS_DIR, default ~/.xfchess/keys); devnet-only"
   },
   {
     "id": "services/backend/tests/e2e_rpc_live.rs::admin_creates_tournament_and_game_client_can_see_it",

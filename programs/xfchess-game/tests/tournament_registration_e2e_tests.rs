@@ -86,18 +86,26 @@ fn register_player_ix(tournament_id: u64, player: &Pubkey, host_treasury: &Pubke
     }
 }
 
+/// The operator's keypair folder: `XFCHESS_KEYS_DIR`, else `~/.xfchess/keys`.
 fn vps_authority_keypair() -> Option<Keypair> {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../keys/vps_authority.json");
-    read_keypair_file(path).ok()
+    let dir = std::env::var_os("XFCHESS_KEYS_DIR")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .or_else(|| std::env::var_os("HOME"))
+                .map(|home| std::path::PathBuf::from(home).join(".xfchess").join("keys"))
+        })?;
+    read_keypair_file(dir.join("vps_authority.json")).ok()
 }
 
 // Ignored test requires the real VPS authority key; provision it before
 // running cargo test -- --ignored.
 #[tokio::test]
-#[ignore = "needs keys/vps_authority.json (devnet-only, gitignored) â€” see docs/development/verification.md"]
+#[ignore = "needs vps_authority.json in the keys folder (XFCHESS_KEYS_DIR, default ~/.xfchess/keys); devnet-only"]
 async fn register_player_deposits_entry_fee_and_adds_to_shard() -> anyhow::Result<()> {
-    let authority = vps_authority_keypair()
-        .context("explicit authority integration test requires keys/vps_authority.json")?;
+    let authority = vps_authority_keypair().context(
+        "explicit authority integration test requires vps_authority.json in the keys folder",
+    )?;
     let ctx = common::start(vec![]).await;
 
     // Fund the authority (it pays for every account it creates below).

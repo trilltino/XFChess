@@ -6,15 +6,14 @@ use solana_sdk::{
 };
 use solana_system_interface::instruction as system_instruction;
 use std::fs;
-use std::path::Path;
 use xfchess_client_compat::prelude::*;
 
 use crate::chain::{
-    CHILDREN_KEYPAIR_PATH, CHILD_FUNDING_AMOUNT, MASTER_KEYPAIR_PATH, MASTER_MIN_BALANCE,
+    keys_dir, CHILDREN_KEYPAIR_FILE, CHILD_FUNDING_AMOUNT, MASTER_KEYPAIR_FILE, MASTER_MIN_BALANCE,
 };
 
 pub fn load_or_generate_master_keypair() -> anyhow::Result<Keypair> {
-    let path = Path::new(MASTER_KEYPAIR_PATH);
+    let path = &keys_dir().join(MASTER_KEYPAIR_FILE);
 
     if path.exists() {
         let data = fs::read_to_string(path)?;
@@ -39,10 +38,10 @@ pub fn load_or_generate_master_keypair() -> anyhow::Result<Keypair> {
     Ok(keypair)
 }
 
-const TOURNAMENT_AUTHORITY_KEYPAIR_PATH: &str = "keys/vps_authority.json";
+const TOURNAMENT_AUTHORITY_KEYPAIR_FILE: &str = "vps_authority.json";
 
 pub fn load_tournament_authority_keypair() -> anyhow::Result<Keypair> {
-    let path = Path::new(TOURNAMENT_AUTHORITY_KEYPAIR_PATH);
+    let path = &keys_dir().join(TOURNAMENT_AUTHORITY_KEYPAIR_FILE);
     let data = fs::read_to_string(path).map_err(|e| {
         anyhow::anyhow!(
             "failed to read tournament authority keypair at {}: {e} — this must be the \
@@ -59,10 +58,10 @@ pub fn load_tournament_authority_keypair() -> anyhow::Result<Keypair> {
     Ok(keypair)
 }
 
-const DISPUTE_AUTHORITY_KEYPAIR_PATH: &str = "keys/dispute_authority.json";
+const DISPUTE_AUTHORITY_KEYPAIR_FILE: &str = "dispute_authority.json";
 
 pub fn load_dispute_authority_keypair() -> anyhow::Result<Keypair> {
-    let path = Path::new(DISPUTE_AUTHORITY_KEYPAIR_PATH);
+    let path = &keys_dir().join(DISPUTE_AUTHORITY_KEYPAIR_FILE);
     let data = fs::read_to_string(path).map_err(|e| {
         anyhow::anyhow!(
             "failed to read dispute authority keypair at {}: {e} - this must be the \
@@ -77,7 +76,7 @@ pub fn load_dispute_authority_keypair() -> anyhow::Result<Keypair> {
 }
 
 pub fn generate_child_keypairs(count: usize) -> Vec<Keypair> {
-    let path = Path::new(CHILDREN_KEYPAIR_PATH);
+    let path = &keys_dir().join(CHILDREN_KEYPAIR_FILE);
 
     if path.exists() {
         if let Ok(data) = fs::read_to_string(path) {

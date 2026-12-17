@@ -76,7 +76,7 @@ cargo run -p cu_benchmark -- --live --mode 1v1 --export measured
 cargo run -p cu_benchmark -- --live --mode swiss --size 16
 ```
 
-Live modes sign and send transactions using the existing `keys/` configuration.
+Live modes sign and send transactions with the keypairs in the keys folder (`XFCHESS_KEYS_DIR`, default `~/.xfchess/keys`).
 Reports fetch actual `meta.fee`, CU, requested budget and payer balances from each
 recorded signature. Missing metadata remains unknown and coverage is reported;
 failed landed transactions retain their fees. Payer balance deltas include wagers,
