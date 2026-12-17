@@ -1,0 +1,30 @@
+Third-party software in XFChess
+===============================
+
+XFChess itself is free software under the GNU Affero General Public License,
+version 3 or later. Its source code is at https://github.com/trilltino/XFChess
+
+
+Stockfish 16
+------------
+A chess engine that XFChess runs as a separate program. It is unmodified: the
+file in this download is the official build published by the Stockfish project.
+
+Copyright (C) 2004-2023 The Stockfish developers
+Licence:  GNU General Public License, version 3 or later (GPL-3.0.txt)
+Source:   https://github.com/official-stockfish/Stockfish/tree/sf_16
+Download: https://github.com/official-stockfish/Stockfish/archive/refs/tags/sf_16.zip
+Authors:  https://github.com/official-stockfish/Stockfish/blob/sf_16/AUTHORS
+
+
+shakmaty and pgn-reader
+-----------------------
+Chess rules and game-notation libraries compiled into XFChess.
+
+Copyright (C) Niklas Fiekas and contributors
+Licence:  GNU General Public License, version 3 or later (GPL-3.0.txt)
+Source:   https://github.com/niklasf/shakmaty
+
+
+These programs come with ABSOLUTELY NO WARRANTY. GPL-3.0.txt, next to this file,
+has the full terms, including your right to share and change them.

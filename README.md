@@ -35,3 +35,9 @@ The repository root is a virtual Cargo workspace:
 Development commands use `just` (`cargo install just`). Run `just` to list
 tasks, `just dev` to play-test against the devnet server, or `just build-all`
 for a local release build.
+
+## Licence
+
+XFChess is licensed under [AGPL-3.0-or-later](LICENSE). Downloads include Stockfish
+and other third-party software under their own licences; see
+[THIRD_PARTY.txt](apps/xfchess-client/assets/licenses/THIRD_PARTY.txt).
