@@ -41,10 +41,6 @@ bin := "target/debug"
 default:
     @just --list
 
-# Check protocol models and expected counterexamples.
-check-specs *args:
-    {{if os() == "windows" { "py -3" } else { "python3" }}} specs/check.py {{args}}
-
 # Reclaim target/ space without losing the compiled dependencies (Bevy etc.):
 # drops the incremental cache, our own crates' artifacts and anything untouched for 14 days.
 trim:

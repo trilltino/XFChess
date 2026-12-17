@@ -329,7 +329,7 @@ pub fn handle_network_events(
                                 continue;
                             }
                             // Every noninitial move must name the current head, even if it claims a
-                            // genesis parent. See specs/causal/CausalChain.tla.
+                            // genesis parent. See causal/CausalChain.tla in trilltino/xfchess-specs.
                             if !our_head.is_empty() && parent_version != &our_head {
                                 warn!(
                                     "[NET] Equivocation detected for game {}: \

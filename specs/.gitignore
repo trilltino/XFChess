@@ -1,9 +1,0 @@
-states/
-*.st
-*.fp
-*.out
-*_TTrace_*
-tla2tools.jar
-.tools/
-.runs/
-__pycache__/
