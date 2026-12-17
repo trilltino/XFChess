@@ -1213,6 +1213,39 @@ async fn admin_route_requires_a_session() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
+async fn anticheat_scores_are_only_for_admins() -> anyhow::Result<()> {
+    let app = spawn_app().await?;
+    let pool = app.state.store.pool();
+    sqlx::query(
+        "INSERT INTO anticheat_verdicts
+             (game_id, white_pubkey, black_pubkey, white_verdict, black_verdict,
+              white_score, black_score, white_signals, black_signals)
+         VALUES ('77', 'white', 'black', 'Clean', 'Review', 0.1, 0.6, '{}', '{}')",
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query("INSERT INTO player_anticheat_stats (pubkey, games_analysed) VALUES ('black', 3)")
+        .execute(&pool)
+        .await?;
+
+    for path in ["/api/anticheat/verdict/77", "/api/anticheat/stats/black"] {
+        let (status, _) = app.get(path).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path} is public again");
+    }
+    for (path, field, value) in [
+        ("/admin/anti-cheat/game/77/eval", "analysed", json!(true)),
+        ("/admin/anti-cheat/player/black", "games_analysed", json!(3)),
+    ] {
+        let (status, _) = app.get(path).await?;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
+        let (status, body) = app.admin_request("GET", path, None).await?;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert_eq!(body[field], value, "{path}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn treasury_refund_never_signs_in_process() -> anyhow::Result<()> {
     let app = spawn_app().await?;
     let wallet = Keypair::new().pubkey().to_string();

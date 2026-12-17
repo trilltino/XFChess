@@ -421,11 +421,6 @@ pub fn build_router(state: AppState) -> Router<AppState> {
                 ),
             ),
         )
-        // Anti-cheat verdict + player stats queries
-        .nest(
-            "/api",
-            crate::signing::routes::anticheat::anticheat_routes(),
-        )
         // Wallet balance (SOL + stablecoins via Helius, converted to local currency)
         .nest(
             "/api/wallet",

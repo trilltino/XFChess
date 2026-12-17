@@ -72,9 +72,22 @@
   {
     "method": "GET",
     "path": "/admin/anti-cheat/game/{game_id}/eval",
-    "success": [],
-    "failure": [],
-    "legacy_gap": true
+    "success": [
+      "services/backend/tests/e2e_api.rs::anticheat_scores_are_only_for_admins"
+    ],
+    "failure": [
+      "services/backend/tests/e2e_api.rs::anticheat_scores_are_only_for_admins"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/admin/anti-cheat/player/{pubkey}",
+    "success": [
+      "services/backend/tests/e2e_api.rs::anticheat_scores_are_only_for_admins"
+    ],
+    "failure": [
+      "services/backend/tests/e2e_api.rs::anticheat_scores_are_only_for_admins"
+    ]
   },
   {
     "method": "GET",
@@ -370,20 +383,6 @@
     "failure": [
       "services/backend/tests/blinks_actions.rs::the_funding_card_exists_only_for_a_sponsored_prize"
     ]
-  },
-  {
-    "method": "GET",
-    "path": "/api/anticheat/stats/{pubkey}",
-    "success": [],
-    "failure": [],
-    "legacy_gap": true
-  },
-  {
-    "method": "GET",
-    "path": "/api/anticheat/verdict/{game_id}",
-    "success": [],
-    "failure": [],
-    "legacy_gap": true
   },
   {
     "method": "GET",

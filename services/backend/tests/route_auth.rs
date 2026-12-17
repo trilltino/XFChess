@@ -79,8 +79,6 @@ fn table() -> Vec<(String, String, Class)> {
         ("GET", "/api/auth/lichess/init", Public),
         ("GET", "/api/external-elo/status/{pubkey}", Public),
         ("GET", "/api/user/status/{pubkey}", Public),
-        ("GET", "/api/anticheat/stats/{pubkey}", Public),
-        ("GET", "/api/anticheat/verdict/{game_id}", Public),
         ("GET", "/api/wallet/balance/{pubkey}", Public),
         ("GET", "/api/debug/tx/{signature}", Public),
         ("GET", "/api/global-session/{wallet}/verify", Public),

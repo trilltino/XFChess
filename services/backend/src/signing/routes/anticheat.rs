@@ -2,88 +2,13 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
     response::Json,
-    routing::get,
-    Router,
 };
 use tracing::error;
 
 use crate::signing::AppState;
 
-type VerdictRow = (
-    String,
-    String,
-    String,
-    String,
-    f64,
-    f64,
-    String,
-    String,
-    Option<String>,
-    i64,
-);
-
-pub fn anticheat_routes() -> Router<AppState> {
-    Router::new()
-        .route("/anticheat/verdict/{game_id}", get(get_verdict))
-        .route("/anticheat/stats/{pubkey}", get(get_player_stats))
-}
-
-pub async fn get_verdict(
-    State(state): State<AppState>,
-    Path(game_id): Path<String>,
-) -> Result<Json<serde_json::Value>, StatusCode> {
-    let pool = state.store.pool();
-
-    let row: Option<VerdictRow> = sqlx::query_as(
-        "SELECT white_pubkey, black_pubkey,
-                    white_verdict, black_verdict,
-                    white_score, black_score,
-                    white_signals, black_signals,
-                    report_path, analysed_at
-             FROM anticheat_verdicts WHERE game_id = ?
-             ORDER BY analysed_at DESC LIMIT 1",
-    )
-    .bind(&game_id)
-    .fetch_optional(&pool)
-    .await
-    .map_err(|e| {
-        error!("[anticheat] verdict query failed: {e}");
-        StatusCode::INTERNAL_SERVER_ERROR
-    })?;
-
-    match row {
-        None => Err(StatusCode::NOT_FOUND),
-        Some((
-            white_pk,
-            black_pk,
-            white_v,
-            black_v,
-            white_s,
-            black_s,
-            white_sig,
-            black_sig,
-            path,
-            analysed_at,
-        )) => Ok(Json(serde_json::json!({
-            "game_id": game_id,
-            "white": {
-                "pubkey": white_pk,
-                "verdict": white_v,
-                "score": white_s,
-                "signals": serde_json::from_str::<serde_json::Value>(&white_sig).unwrap_or_default(),
-            },
-            "black": {
-                "pubkey": black_pk,
-                "verdict": black_v,
-                "score": black_s,
-                "signals": serde_json::from_str::<serde_json::Value>(&black_sig).unwrap_or_default(),
-            },
-            "report_path": path,
-            "analysed_at": analysed_at,
-        }))),
-    }
-}
-
+/// A player's running analysis statistics. Admin only: anyone who can read scores can
+/// tune their play to stay under the limits.
 pub async fn get_player_stats(
     State(state): State<AppState>,
     Path(pubkey): Path<String>,

@@ -641,8 +641,6 @@ pub struct DisputeRecord {
     pub challenger: String,
     pub reason: String,
     pub status: String,
-    pub anticheat_score: Option<f64>,
-    pub report_path: Option<String>,
     pub decision: Option<String>,
     pub resolution_text: Option<String>,
     pub tx_sig: Option<String>,

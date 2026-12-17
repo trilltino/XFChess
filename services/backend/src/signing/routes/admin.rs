@@ -347,6 +347,10 @@ pub fn admin_routes() -> Router<AppState> {
         .route("/admin/wallet-balances", get(get_wallet_balances))
         .route("/admin/anti-cheat/reports", get(anti_cheat_reports))
         .route("/admin/anti-cheat/game/{game_id}/eval", get(get_game_eval))
+        .route(
+            "/admin/anti-cheat/player/{pubkey}",
+            get(crate::signing::routes::anticheat::get_player_stats),
+        )
         .route("/admin/games/{game_id}/force-resign", post(force_resign))
         .route("/admin/games/{game_id}/flag", post(flag_game))
         .route("/admin/audit-log", get(get_audit_log))

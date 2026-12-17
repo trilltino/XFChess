@@ -14,7 +14,8 @@ Runtime Axum inventory, including mounted aliases and explicit methods. `ANY` de
 | DELETE | `/friends/requests/{id}` | gap | gap |
 | DELETE | `/friends/{contact_id}` | gap | gap |
 | GET | `/admin/active-sessions` | gap | gap |
-| GET | `/admin/anti-cheat/game/{game_id}/eval` | gap | gap |
+| GET | `/admin/anti-cheat/game/{game_id}/eval` | `services/backend/tests/e2e_api.rs::anticheat_scores_are_only_for_admins` | `services/backend/tests/e2e_api.rs::anticheat_scores_are_only_for_admins` |
+| GET | `/admin/anti-cheat/player/{pubkey}` | `services/backend/tests/e2e_api.rs::anticheat_scores_are_only_for_admins` | `services/backend/tests/e2e_api.rs::anticheat_scores_are_only_for_admins` |
 | GET | `/admin/anti-cheat/reports` | gap | gap |
 | GET | `/admin/archive/download/games` | gap | gap |
 | GET | `/admin/archive/download/wallets` | gap | gap |
@@ -56,8 +57,6 @@ Runtime Axum inventory, including mounted aliases and explicit methods. `ANY` de
 | GET | `/api/actions/tournament/{id}/check-balance` | gap | gap |
 | GET | `/api/actions/tournament/{id}/claim-prize` | `services/backend/tests/blinks_actions.rs::the_claim_card_waits_for_the_end_of_the_tournament` | gap |
 | GET | `/api/actions/tournament/{id}/fund-prize` | `services/backend/tests/tournament_live.rs::bracket_swiss_and_cancelled_tournaments_run_to_the_payout` | `services/backend/tests/blinks_actions.rs::the_funding_card_exists_only_for_a_sponsored_prize` |
-| GET | `/api/anticheat/stats/{pubkey}` | gap | gap |
-| GET | `/api/anticheat/verdict/{game_id}` | gap | gap |
 | GET | `/api/auth/check-username/{username}` | gap | gap |
 | GET | `/api/auth/check-wallet/{wallet}` | gap | gap |
 | GET | `/api/auth/lichess/callback` | gap | gap |
