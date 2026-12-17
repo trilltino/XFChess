@@ -8,7 +8,9 @@ const FADE_PER_SEC: f32 = 0.12;
 
 #[derive(Resource)]
 pub struct MenuMusic {
-    tracks: Vec<Handle<AudioSource>>,
+    /// Asset paths. Each track is loaded when it starts and dropped when its voice ends,
+    /// so a phone holds one or two tracks in memory instead of all of them.
+    tracks: Vec<&'static str>,
     titles: Vec<&'static str>,
     index: usize,
     muted: bool,
@@ -18,8 +20,7 @@ pub struct MenuMusic {
 }
 
 impl FromWorld for MenuMusic {
-    fn from_world(world: &mut World) -> Self {
-        let asset_server = world.resource::<AssetServer>();
+    fn from_world(_world: &mut World) -> Self {
         // (asset path, display title)
         let entries: [(&str, &str); 5] = [
             ("audio/menu/gymnopedie_no1.mp3", "Satie — Gymnopédie No. 1"),
@@ -38,7 +39,7 @@ impl FromWorld for MenuMusic {
             ),
         ];
         Self {
-            tracks: entries.iter().map(|(p, _)| asset_server.load(*p)).collect(),
+            tracks: entries.iter().map(|(p, _)| *p).collect(),
             titles: entries.iter().map(|(_, t)| *t).collect(),
             index: 0,
             muted: false,
@@ -57,13 +58,19 @@ pub struct MenuMusicVoice {
     has_played: bool,
 }
 
-fn spawn_voice(commands: &mut Commands, music: &MenuMusic, index: usize) {
-    let Some(handle) = music.tracks.get(index) else {
+fn spawn_voice(
+    commands: &mut Commands,
+    asset_server: &AssetServer,
+    music: &MenuMusic,
+    index: usize,
+) {
+    let Some(path) = music.tracks.get(index) else {
         return;
     };
+    let handle: Handle<AudioSource> = asset_server.load(*path);
     let target = if music.muted { 0.0 } else { music.volume };
     commands.spawn((
-        AudioPlayer::new(handle.clone()),
+        AudioPlayer::new(handle),
         PlaybackSettings {
             mode: PlaybackMode::Once,
             volume: Volume::Linear(0.0),
@@ -82,18 +89,20 @@ fn spawn_voice(commands: &mut Commands, music: &MenuMusic, index: usize) {
 
 pub fn start_menu_music(
     mut commands: Commands,
+    asset_server: Res<AssetServer>,
     music: Res<MenuMusic>,
     voices: Query<(), With<MenuMusicVoice>>,
 ) {
     if music.tracks.is_empty() || !voices.is_empty() {
         return;
     }
-    spawn_voice(&mut commands, &music, music.index);
+    spawn_voice(&mut commands, &asset_server, &music, music.index);
 }
 
 pub fn drive_menu_music(
     time: Res<Time>,
     mut commands: Commands,
+    asset_server: Res<AssetServer>,
     mut music: ResMut<MenuMusic>,
     mut voices: Query<(Entity, &mut MenuMusicVoice, &mut AudioSink)>,
 ) {
@@ -147,7 +156,7 @@ pub fn drive_menu_music(
 
     if advance && !music.tracks.is_empty() {
         music.index = (music.index + 1) % music.tracks.len();
-        spawn_voice(&mut commands, &music, music.index);
+        spawn_voice(&mut commands, &asset_server, &music, music.index);
     }
 }
 

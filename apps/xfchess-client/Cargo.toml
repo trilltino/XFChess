@@ -145,8 +145,6 @@ windows = { version = "0.61", features = [
 [target.'cfg(target_os = "android")'.dependencies]
 jni = { version = "=0.22.4", default-features = false }
 ndk-context = "=0.1.1"
-# Send tracing events to Android logcat alongside the file log subscriber.
-paranoid-android = "=0.2.2"
 # Use log for Android bootstrap before Bevy installs the tracing subscriber.
 android_logger = "=0.15.1"
 # Use a compatible log range so transitive facade constraints can resolve together.

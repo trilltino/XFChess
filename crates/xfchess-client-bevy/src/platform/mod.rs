@@ -70,4 +70,41 @@ mod tests {
         assert!(app.world().contains_resource::<HostPaths>());
         assert!(app.world().contains_resource::<HostCapabilities>());
     }
+
+    /// Android rebuilds an activity on any configuration change it is not told the app
+    /// handles itself, and Bevy cannot survive the rebuild: a dark mode switch or a font
+    /// size change would end a running game. Bevy's own Android example lists these.
+    #[test]
+    fn android_activity_handles_every_configuration_change() {
+        const MANIFEST: &str =
+            include_str!("../../../../apps/android/app/src/main/AndroidManifest.xml");
+        let Some(start) = MANIFEST.find("android:configChanges=\"") else {
+            panic!("the activity no longer declares configChanges");
+        };
+        let declared = &MANIFEST[start + "android:configChanges=\"".len()..];
+        let declared: Vec<&str> = declared
+            .split('"')
+            .next()
+            .unwrap_or_default()
+            .split('|')
+            .collect();
+        for needed in [
+            "layoutDirection",
+            "locale",
+            "orientation",
+            "keyboardHidden",
+            "screenSize",
+            "smallestScreenSize",
+            "density",
+            "keyboard",
+            "navigation",
+            "screenLayout",
+            "uiMode",
+        ] {
+            assert!(
+                declared.contains(&needed),
+                "AndroidManifest.xml configChanges lacks {needed}"
+            );
+        }
+    }
 }

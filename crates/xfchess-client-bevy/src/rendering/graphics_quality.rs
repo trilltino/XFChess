@@ -1,4 +1,4 @@
-//! Applies the graphics-quality setting to cameras (bloom, SSAO) and lights
+//! Applies the graphics-quality setting to cameras (bloom, SSAO, MSAA) and lights
 //! (shadows). Runs when the setting changes and whenever a camera or light is
 //! spawned, so the game scene built after the menu gets the same treatment.
 
@@ -6,7 +6,6 @@ use bevy::core_pipeline::prepass::{DepthPrepass, NormalPrepass};
 use bevy::pbr::ScreenSpaceAmbientOcclusion;
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
-use bevy::render::view::Msaa;
 
 use crate::core::GameSettings;
 
@@ -65,16 +64,15 @@ pub fn apply_camera_quality(
         }
         match (quality.ambient_occlusion_enabled(), has_ssao) {
             (true, false) => {
-                camera.insert((ScreenSpaceAmbientOcclusion::default(), Msaa::Off));
+                camera.insert(ScreenSpaceAmbientOcclusion::default());
             }
             (false, true) => {
                 // The prepasses were added for SSAO; nothing else here uses them.
-                camera
-                    .remove::<(ScreenSpaceAmbientOcclusion, DepthPrepass, NormalPrepass)>()
-                    .insert(Msaa::default());
+                camera.remove::<(ScreenSpaceAmbientOcclusion, DepthPrepass, NormalPrepass)>();
             }
             _ => {}
         }
+        camera.insert(quality.msaa());
     }
 }
 
@@ -134,6 +132,7 @@ pub fn apply_light_quality(
 mod tests {
     use super::*;
     use crate::core::GraphicsQuality;
+    use bevy::render::view::Msaa;
 
     fn app(quality: GraphicsQuality) -> App {
         let mut app = App::new();
@@ -183,6 +182,17 @@ mod tests {
         assert!(world.get::<ScreenSpaceAmbientOcclusion>(camera).is_none());
         assert!(world.get::<DepthPrepass>(camera).is_none());
         assert_eq!(world.get::<Msaa>(camera), Some(&Msaa::default()));
+    }
+
+    #[test]
+    fn low_quality_switches_edge_smoothing_off() {
+        let mut app = app(GraphicsQuality::Low);
+        let camera = app.world_mut().spawn(Camera3d::default()).id();
+        app.update();
+        assert_eq!(app.world().get::<Msaa>(camera), Some(&Msaa::Off));
+
+        set_quality(&mut app, GraphicsQuality::High);
+        assert_eq!(app.world().get::<Msaa>(camera), Some(&Msaa::Sample4));
     }
 
     #[test]

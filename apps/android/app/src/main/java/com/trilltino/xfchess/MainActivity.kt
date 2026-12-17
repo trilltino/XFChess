@@ -50,6 +50,14 @@ class MainActivity : GameActivity() {
         super.onCreate(savedInstanceState)
     }
 
+    /** The bars come back with the wallet app or a notification; hide them again on return. */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            hideSystemUI()
+        }
+    }
+
     /**
      * Called by the game (platform/android/mod.rs wallet_request) from a background
      * thread; blocks until the wallet answers. See WalletReplies for the reply format.

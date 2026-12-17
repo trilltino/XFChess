@@ -45,6 +45,17 @@ impl GraphicsQuality {
         self == Self::Ultra
     }
 
+    /// Edge smoothing (MSAA) for the preset. Off on Low, which phones use: 4x MSAA costs a
+    /// phone much of its graphics power, and crashes some Mali chips (bevy#8229). Off on
+    /// Ultra too, where screen-space ambient occlusion needs it off.
+    pub fn msaa(self) -> bevy::render::view::Msaa {
+        use bevy::render::view::Msaa;
+        match self {
+            Self::Low | Self::Ultra => Msaa::Off,
+            Self::Medium | Self::High => Msaa::Sample4,
+        }
+    }
+
     pub fn shadow_enabled(self) -> bool {
         !matches!(self, Self::Low)
     }

@@ -30,22 +30,14 @@ fn file_log_layer(_app: &mut App) -> Option<BoxedLayer> {
     let (non_blocking, guard) = tracing_appender::non_blocking(file_appender);
     Box::leak(Box::new(guard));
     use tracing_subscriber::Layer;
-    let file_layer = tracing_subscriber::fmt::layer()
-        .with_ansi(false)
-        .with_writer(non_blocking);
-
-    #[cfg(target_os = "android")]
-    {
-        Some(
-            file_layer
-                .and_then(paranoid_android::layer("xfchess"))
-                .boxed(),
-        )
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        Some(file_layer.boxed())
-    }
+    // Bevy's LogPlugin already writes to the Android log (logcat); a second Android
+    // layer here printed every line twice.
+    Some(
+        tracing_subscriber::fmt::layer()
+            .with_ansi(false)
+            .with_writer(non_blocking)
+            .boxed(),
+    )
 }
 
 pub use core::egui_camera::PersistentEguiCamera;
@@ -195,6 +187,108 @@ struct SessionConfigFile {
 }
 
 pub fn build_app(game_config: GameConfig) -> Result<App, std::io::Error> {
+    let mut app = prepare_app(game_config)?;
+    app.add_plugins(
+        DefaultPlugins
+            .set(AssetPlugin {
+                meta_check: AssetMetaCheck::Never,
+                #[cfg(not(target_arch = "wasm32"))]
+                file_path: asset_folder(),
+                ..default()
+            })
+            .set(WindowPlugin {
+                primary_window: Some(Window {
+                    title: core::WindowConfig::default().title,
+                    fit_canvas_to_parent: true,
+                    prevent_default_event_handling: false,
+                    position: WindowPosition::Centered(MonitorSelection::Current),
+                    // Below this the panels and the board no longer fit together on a
+                    // desktop window. A phone screen is fixed and smaller, so Android
+                    // relies on the responsive UI scale instead.
+                    #[cfg(not(target_os = "android"))]
+                    resize_constraints: bevy::window::WindowResizeConstraints {
+                        min_width: 960.0,
+                        min_height: 600.0,
+                        ..default()
+                    },
+                    ..default()
+                }),
+                ..default()
+            })
+            .set(AudioPlugin {
+                global_volume: GlobalVolume {
+                    volume: Volume::Linear(0.3),
+                },
+                ..default()
+            })
+            .set(LogPlugin {
+                filter: if cfg!(debug_assertions) {
+                    "info,wgpu_core=warn,wgpu_hal=warn,xfchess=info,bevy_gltf=error,bevy_image=error,iroh=warn,iroh_relay=warn,iroh_gossip=warn,netwatch=warn,portmapper=warn,braid_chess=warn,braid_http=warn".to_string()
+                } else {
+                    "error,xfchess=info,iroh=warn,iroh_relay=warn,iroh_gossip=warn,braid_chess=warn,braid_http=warn".to_string()
+                },
+                custom_layer: file_log_layer,
+                ..default()
+            }),
+    )
+    .add_plugins(EguiPlugin::default());
+    add_game_plugins(&mut app);
+    Ok(app)
+}
+
+/// The game's own plugins and systems, the same on every platform. Platform differences
+/// belong inside the plugins: a platform switch here would leave the headless test below
+/// checking a different setup from the one a phone runs.
+fn add_game_plugins(app: &mut App) {
+    app.add_plugins((
+        core::CorePlugin,
+        game::GamePlugin,
+        rendering::RenderingPlugin,
+        ui::UiPlugin,
+        input::InputPlugin,
+        presentation::PresentationPlugin,
+        core::update_check::UpdateCheckPlugin,
+    ));
+
+    app.add_plugins((
+        states::main_menu::MainMenuPlugin,
+        states::game_over::GameOverPlugin,
+        xf_animate::XfAnimatePlugin,
+        puzzle::PuzzlePlugin,
+    ))
+    .add_plugins(multiplayer::MultiplayerPlugin);
+
+    #[cfg(feature = "solana")]
+    app.add_plugins(solana::SolanaPlugin);
+
+    app.add_systems(Startup, set_window_icon);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn asset_folder() -> String {
+    let cwd_assets = std::path::PathBuf::from("assets");
+    let exe_assets = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("assets")))
+        .filter(|p| p.is_dir());
+    if cwd_assets.is_dir() {
+        "assets".to_string()
+    } else if let Some(exe_assets) = exe_assets {
+        exe_assets.to_string_lossy().into_owned()
+    } else {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("apps")
+            .join("xfchess-client")
+            .join("assets")
+            .to_string_lossy()
+            .into_owned()
+    }
+}
+
+/// Everything the app needs before Bevy's own plugins are added.
+fn prepare_app(game_config: GameConfig) -> Result<App, std::io::Error> {
     let mut app = App::new();
     app.add_plugins(platform::PlatformPlugin);
     app.insert_resource(multiplayer::TokioRuntime(tokio::runtime::Runtime::new()?));
@@ -237,96 +331,6 @@ pub fn build_app(game_config: GameConfig) -> Result<App, std::io::Error> {
         })
         .add_systems(Startup, core::egui_camera::setup_persistent_egui_camera);
 
-    app.add_plugins(
-        DefaultPlugins
-            .set(AssetPlugin {
-                meta_check: AssetMetaCheck::Never,
-                #[cfg(not(target_arch = "wasm32"))]
-                file_path: {
-                    let cwd_assets = std::path::PathBuf::from("assets");
-                    let exe_assets = std::env::current_exe()
-                        .ok()
-                        .and_then(|p| p.parent().map(|d| d.join("assets")))
-                        .filter(|p| p.is_dir());
-                    if cwd_assets.is_dir() {
-                        "assets".to_string()
-                    } else if let Some(exe_assets) = exe_assets {
-                        exe_assets.to_string_lossy().into_owned()
-                    } else {
-                        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                            .join("..")
-                            .join("..")
-                            .join("apps")
-                            .join("xfchess-client")
-                            .join("assets")
-                            .to_string_lossy()
-                            .into_owned()
-                    }
-                },
-                ..default()
-            })
-            .set(WindowPlugin {
-                primary_window: Some(Window {
-                    title: core::WindowConfig::default().title,
-                    fit_canvas_to_parent: true,
-                    prevent_default_event_handling: false,
-                    position: WindowPosition::Centered(MonitorSelection::Current),
-                    // Below this the panels and the board no longer fit together on a
-                    // desktop window. A phone screen is fixed and smaller, so Android
-                    // relies on the responsive UI scale instead.
-                    #[cfg(not(target_os = "android"))]
-                    resize_constraints: bevy::window::WindowResizeConstraints {
-                        min_width: 960.0,
-                        min_height: 600.0,
-                        ..default()
-                    },
-                    ..default()
-                }),
-                ..default()
-            })
-            .set(AudioPlugin {
-                global_volume: GlobalVolume {
-                    volume: Volume::Linear(0.3),
-                },
-                ..default()
-            })
-            .set(LogPlugin {
-                filter: if cfg!(debug_assertions) {
-                    "info,wgpu_core=warn,wgpu_hal=warn,xfchess=info,bevy_gltf=error,bevy_image=error,iroh=warn,iroh_relay=warn,iroh_gossip=warn,netwatch=warn,portmapper=warn,braid_chess=warn,braid_http=warn".to_string()
-                } else {
-                    "error,xfchess=info,iroh=warn,iroh_relay=warn,iroh_gossip=warn,braid_chess=warn,braid_http=warn".to_string()
-                },
-                custom_layer: file_log_layer,
-                ..default()
-            }),
-    )
-    .add_plugins(EguiPlugin::default());
-
-    app.add_plugins((
-        core::CorePlugin,
-        game::GamePlugin,
-        rendering::RenderingPlugin,
-        ui::UiPlugin,
-        input::InputPlugin,
-        presentation::PresentationPlugin,
-    ));
-
-    #[cfg(not(target_os = "android"))]
-    app.add_plugins(core::update_check::UpdateCheckPlugin);
-
-    app.add_plugins((
-        states::main_menu::MainMenuPlugin,
-        states::game_over::GameOverPlugin,
-        xf_animate::XfAnimatePlugin,
-        puzzle::PuzzlePlugin,
-    ))
-    .add_plugins(multiplayer::MultiplayerPlugin);
-
-    #[cfg(feature = "solana")]
-    app.add_plugins(solana::SolanaPlugin);
-
-    app.add_systems(Startup, set_window_icon);
-
     Ok(app)
 }
 
@@ -335,6 +339,10 @@ fn set_window_icon(
     primary: Query<Entity, With<bevy::window::PrimaryWindow>>,
 ) {
     const ICON_PNG: &[u8] = include_bytes!("../../../apps/xfchess-client/assets/icon.png");
+    // A phone shows the launcher icon from the APK; decoding this one would be wasted work.
+    if cfg!(target_os = "android") {
+        return;
+    }
     let Some(windows) = windows else {
         return;
     };
@@ -353,5 +361,92 @@ fn set_window_icon(
     match winit::window::Icon::from_rgba(rgba.into_raw(), width, height) {
         Ok(icon) => window.set_window_icon(Some(icon)),
         Err(e) => warn!("[window_icon] invalid icon data: {e}"),
+    }
+}
+
+#[cfg(test)]
+mod headless_app_tests {
+    use super::*;
+    use bevy::ecs::error::{BevyError, ErrorContext, FallbackErrorHandler};
+    use bevy::render::settings::{RenderCreation, WgpuSettings};
+    use bevy::render::RenderPlugin;
+    use std::sync::Mutex;
+
+    static FAILED_SYSTEMS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    fn record_failure(error: BevyError, ctx: ErrorContext) {
+        let error = error.to_string();
+        let first = error.lines().next().unwrap_or_default();
+        let line = format!("{} `{}`: {first}", ctx.kind(), ctx.name());
+        match FAILED_SYSTEMS.lock() {
+            Ok(mut failed) => failed.push(line),
+            Err(poisoned) => poisoned.into_inner().push(line),
+        }
+    }
+
+    #[derive(Resource, Default)]
+    struct MenuProbeRuns(u32);
+
+    /// Takes the same data as the main menu, so it is skipped exactly when the menu would be.
+    fn menu_probe(
+        _menu: crate::ui::system_params::MainMenuUIContext,
+        mut runs: ResMut<MenuProbeRuns>,
+    ) {
+        runs.0 += 1;
+    }
+
+    /// The real app without a window or graphics card. Bevy skips a system whose data is
+    /// missing and hands the error to the fallback handler, which in the game only logs it.
+    /// That is how the menu stayed blank on Android: the update-check plugin was left out
+    /// there, and every frame skipped the menu. Here any such skip fails the test.
+    #[test]
+    fn no_system_is_skipped_for_missing_data() {
+        let mut app = match prepare_app(GameConfig::default()) {
+            Ok(app) => app,
+            Err(e) => panic!("could not prepare the app: {e}"),
+        };
+        app.add_plugins(
+            DefaultPlugins
+                .build()
+                .disable::<bevy::winit::WinitPlugin>()
+                .disable::<LogPlugin>()
+                .set(AssetPlugin {
+                    meta_check: AssetMetaCheck::Never,
+                    file_path: asset_folder(),
+                    ..default()
+                })
+                .set(RenderPlugin {
+                    render_creation: RenderCreation::Automatic(Box::new(WgpuSettings {
+                        backends: None,
+                        ..default()
+                    })),
+                    ..default()
+                }),
+        )
+        .add_plugins(EguiPlugin::default());
+        add_game_plugins(&mut app);
+        app.init_resource::<MenuProbeRuns>()
+            .add_systems(Update, menu_probe)
+            .insert_resource(FallbackErrorHandler(record_failure));
+
+        app.finish();
+        app.cleanup();
+        for _ in 0..5 {
+            app.update();
+        }
+
+        let failed = match FAILED_SYSTEMS.lock() {
+            Ok(failed) => failed.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        };
+        assert!(
+            failed.is_empty(),
+            "systems failed or were skipped: {failed:#?}"
+        );
+        let menu_runs = app.world().resource::<MenuProbeRuns>().0;
+        assert_eq!(
+            menu_runs, 5,
+            "the main menu's data was missing on some frames"
+        );
     }
 }

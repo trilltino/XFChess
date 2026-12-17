@@ -28,10 +28,12 @@ pub(super) fn complete_logout(handle: &tokio::runtime::Handle) {
 pub(in super::super) fn menu_click_sound(
     mut contexts: bevy_egui::EguiContexts,
     mouse: Res<ButtonInput<MouseButton>>,
+    touches: Res<Touches>,
     sounds: Option<Res<MenuSounds>>,
     mut commands: Commands,
 ) {
-    if !mouse.just_pressed(MouseButton::Left) {
+    // A tap on a phone is a touch, not a mouse press.
+    if !mouse.just_pressed(MouseButton::Left) && !touches.any_just_pressed() {
         return;
     }
     let Some(sounds) = sounds else {
