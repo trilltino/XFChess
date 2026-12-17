@@ -53,6 +53,13 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("[signing-server] FATAL: invalid production configuration:\n{problems}");
         std::process::exit(1);
     }
+    if let Err(problem) = crate::tasks::anticheat_worker::require_detector(
+        config.is_production(),
+        xfchess_detector::PRESENT,
+    ) {
+        eprintln!("[signing-server] FATAL: {problem}");
+        std::process::exit(1);
+    }
 
     let port = config.port;
 

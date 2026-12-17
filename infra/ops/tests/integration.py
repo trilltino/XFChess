@@ -283,7 +283,7 @@ if [[ ${*: -1} == */health ]]; then printf '{"status":"ok","git_sha":"%s"}' "$sh
     def tearDown(self):
         self.temp.cleanup()
 
-    def deploy(self, sha, success=True, broken=False, env=None):
+    def deploy(self, sha, success=True, broken=False, env=None, detector=None):
         release = f"{sha}-test"
         incoming = self.root / "incoming" / release
         incoming.mkdir(parents=True)
@@ -300,8 +300,28 @@ if [[ ${*: -1} == */health ]]; then printf '{"status":"ok","git_sha":"%s"}' "$sh
         (web / "index.html").write_text(sha)
         with tarfile.open(incoming / "web.tar.gz", "w:gz") as archive:
             archive.add(web / "index.html", arcname="index.html")
-        run("bash", str(OPS / "scripts/deploy.sh"), release, sha, "example.test", env=env or self.env, success=success)
+        private = []
+        if detector:
+            source = self.fixture / f"detector-{release}/src"
+            source.mkdir(parents=True)
+            (source / detector).write_text("private")
+            with tarfile.open(incoming / "detector.tar.gz", "w:gz") as archive:
+                archive.add(source, arcname="src")
+            private = ["0", "d" * 40]
+        run("bash", str(OPS / "scripts/deploy.sh"), release, sha, "example.test", *private, env=env or self.env, success=success)
         return release
+
+    def test_private_detector_replaces_the_placeholder(self):
+        release = self.root / "releases" / self.deploy("a" * 40, detector="lib.rs")
+        crate = release / "src/crates/anti-cheat/xfchess-detector"
+        self.assertEqual((crate / "src/lib.rs").read_text(), "private")
+        self.assertEqual(crate.stat().st_mode & 0o777, 0o700)
+        self.assertEqual((release / "detector-commit").read_text(), "d" * 40 + "\n")
+
+    def test_incomplete_detector_stops_the_release(self):
+        first = self.deploy("a" * 40, detector="lib.rs")
+        self.deploy("b" * 40, detector="other.rs", success=False)
+        self.assertEqual((self.root / "current").resolve().name, first)
 
     def test_deploy_and_rollback_preserve_data_and_switch_the_website(self):
         first = self.deploy("a" * 40)

@@ -125,7 +125,7 @@ pub fn render_prometheus() -> String {
          # HELP xfchess_anticheat_dropped_total Games dropped because the analysis queue was full\n\
          # TYPE xfchess_anticheat_dropped_total counter\n\
          xfchess_anticheat_dropped_total {}\n\
-         # HELP xfchess_anticheat_screened_out_total Free games cleared by the T0 screen without engine analysis\n\
+         # HELP xfchess_anticheat_screened_out_total Free games cleared by the quick look without engine analysis\n\
          # TYPE xfchess_anticheat_screened_out_total counter\n\
          xfchess_anticheat_screened_out_total {}\n\
          # HELP xfchess_anticheat_queue_depth Jobs in the in-memory analysis queue\n\

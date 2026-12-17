@@ -1935,6 +1935,7 @@ dependencies = [
  "xfchess-braid-server",
  "xfchess-client-compat",
  "xfchess-client-solana",
+ "xfchess-detector",
  "xfchess-game",
  "xfchess-rules",
  "zstd",
@@ -24196,6 +24197,14 @@ dependencies = [
  "xfchess-client-domain",
  "xfchess-game",
  "xfchess-platform-api",
+]
+
+[[package]]
+name = "xfchess-detector"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "xfchess-anticheat",
 ]
 
 [[package]]

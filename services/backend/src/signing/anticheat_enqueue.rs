@@ -66,15 +66,12 @@ pub async fn enqueue_game_analysis(state: &AppState, game: FinalizedGame) {
         )
         .collect();
 
-    // Discard claimed think times that cannot fit the server-observed game
-    // duration; fall back to server or unavailable timing.
+    // Move times come from the players' own clients, so drop any that can't be true.
     let reported_at: Vec<Option<i64>> = raw_moves.iter().map(|r| r.7).collect();
-    audit_think_times(
-        &mut rows,
-        &reported_at,
-        &game_id_str,
-        queue.config().tuning.timing.think_time_slack,
-    );
+    for side in queue.detector().clean_telemetry(&mut rows, &reported_at) {
+        warn!("[anticheat] game {game_id_str}: discarded impossible move times from {side}");
+        worker_metrics::TELEMETRY_DISCARDED_TOTAL.fetch_add(1, Ordering::Relaxed);
+    }
 
     let white_elo = fetch_elo(state, &game.white).await;
     let black_elo = fetch_elo(state, &game.black).await;
@@ -109,11 +106,11 @@ pub async fn enqueue_game_analysis(state: &AppState, game: FinalizedGame) {
         }
     };
 
-    // Casual free games use engine analysis only when timing flags them; staked games always do.
+    // Casual free games use engine analysis only when the quick look finds a reason; staked games
+    // always do.
     let stakes = game.wager_lamports > 0 || tournament_id.is_some();
     if !stakes {
-        let screen =
-            xfchess_anticheat::features::screen::t0_screen(&record, &queue.config().tuning);
+        let screen = queue.detector().screen(&record);
         if !screen.suspicious {
             worker_metrics::ANTICHEAT_SCREENED_OUT_TOTAL.fetch_add(1, Ordering::Relaxed);
             // Persist the screen result so cross-game queries can see the
@@ -133,11 +130,13 @@ pub async fn enqueue_game_analysis(state: &AppState, game: FinalizedGame) {
             .execute(&pool)
             .await
             .ok();
-            info!("[anticheat] game {game_id_str} passed T0 screen — skipping engine analysis");
+            info!(
+                "[anticheat] game {game_id_str} passed the quick look — skipping engine analysis"
+            );
             return;
         }
         info!(
-            "[anticheat] game {game_id_str} failed T0 screen (w {:.2} / b {:.2}) — full analysis",
+            "[anticheat] game {game_id_str} failed the quick look (w {:.2} / b {:.2}) — full analysis",
             screen.white_score, screen.black_score
         );
     }
@@ -160,47 +159,6 @@ pub async fn enqueue_game_analysis(state: &AppState, game: FinalizedGame) {
         }
     }
     worker_metrics::ANTICHEAT_QUEUE_DEPTH.store(queue.depth() as u64, Ordering::Relaxed);
-}
-
-fn audit_think_times(rows: &mut [MoveRow], reported_at: &[Option<i64>], game_id: &str, slack: f64) {
-    // Strongest available wall-clock estimate, in ms.
-    let move_span_ms = match (rows.first(), rows.last()) {
-        (Some(f), Some(l)) => ((l.timestamp - f.timestamp).max(0) * 1000) as u64,
-        _ => 0,
-    };
-    let reported: Vec<i64> = reported_at.iter().filter_map(|r| *r).collect();
-    let telemetry_span_ms = match (reported.iter().min(), reported.iter().max()) {
-        (Some(min), Some(max)) => ((max - min).max(0) * 1000) as u64,
-        _ => 0,
-    };
-    let wall_ms = move_span_ms.max(telemetry_span_ms);
-    if wall_ms == 0 {
-        return; // No usable clock — leave think times for the resolver to judge.
-    }
-    let budget = (wall_ms as f64 * slack) as u64;
-
-    // Per-side claimed-think sum. A side can't have thought longer than the
-    // whole game; if it claims to have, its telemetry is fabricated.
-    for parity in 0..2usize {
-        let sum: u64 = rows
-            .iter()
-            .filter(|m| (m.move_number as usize % 2) == (1 - parity)) // odd=white(parity0)
-            .filter_map(|m| m.think_ms.map(|t| t as u64))
-            .sum();
-        if sum > budget {
-            let side = if parity == 0 { "white" } else { "black" };
-            warn!(
-                "[anticheat] game {game_id}: {side} think-time sum {}ms exceeds budget {}ms — discarding (tamper)",
-                sum, budget
-            );
-            worker_metrics::TELEMETRY_DISCARDED_TOTAL.fetch_add(1, Ordering::Relaxed);
-            for m in rows.iter_mut() {
-                if (m.move_number as usize % 2) == (1 - parity) {
-                    m.think_ms = None;
-                }
-            }
-        }
-    }
 }
 
 const REINGEST_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5 * 60);

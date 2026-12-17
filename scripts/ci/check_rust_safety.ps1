@@ -30,7 +30,7 @@ if (-not $PlatformOnly) {
     $configurations += @(
         @('-p', 'backend'),
         @('-p', 'backend', '--no-default-features', '--features', 'polling'),
-        @('-p', 'xfchess-rules', '-p', 'xfchess-stockfish', '-p', 'xfchess-anticheat',
+        @('-p', 'xfchess-rules', '-p', 'xfchess-stockfish', '-p', 'xfchess-anticheat', '-p', 'xfchess-detector',
           '-p', 'swiss-pairing', '-p', 'braid-http', '-p', 'braid_chess',
           '-p', 'xfchess-braid-server',
           '-p', 'cu_benchmark'),

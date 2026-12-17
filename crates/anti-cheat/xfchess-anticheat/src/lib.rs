@@ -1,61 +1,43 @@
 pub mod config;
 pub mod cross_game;
-pub mod elo_baseline;
+pub mod detector;
 pub mod engine;
 pub mod error;
-pub mod features;
 pub mod ingest;
 pub mod metrics;
 pub mod report;
-pub mod scoring;
 pub mod types;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use config::{AcConfig, Tuning};
+use config::AcConfig;
+use detector::Detector;
 use engine::stockfish::StockfishHandle;
 use error::AcResult;
-use features::{accuracy, blur, complexity, timing};
-use types::{AcReport, GameRecord, PlyEval, SideAnalysis, SignalValues};
+use types::{AcReport, GameRecord, PlayerRef, PlyEval, SideAnalysis};
 
-pub async fn analyse_game(game: GameRecord, cfg: &AcConfig) -> AcResult<AcReport> {
+pub async fn analyse_game(
+    game: GameRecord,
+    cfg: &AcConfig,
+    detector: &dyn Detector,
+) -> AcResult<AcReport> {
     cfg.validate()?;
     let sf_path = cfg.stockfish_path.clone();
     let depth = cfg.analysis_depth;
     let analysis_cfg = cfg.clone();
 
-    let game_id = game.game_id.clone();
-    let context = game.context.clone();
-    let result = game.result.clone();
-    let white_ref = game.white.clone();
-    let black_ref = game.black.clone();
-    let moves_clone = game.moves.clone();
-
     // Run the CPU-bound Stockfish work on a blocking thread
-    let (white_evals, black_evals) = tokio::task::spawn_blocking(move || {
+    let (game, white_evals, black_evals) = tokio::task::spawn_blocking(move || {
         let mut sf = StockfishHandle::spawn(&sf_path)?;
         sf.set_multipv(2)?;
-        evaluate_all_plies(&mut sf, &game, &analysis_cfg)
+        let (white, black) = evaluate_all_plies(&mut sf, &game, &analysis_cfg)?;
+        AcResult::Ok((game, white, black))
     })
     .await
     .map_err(|e| error::AcError::Stockfish(format!("spawn_blocking panicked: {e}")))??;
 
-    let white = build_side_analysis(
-        &white_ref.pubkey,
-        white_ref.elo,
-        &white_evals,
-        &moves_clone,
-        0,
-        &cfg.tuning,
-    );
-    let black = build_side_analysis(
-        &black_ref.pubkey,
-        black_ref.elo,
-        &black_evals,
-        &moves_clone,
-        1,
-        &cfg.tuning,
-    );
+    let white = build_side_analysis(&game, &game.white, white_evals, 0, detector);
+    let black = build_side_analysis(&game, &game.black, black_evals, 1, detector);
 
     let elapsed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -66,9 +48,9 @@ pub async fn analyse_game(game: GameRecord, cfg: &AcConfig) -> AcResult<AcReport
         .map_err(|_| error::AcError::InvalidInput("analysis timestamp is out of range".into()))?;
 
     Ok(AcReport {
-        game_id,
-        context,
-        result,
+        game_id: game.game_id,
+        context: game.context,
+        result: game.result,
         white,
         black,
         engine_version: format!("stockfish-depth{depth}"),
@@ -106,7 +88,6 @@ fn evaluate_all_plies(
             eval_after_played_move(sf, &mv.fen_after, cfg.analysis_depth, cfg.movetime_ms)?;
         let cpl = cpl_from_evals(pos.top1_cp, played_eval);
         let is_t1 = pos.best_move == mv.move_uci;
-        let cplx = complexity::classify(pos.top1_cp, pos.top2_cp, &cfg.tuning);
 
         let eval = PlyEval {
             ply: mv.ply,
@@ -115,7 +96,6 @@ fn evaluate_all_plies(
             top2_cp: pos.top2_cp,
             cpl,
             is_t1,
-            complexity: cplx,
             latency_ms: mv.latency_ms,
         };
 
@@ -152,44 +132,24 @@ fn cpl_from_evals(best_before_cp: i32, played_after_cp: i32) -> i32 {
 }
 
 fn build_side_analysis(
-    pubkey: &str,
-    elo: u32,
-    evals: &[PlyEval],
-    moves: &[types::MoveRecord],
+    game: &GameRecord,
+    player: &PlayerRef,
+    ply_evals: Vec<PlyEval>,
     parity: usize,
-    tuning: &Tuning,
+    detector: &dyn Detector,
 ) -> SideAnalysis {
-    let avg_cpl = accuracy::avg_cpl(evals);
-    let t1 = accuracy::t1_rate(evals);
-    let cpl_signal = accuracy::cpl_signal(elo, evals, &tuning.elo_baseline);
-    let timing_source = timing::source_for(moves, parity, &tuning.timing);
-    let timing = timing::timing_anomaly(evals, moves, timing_source, &tuning.timing);
-    let complex_count = accuracy::complex_ply_count(evals);
-    let blur_rate = blur::blur_rate(moves, parity);
-
-    let signals = SignalValues {
-        timing_anomaly: timing,
-        cpl_vs_elo: cpl_signal,
-        t1_rate: t1,
-        avg_cpl,
-        complex_ply_count: complex_count,
-        blur_rate,
-        timing_source,
-    };
-
-    let (score, verdict) = if complex_count < tuning.min_complex_plies {
-        (0.0, types::Verdict::Clean)
-    } else {
-        scoring::score(&signals, tuning)
-    };
-
+    let judgement = detector.judge(game, parity, &ply_evals);
     SideAnalysis {
-        pubkey: pubkey.to_string(),
-        elo,
-        signals,
-        weighted_score: score,
-        verdict,
-        ply_evals: evals.to_vec(),
+        pubkey: player.pubkey.clone(),
+        elo: player.elo,
+        score: judgement.score,
+        verdict: judgement.verdict,
+        avg_cpl: judgement.avg_cpl,
+        t1_rate: judgement.t1_rate,
+        signals: judgement.signals,
+        summary: judgement.summary,
+        ply_notes: judgement.ply_notes,
+        ply_evals,
     }
 }
 

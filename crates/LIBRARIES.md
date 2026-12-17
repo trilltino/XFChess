@@ -13,7 +13,8 @@ Shared library crates live under `crates/` and `tools/`. The client crates
 | `xfchess-stockfish` | `crates/chess/xfchess-stockfish` | Persistent native UCI worker with deadlines and cancellation | Game AI and analysis |
 | `nimzovich_engine` | `crates/chess/nimzovich_engine` | Must build `no_std` with default features off | Solana program only (`xfchess-game`, `xfchess-game-sbf`) |
 | `xfchess-adjudication` | `crates/chess/xfchess-adjudication` | `no_std`, allocation-free FIDE draw/claim/clock primitives; not a live feature yet | `nimzovich_engine`, `xfchess-rules` |
-| `xfchess-anticheat` | `crates/anti-cheat/xfchess-anticheat` | Engine-move-correlation analysis; thresholds and weights come from a private file | Backend |
+| `xfchess-anticheat` | `crates/anti-cheat/xfchess-anticheat` | Runs engine analysis of finished games and stores the verdicts | Backend |
+| `xfchess-detector` | `crates/anti-cheat/xfchess-detector` | Placeholder for the private rules that judge those games; the deploy replaces it | Backend |
 | `xfchess-client-compat` | `crates/solana/xfchess-client-compat` | Wire-format boundary between the current Solana SDK and stable Agave RPC | Game, client crates, backend, `cu_benchmark`, program tests |
 | `braid-http` | `crates/network/braid-http` | Braid-HTTP 209 codec and reqwest client (imported from braid-reborn; see [network/UPSTREAM.md](network/UPSTREAM.md)) | Game, `braid-iroh`, `braid_chess`, `xfchess-braid-server` |
 | `braid-iroh` | `crates/network/braid-iroh` | Iroh QUIC transport for Braid; no application types | Game, backend |

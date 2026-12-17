@@ -107,6 +107,7 @@ xfchess-rules = { workspace = true }
 
 # Anti-cheat analysis engine
 xfchess-anticheat = { path = "../../crates/anti-cheat/xfchess-anticheat" }
+xfchess-detector = { path = "../../crates/anti-cheat/xfchess-detector" }
 
 swiss-pairing = { path = "../../crates/tournament/swiss-pairing" }
 

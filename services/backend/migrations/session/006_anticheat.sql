@@ -22,9 +22,9 @@ CREATE TABLE IF NOT EXISTS anticheat_verdicts (
     black_pubkey    TEXT    NOT NULL,
     white_verdict   TEXT    NOT NULL,   -- Clean | Review | Flag
     black_verdict   TEXT    NOT NULL,
-    white_score     REAL    NOT NULL,   -- weighted signal score, 0.0-1.0
+    white_score     REAL    NOT NULL,   -- 0.0-1.0
     black_score     REAL    NOT NULL,
-    white_signals   TEXT    NOT NULL,   -- JSON: timing_anomaly, cpl_vs_elo, t1_rate
+    white_signals   TEXT    NOT NULL,   -- JSON evidence from the detector
     black_signals   TEXT    NOT NULL,
     report_path     TEXT,               -- report on disk, Review/Flag only
     analysed_at     INTEGER NOT NULL DEFAULT (strftime('%s','now')),
@@ -37,7 +37,7 @@ CREATE INDEX IF NOT EXISTS idx_acverdicts_black ON anticheat_verdicts (black_pub
 -- Covered by UNIQUE(game_id, engine_version).
 DROP INDEX IF EXISTS idx_acverdicts_game;
 
--- Cross-game statistics for the z-score model, written by xfchess-anticheat.
+-- Running statistics per player, written by xfchess-anticheat.
 CREATE TABLE IF NOT EXISTS player_anticheat_stats (
     pubkey           TEXT    PRIMARY KEY,
     games_analysed   INTEGER NOT NULL DEFAULT 0,

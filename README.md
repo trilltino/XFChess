@@ -38,6 +38,7 @@ for a local release build.
 
 ## Licence
 
-XFChess is licensed under [AGPL-3.0-or-later](LICENSE). Downloads include Stockfish
+XFChess is licensed under [AGPL-3.0-or-later](LICENSE). The rules the server uses to
+detect cheating are the one private part. Downloads include Stockfish
 and other third-party software under their own licences; see
 [THIRD_PARTY.txt](apps/xfchess-client/assets/licenses/THIRD_PARTY.txt).

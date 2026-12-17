@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/release.sh"
-release=${1:?release} sha=${2:?commit} domain=${3:?domain} monitor=${4:-0}
+release=${1:?release} sha=${2:?commit} domain=${3:?domain} monitor=${4:-0} detector=${5:-}
 [[ $release =~ ^[a-zA-Z0-9_-]+$ && $sha =~ ^[a-f0-9]{40}$ && $domain =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]+$ ]] || die 'Invalid release arguments.'
+[[ -z $detector || $detector =~ ^[a-f0-9]{40}$ ]] || die 'Invalid detector commit.'
 lock_release
 [[ -f "$ROOT/.env" && -d "$ROOT/data" ]] || die 'Provision the server and configure /opt/xfchess/.env first.'
 [[ -f "/etc/letsencrypt/live/$domain/fullchain.pem" ]] || die 'Provision a trusted TLS certificate before deploying.'
@@ -16,6 +17,17 @@ tar -xzf "$incoming/web.tar.gz" -C "$dest/web"
 [[ -f "$dest/web/index.html" ]] || die 'Frontend index missing.'
 printf '%s\n' "$sha" >"$dest/commit"
 printf '%s\n' "$domain" >"$dest/domain"
+# The private anti-cheat detector replaces the placeholder. Without it the production
+# server refuses to start, so a release that lacks it rolls back.
+if [[ -n $detector ]]; then
+  crate="$dest/src/crates/anti-cheat/xfchess-detector"
+  rm -rf "${crate:?}/src"
+  mkdir -p "$crate"
+  tar -xzf "$incoming/detector.tar.gz" -C "$crate"
+  [[ -f "$crate/src/lib.rs" ]] || die 'Anti-cheat detector source missing.'
+  chmod 700 "$crate"
+  printf '%s\n' "$detector" >"$dest/detector-commit"
+fi
 chown -R xfchess:xfchess "$dest/src"
 chmod 755 "$ROOT/releases" "$dest" "$dest/src"
 export CARGO_HOME="$ROOT/.cargo" RUSTUP_HOME="$ROOT/.rustup" HOME="$ROOT"

@@ -33,8 +33,6 @@ these once per server:
    Set real keys and match every chain endpoint, program and mint to one network.
    The template uses devnet; `APP_ENV=production` controls application security.
    Keep the file root-owned and mode 600; systemd passes its environment to `xfchess`.
-   Copy the private anti-cheat values to `/opt/xfchess/anticheat-tuning.json`, owned by
-   `root:xfchess` with mode 640, because the backend reads that file itself.
 3. For a new server, install `nginx/{routes,proxy}.conf` as
    `/etc/nginx/snippets/xfchess-{routes,proxy}.conf`, install
    `xfchess_rate_limit.conf` under `/etc/nginx/conf.d/`, and enable
@@ -55,6 +53,11 @@ these once per server:
 powershell -File infra\ops\scripts\deploy.ps1 -Server 178.104.55.19 -Domain xfchess.com
 powershell -File infra\ops\scripts\rollback.ps1 -Server 178.104.55.19
 ```
+
+The anti-cheat rules and thresholds are in the private repository `xfchess-anticheat`.
+Clone it to `~/.xfchess/anticheat`, or pass `-DetectorRepo`. `deploy.ps1` adds its last
+commit to the release in place of the public placeholder, and a production server refuses
+to start without it. To change the rules, commit there and deploy again.
 
 Both commands require the deployment identity authorized for root. The restricted
 `deploy` user is for status/logs/restarts and monitoring tunnels, not provisioning

@@ -2,8 +2,9 @@ use sqlx::{SqliteConnection, SqlitePool};
 use std::path::Path;
 use tracing::{info, warn};
 
-use crate::config::{AcConfig, CrossGameTuning};
+use crate::config::AcConfig;
 use crate::cross_game;
+use crate::detector::Detector;
 use crate::report::{json, txt};
 use crate::types::{AcReport, SideAnalysis, Verdict};
 
@@ -11,6 +12,7 @@ pub async fn save_report(
     pool: &SqlitePool,
     report: &AcReport,
     cfg: &AcConfig,
+    detector: &dyn Detector,
 ) -> crate::error::AcResult<()> {
     let report_path =
         if report.white.verdict != Verdict::Clean || report.black.verdict != Verdict::Clean {
@@ -45,8 +47,8 @@ pub async fn save_report(
     .bind(&report.black.pubkey)
     .bind(report.white.verdict.as_str())
     .bind(report.black.verdict.as_str())
-    .bind(report.white.weighted_score)
-    .bind(report.black.weighted_score)
+    .bind(report.white.score)
+    .bind(report.black.score)
     .bind(&white_signals)
     .bind(&black_signals)
     .bind(path_str)
@@ -57,16 +59,16 @@ pub async fn save_report(
         "[anticheat] game {} — white: {} ({:.2}), black: {} ({:.2})",
         report.game_id,
         report.white.verdict.as_str(),
-        report.white.weighted_score,
+        report.white.score,
         report.black.verdict.as_str(),
-        report.black.weighted_score,
+        report.black.score,
     );
 
     // Compare against each player's own rolling baseline *before* this game
     // gets folded into it below.
     if existing == 0 {
-        log_cross_game_evidence(&mut transaction, &report.white, &cfg.tuning.cross_game).await?;
-        log_cross_game_evidence(&mut transaction, &report.black, &cfg.tuning.cross_game).await?;
+        log_cross_game_evidence(&mut transaction, &report.white, detector).await?;
+        log_cross_game_evidence(&mut transaction, &report.black, detector).await?;
         cross_game::update_stats_on(&mut transaction, &report.white).await?;
         cross_game::update_stats_on(&mut transaction, &report.black).await?;
     }
@@ -78,24 +80,11 @@ pub async fn save_report(
 async fn log_cross_game_evidence(
     connection: &mut SqliteConnection,
     side: &SideAnalysis,
-    tuning: &CrossGameTuning,
+    detector: &dyn Detector,
 ) -> crate::error::AcResult<()> {
-    let stats = cross_game::load_stats_on(connection, &side.pubkey).await?;
-    if !stats.has_sufficient_history(tuning) {
-        return Ok(());
-    }
-    let z = stats.game_z_score(side.signals.avg_cpl);
-    if z >= tuning.z_alert {
-        warn!(
-            "[anticheat] {} — this game's avg CPL ({:.1}) is {:.1}σ below their own \
-             {}-game rolling average ({:.1}); unusually strong relative to their own \
-             history, independent of the ELO-baseline signal",
-            side.pubkey,
-            side.signals.avg_cpl,
-            z,
-            stats.last_30_cpls.len(),
-            stats.rolling_avg_cpl(),
-        );
+    let history = cross_game::load_stats_on(connection, &side.pubkey).await?;
+    if let Some(note) = detector.compare_with_history(side, &history) {
+        warn!("[anticheat] {}: {note}", side.pubkey);
     }
     Ok(())
 }
@@ -118,7 +107,7 @@ async fn write_report_files(report: &AcReport, cfg: &AcConfig) -> crate::error::
     let txt_path = base.with_extension("txt");
     let json_path = base.with_extension("json");
 
-    tokio::fs::write(&txt_path, txt::render(report, &cfg.tuning)).await?;
+    tokio::fs::write(&txt_path, txt::render(report)).await?;
     tokio::fs::write(
         &json_path,
         serde_json::to_string_pretty(&json::render(report))?,
@@ -132,23 +121,32 @@ async fn write_report_files(report: &AcReport, cfg: &AcConfig) -> crate::error::
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{GameContext, GameResult, SignalValues, TimingSource};
+    use crate::detector::{Judgement, Screen};
+    use crate::types::{GameContext, GameRecord, GameResult, PlyEval};
+
+    struct Silent;
+
+    impl Detector for Silent {
+        fn screen(&self, _game: &GameRecord) -> Screen {
+            Screen::default()
+        }
+
+        fn judge(&self, _game: &GameRecord, _parity: usize, _evals: &[PlyEval]) -> Judgement {
+            Judgement::default()
+        }
+    }
 
     fn side(player: &str) -> SideAnalysis {
         SideAnalysis {
             pubkey: player.into(),
             elo: 1_500,
-            signals: SignalValues {
-                timing_anomaly: 0.0,
-                cpl_vs_elo: 0.0,
-                t1_rate: 0.5,
-                avg_cpl: 20.0,
-                complex_ply_count: 10,
-                blur_rate: 0.0,
-                timing_source: TimingSource::Server,
-            },
-            weighted_score: 0.0,
+            score: 0.0,
             verdict: Verdict::Clean,
+            avg_cpl: 20.0,
+            t1_rate: 0.5,
+            signals: serde_json::Value::Null,
+            summary: vec![],
+            ply_notes: vec![],
             ply_evals: vec![],
         }
     }
@@ -182,8 +180,10 @@ mod tests {
             analysis_depth: 1,
             analysed_at_ms: 0,
         };
-        crate::engine::job_queue::save_and_complete(&pool, &report, &AcConfig::default()).await?;
-        crate::engine::job_queue::save_and_complete(&pool, &report, &AcConfig::default()).await?;
+        crate::engine::job_queue::save_and_complete(&pool, &report, &AcConfig::default(), &Silent)
+            .await?;
+        crate::engine::job_queue::save_and_complete(&pool, &report, &AcConfig::default(), &Silent)
+            .await?;
         let queued: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM anticheat_queue")
             .fetch_one(&pool)
             .await?;
@@ -200,11 +200,14 @@ mod tests {
         sqlx::query("INSERT INTO anticheat_queue (game_id) VALUES ('43')")
             .execute(&pool)
             .await?;
-        assert!(
-            crate::engine::job_queue::save_and_complete(&pool, &next, &AcConfig::default())
-                .await
-                .is_err()
-        );
+        assert!(crate::engine::job_queue::save_and_complete(
+            &pool,
+            &next,
+            &AcConfig::default(),
+            &Silent
+        )
+        .await
+        .is_err());
         let queued: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM anticheat_queue WHERE game_id = '43'")
                 .fetch_one(&pool)

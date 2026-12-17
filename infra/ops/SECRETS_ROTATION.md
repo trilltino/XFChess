@@ -13,7 +13,6 @@ Store a recoverable copy in an encrypted offline store, with restricted access.
 | `FEE_PAYER_KEYS` | Fund/verify new fee payers on the selected cluster before removing old ones. |
 | `VPS_AUTHORITY_KEY`, `KYC_AUTHORITY_KEY` | Verify program authority constants and active delegations first; changing an environment value alone does not rotate on-chain authority. |
 | `IDENTITY_ENCRYPTION_KEY`, `IDENTITY_SALT` | Preserve both. Changing them prevents decryption of existing identity/session records and backups without a validated re-encryption migration. |
-| Anti-cheat tuning (`AC_TUNING_FILE`) | Edit the JSON file and restart the backend. New values apply to games analysed afterwards. The values used before 2026-12-17 are in this repository's public history, so treat them as known. Never put real values in the repository; `backend/anticheat-tuning.example.json` shows the format. |
 | Backup age identity | Keep the private identity offline; changing the public recipient affects future backups only. Retain old identities for retained objects. |
 
 The program currently uses authority constants in

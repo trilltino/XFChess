@@ -1,0 +1,16 @@
+[package]
+name = "xfchess-detector"
+version = "0.1.0"
+edition = "2021"
+description = "Placeholder for XFChess's private anti-cheat detector"
+license.workspace = true
+publish = false
+
+# The private crate that replaces `src/` at deploy time builds with this manifest, and
+# the lockfile is fixed, so its dependencies have to be listed here.
+[dependencies]
+xfchess-anticheat.workspace = true
+serde_json = "1"
+
+[lints]
+workspace = true

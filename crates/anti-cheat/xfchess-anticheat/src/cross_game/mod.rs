@@ -4,7 +4,6 @@ use anyhow::Context as _;
 use serde::{Deserialize, Serialize};
 use sqlx::{SqliteConnection, SqlitePool};
 
-use crate::config::CrossGameTuning;
 use crate::types::{SideAnalysis, Verdict};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -16,48 +15,6 @@ pub struct PlayerStats {
     pub last_30_t1s: Vec<f64>,
     pub flags_received: u32,
     pub reviews_received: u32,
-}
-
-impl PlayerStats {
-    pub fn has_sufficient_history(&self, tuning: &CrossGameTuning) -> bool {
-        self.last_30_cpls.len() >= tuning.min_history
-    }
-
-    pub fn rolling_avg_cpl(&self) -> f64 {
-        if self.last_30_cpls.is_empty() {
-            return f64::MAX;
-        }
-        self.last_30_cpls.iter().sum::<f64>() / self.last_30_cpls.len() as f64
-    }
-
-    pub fn rolling_avg_t1(&self) -> f64 {
-        if self.last_30_t1s.is_empty() {
-            return 0.0;
-        }
-        self.last_30_t1s.iter().sum::<f64>() / self.last_30_t1s.len() as f64
-    }
-
-    pub fn rolling_cpl_stddev(&self) -> f64 {
-        if self.last_30_cpls.len() < 2 {
-            return f64::MAX;
-        }
-        let mean = self.rolling_avg_cpl();
-        let var = self
-            .last_30_cpls
-            .iter()
-            .map(|c| (c - mean).powi(2))
-            .sum::<f64>()
-            / self.last_30_cpls.len() as f64;
-        var.sqrt()
-    }
-
-    pub fn game_z_score(&self, game_cpl: f64) -> f64 {
-        let stddev = self.rolling_cpl_stddev();
-        if stddev < 1.0 {
-            return 0.0;
-        }
-        (self.rolling_avg_cpl() - game_cpl) / stddev
-    }
 }
 
 pub async fn load_stats(pool: &SqlitePool, pubkey: &str) -> AcResult<PlayerStats> {
@@ -117,8 +74,8 @@ pub(crate) async fn update_stats_on(
     let pubkey = &side.pubkey;
     let mut stats = load_stats_on(connection, pubkey).await?;
 
-    let game_cpl = side.signals.avg_cpl;
-    let game_t1 = side.signals.t1_rate;
+    let game_cpl = side.avg_cpl;
+    let game_t1 = side.t1_rate;
 
     stats.games_analysed = stats
         .games_analysed
@@ -180,8 +137,6 @@ pub(crate) async fn update_stats_on(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Tuning;
-    use crate::types::{PlyEval, SignalValues, TimingSource, Verdict};
 
     async fn memory_pool() -> anyhow::Result<SqlitePool> {
         Ok({
@@ -211,18 +166,14 @@ mod tests {
         SideAnalysis {
             pubkey: "player1".into(),
             elo: 1500,
-            signals: SignalValues {
-                timing_anomaly: 0.0,
-                cpl_vs_elo: 0.0,
-                t1_rate: 0.0,
-                avg_cpl,
-                complex_ply_count: 10,
-                blur_rate: 0.0,
-                timing_source: TimingSource::Server,
-            },
-            weighted_score: 0.0,
+            score: 0.0,
             verdict: Verdict::Clean,
-            ply_evals: Vec::<PlyEval>::new(),
+            avg_cpl,
+            t1_rate: 0.0,
+            signals: serde_json::Value::Null,
+            summary: Vec::new(),
+            ply_notes: Vec::new(),
+            ply_evals: Vec::new(),
         }
     }
 
@@ -231,7 +182,7 @@ mod tests {
         let pool = memory_pool().await?;
         let stats = load_stats(&pool, "nobody").await?;
         assert_eq!(stats.games_analysed, 0);
-        assert!(!stats.has_sufficient_history(&Tuning::default().cross_game));
+        assert!(stats.last_30_cpls.is_empty());
         Ok(())
     }
 
@@ -244,34 +195,6 @@ mod tests {
         assert_eq!(stats.games_analysed, 1);
         assert_eq!(stats.last_30_cpls, vec![50.0]);
         assert_eq!(stats.lifetime_cpl, 50.0);
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn z_score_flags_a_game_far_better_than_own_baseline() -> anyhow::Result<()> {
-        let pool = memory_pool().await?;
-        // Five prior games, consistently around 50 CPL (a steady baseline).
-        for cpl in [48.0, 52.0, 49.0, 51.0, 50.0] {
-            update_stats(&pool, &side(cpl)).await?;
-        }
-
-        let stats = load_stats(&pool, "player1").await?;
-        let tuning = Tuning::default().cross_game;
-        assert!(stats.has_sufficient_history(&tuning));
-
-        // This game: 5 CPL — dramatically better than their own history.
-        let z = stats.game_z_score(5.0);
-        assert!(
-            z >= tuning.z_alert,
-            "expected a high z-score for an outlier game, got {z}"
-        );
-
-        // A game right at their own average should read as unremarkable.
-        let z_normal = stats.game_z_score(50.0);
-        assert!(
-            z_normal.abs() < 1.0,
-            "expected ~0 z-score at baseline, got {z_normal}"
-        );
         Ok(())
     }
 

@@ -4,6 +4,7 @@ use tracing::{error, info, warn};
 
 use crate::analyse_game;
 use crate::config::AcConfig;
+use crate::detector::Detector;
 use crate::error::AcResult;
 use crate::types::{AcReport, GameRecord};
 
@@ -17,6 +18,7 @@ pub struct AnalysisJob {
 pub struct AnalysisQueue {
     tx: mpsc::Sender<AnalysisJob>,
     cfg: Arc<AcConfig>,
+    detector: Arc<dyn Detector>,
 }
 
 impl AnalysisQueue {
@@ -28,9 +30,13 @@ impl AnalysisQueue {
         Ok(job_id)
     }
 
-    /// The settings the workers use, so callers judge games by the same numbers.
     pub fn config(&self) -> &AcConfig {
         &self.cfg
+    }
+
+    /// The detector the workers use.
+    pub fn detector(&self) -> &dyn Detector {
+        self.detector.as_ref()
     }
 
     pub fn depth(&self) -> usize {
@@ -38,13 +44,18 @@ impl AnalysisQueue {
     }
 }
 
-pub fn spawn_workers(cfg: Arc<AcConfig>, pool: sqlx::SqlitePool) -> AcResult<AnalysisQueue> {
+pub fn spawn_workers(
+    cfg: Arc<AcConfig>,
+    detector: Arc<dyn Detector>,
+    pool: sqlx::SqlitePool,
+) -> AcResult<AnalysisQueue> {
     cfg.validate()?;
     let (tx, rx) = mpsc::channel::<AnalysisJob>(cfg.queue_capacity);
     let rx = Arc::new(tokio::sync::Mutex::new(rx));
 
     for worker_id in 0..cfg.worker_count {
         let cfg = Arc::clone(&cfg);
+        let detector = Arc::clone(&detector);
         let pool = pool.clone();
         let rx = Arc::clone(&rx);
 
@@ -64,7 +75,7 @@ pub fn spawn_workers(cfg: Arc<AcConfig>, pool: sqlx::SqlitePool) -> AcResult<Ana
                         let game_id = job.game.game_id.clone();
                         info!("[anticheat worker {worker_id}] analysing game {game_id}");
                         let started = std::time::Instant::now();
-                        let outcome = analyse_game(job.game, &cfg).await;
+                        let outcome = analyse_game(job.game, &cfg, detector.as_ref()).await;
                         {
                             use std::sync::atomic::Ordering;
                             crate::metrics::ANALYSIS_MILLIS_LAST
@@ -79,7 +90,9 @@ pub fn spawn_workers(cfg: Arc<AcConfig>, pool: sqlx::SqlitePool) -> AcResult<Ana
                         }
                         match outcome {
                             Ok(report) => {
-                                if let Err(e) = save_and_complete(&pool, &report, &cfg).await {
+                                if let Err(e) =
+                                    save_and_complete(&pool, &report, &cfg, detector.as_ref()).await
+                                {
                                     error!("[anticheat worker {worker_id}] save_report failed for {game_id}: {e}");
                                     if let Err(error) = sqlx::query("UPDATE anticheat_queue SET attempts = attempts + 1, last_error = ? WHERE game_id = ?")
                                         .bind(e.to_string()).bind(&game_id).execute(&pool).await {
@@ -106,15 +119,16 @@ pub fn spawn_workers(cfg: Arc<AcConfig>, pool: sqlx::SqlitePool) -> AcResult<Ana
         });
     }
 
-    Ok(AnalysisQueue { tx, cfg })
+    Ok(AnalysisQueue { tx, cfg, detector })
 }
 
 pub(crate) async fn save_and_complete(
     pool: &sqlx::SqlitePool,
     report: &AcReport,
     cfg: &AcConfig,
+    detector: &dyn Detector,
 ) -> AcResult<()> {
-    crate::report::store::save_report(pool, report, cfg).await?;
+    crate::report::store::save_report(pool, report, cfg, detector).await?;
     sqlx::query("DELETE FROM anticheat_queue WHERE game_id = ?")
         .bind(&report.game_id)
         .execute(pool)
