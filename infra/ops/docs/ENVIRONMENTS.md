@@ -2,7 +2,7 @@
 
 | Environment | Backend/data | Chain |
 | --- | --- | --- |
-| Local | Developer machine; `just dev` on Windows | Local defaults use devnet |
+| Local | Developer machine; `just dev-local` on Windows. `just dev` uses the production server instead | Devnet |
 | Staging | Separate user/data/keys, loopback port 8091 | Explicit test-cluster configuration |
 | Production | `/opt/xfchess`, `xfchess-backend`, loopback port 8090 | Endpoints, program and mint must belong to one configured cluster |
 

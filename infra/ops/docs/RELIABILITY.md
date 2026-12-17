@@ -31,4 +31,4 @@ sessions or tournament records.
 
 Follow [recovery](ROLLBACK_GUIDE.md) with explicit encrypted objects and compatible
 vault secrets. A new VPS needs provisioning, TLS/env setup, a verified release
-and recovered data before switching traffic. See [runbooks](../../docs/runbooks/INDEX.md).
+and recovered data before switching traffic. See [server setup](../OPERATIONS.md#server-setup).

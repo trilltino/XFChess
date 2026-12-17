@@ -50,7 +50,8 @@ collaborative annotations could use it directly instead of translating a JavaScr
 
 ## Implemented behavior
 
-`client/stream.rs` owns HTTP subscription delivery and reconnection. Explicit retry
+`client/reliable.rs` and `client/channel.rs` own HTTP subscription delivery and
+reconnection, with `client/retry.rs` for the retry policy. Explicit retry
 configuration enables bounded retries, server retry delays, heartbeat recovery and
 Parents advancement after delivery, or after explicit acknowledgment when configured.
 Parse/authentication errors terminate; dropping the receiver cancels every wait.
@@ -73,8 +74,8 @@ The wire codec handles LF and CRLF, single range patches, MIME patch counts, com
 range expressions and update status lines. Conflicting lengths/counts and incomplete
 EOF are rejected. Ordinary tests exercise every split boundary for representative frames.
 
-Iroh and iroh-base are pinned together at 1.3.0, with compatible iroh-gossip 0.101.0.
-[Iroh 1.3.0](https://github.com/n0-computer/iroh/releases/tag/v1.3.0) fixes router
+Iroh and iroh-base are pinned together at 1.4.1, with compatible iroh-gossip 0.101.0.
+[Iroh 1.3.0](https://github.com/n0-computer/iroh/releases/tag/v1.3.0) fixed router
 protocol ordering and connection responsiveness. HTTP/3 setup no longer retains its
 own cache; drivers live as long as clients or active responses. Reliable streams
 remain the transport for durable game updates; new datagram APIs are optional future work.

@@ -20,7 +20,7 @@ The RPC load test requires PowerShell 7 (`pwsh`) for parallel requests.
 | Windows package using a remote backend | `just package dev` (add `-BackendUrl https://your-host`) |
 | Push a release tag / release then deploy VPS | `just release` / `just release -Deploy` |
 | Stop local services / close wallet popups only | `just kill` / `just kill-wallets` |
-| Eight tournament participants / engine SPRT match | `just dev8` / `just engine-match` |
+| Eight tournament participants | `just dev8` |
 | Signing diagnostics / RPC load test | `just wallet-logs` / `just test-triton` |
 | Optional local monitoring | `just monitoring` |
 
@@ -34,11 +34,11 @@ Packages land in `release/local` or `release/dev`, with a `launch.bat` entry
 point. Local packages include a copy of `services/backend/.env` and supply missing
 development secrets in the staged copy; keep that package private. Remote
 packages default to `https://xfchess.com`. Put the Windows engine at
-`assets/bin/stockfish.exe`; packaging includes it with the assets when present.
+`apps/xfchess-client/assets/bin/stockfish.exe`; packaging includes it with the assets when present.
 Installable public releases are built by CI and require the engine.
 
 `release` defaults to pushing the branch and tag. `-Deploy` waits for the
-release workflow, checks its Chrome OS asset, then calls `infra/ops/scripts/deploy.ps1`.
+release workflow, checks its Chrome OS and Android assets, then calls `infra/ops/scripts/deploy.ps1`.
 Use `-DryRun` to preview; `-Version vX.Y.Z` selects a version. The scripts
 remain directly callable with PowerShell for parameters containing spaces.
 

@@ -100,7 +100,8 @@ invented individual assignments.
 `coverage.yml` uploads per-group JSON, LCOV and HTML. The manually triggered
 `test-soak.yml` executes the existing full CI split ten times and preserves logs
 and failures by test name. It stops on build/prerequisite failures, which are not
-evidence of flakes. A passing soak has to be recorded before Phase 0 is complete.
+evidence of flakes.
 
-Do not mark M0 complete until all package reports, both runtime HTTP snapshots,
-reviewed matrix counts, the ignore audit and the ten-run flake report exist.
+The coverage baseline is complete only when all package reports, both runtime
+HTTP snapshots, reviewed matrix counts, the ignore audit and a passing ten-run
+soak report exist.

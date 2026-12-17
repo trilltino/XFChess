@@ -184,7 +184,7 @@ Write-Host ""
 Write-Host "=== Step 3: deploying to Hetzner ($Server) ===" -ForegroundColor Magenta
 $deployArgs = @{ Server = $Server; Domain = $Domain }
 if ($SkipBuild) { throw "SkipBuild is unsupported for verified VPS releases." }
-& "$ROOT\ops\scripts\deploy.ps1" @deployArgs
+& "$ROOT\infra\ops\scripts\deploy.ps1" @deployArgs
 if ($LASTEXITCODE -ne 0) { throw "deploy.ps1 failed" }
 
 Write-Host ""

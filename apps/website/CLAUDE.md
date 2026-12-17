@@ -1,34 +1,61 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Guidance for Claude Code when working in `apps/website`.
 
 ## What this is
 
-React 19 + TypeScript web frontend for XFChess. Provides wallet-based tournament registration, game browsing, and Solana Blinks integration. Talks to the backend API and directly to Solana RPC via `@coral-xyz/anchor`.
+The React 19 + TypeScript + Vite site served at xfchess.com: the marketing
+pages, the download page, the tournament list and the USDC prize sponsor page.
+It talks only to the backend API (`src/lib/api/`); the backend builds every
+transaction.
+
+| Route | Page | Notes |
+|-------|------|-------|
+| `/`, `/home` | `pages/marketing/home.tsx` | |
+| `/features` | `pages/marketing/features.tsx` | |
+| `/play` | `pages/play/play.tsx` | Download links |
+| `/tournaments` | `pages/tournaments/tournaments.tsx` | Only when built with `VITE_TOURNAMENTS=true` (`src/lib/features.ts`) |
+| `/sponsor/:id` | `pages/sponsor/fund-prize.tsx` | Lazy-loaded; the only page with a wallet connection |
 
 ## Commands
 
 ```bash
-npm install
-npm run dev       # Vite dev server
-npm run build     # tsc -b && vite build → dist/
-npm run lint      # ESLint
-npm run preview   # Serve production build locally
+npm ci
+npm run dev        # Vite on :5173; /api is proxied to https://xfchess.com
+npm run build      # tsc -b, vite build, then scripts/prerender.mjs → dist/
+npm run lint       # ESLint
+npm run test:e2e   # Playwright, tests/e2e/
+npm run preview    # serve dist/
 ```
 
-## Key dependencies
+Set `XFCHESS_DEV_BACKEND=http://127.0.0.1:8090` to proxy `/api` to a backend on
+this PC instead (`just web-stack` does this). There are no Vitest tests yet;
+Playwright is the functional gate.
 
-| Package | Role |
-|---------|------|
-| `@coral-xyz/anchor` | Solana program client (types from `xfchess-game` IDL) |
-| `@magicblock-labs/ephemeral-rollups-sdk` | ER transaction helpers |
-| `@solana/wallet-adapter-*` | Wallet connection (Phantom, WalletConnect, etc.) |
-| `react-router-dom` v7 | Client-side routing |
-| `framer-motion` | Animations |
+## Settings
+
+| Variable | Effect |
+|----------|--------|
+| `VITE_BACKEND_URL` | API origin for production builds; empty means same origin |
+| `VITE_SOLANA_CLUSTER` | Cluster the sponsor page tells wallets to use |
+| `VITE_TOURNAMENTS` | `true` shows the tournaments page, nav link and card |
+
+The deploy (`infra/ops/scripts/deploy.ps1`) builds the site from a clean
+checkout and sets `VITE_BACKEND_URL` from its `-Domain`. Vite reads the others
+from `apps/website/.env` and `.env.production`, which are not in git: a deploy
+from a fresh worktree needs them copied in.
 
 ## Architecture notes
 
-- The Anchor IDL for `xfchess-game` must be regenerated (`anchor build`) and copied here whenever the Solana program instructions change.
-- Wallet context wraps the entire app; access the connected wallet via `useWallet()` from `@solana/wallet-adapter-react`.
-- Transactions are built using `@coral-xyz/anchor`'s `Program` class — never construct raw transactions manually. The backend signing routes return partially-built transactions that the frontend completes and signs.
-- Ephemeral Rollup moves use the `@magicblock-labs/ephemeral-rollups-sdk` to target the MagicBlock RPC endpoint instead of mainnet.
+- **Transactions come from the backend.** The sponsor page asks the backend for
+  a serialized transaction, decodes it with `@solana/web3.js` and sends it with
+  the wallet adapter's `sendTransaction`. Do not build program instructions in
+  the browser.
+- **Wallet adapter is scoped to the sponsor page.** Nothing else connects a
+  wallet; tournament sign-up happens in the game or through a Blink.
+- **`public/actions.json`** maps Blink URLs to `/api/actions/`. nginx serves it
+  to every origin; keep it valid JSON.
+- **`src/lib/xfchess_game.json`** is a copy of the program IDL. The site does
+  not import it, but `programs/xfchess-game/tests/abi_snapshot_tests.rs` and
+  `scripts/verify/count_program_accounts.py` read it, so regenerate it when
+  program instructions or accounts change.

@@ -1,32 +1,45 @@
-# Braid-HTTP Client Module (`client`)
+# Braid-HTTP client module (`client`)
 
-The `client` module provides the high-level API for interacting with Braid-HTTP servers. It is designed to be highly portable, supporting both native (Tokio/reqwest) and WebAssembly (browser fetch) runtimes.
+The client side of Braid-HTTP, for native (Tokio/reqwest) and browser (WebAssembly
+`fetch`) runtimes.
 
-## Key Sub-modules
+## Modules
 
-### Network Implementations (`native_network.rs`, `wasm_network.rs`)
-Implements the `BraidNetwork` trait for different backends.
-- **Native**: Powered by `reqwest` and `tokio`, offering full support for pooling, proxies, and streaming.
-- **WASM**: Designed for the browser, utilizing `js-sys` and `wasm-bindgen-futures` to bridge to the browser's native `fetch` API.
+| Module | Responsibility |
+|--------|----------------|
+| `fetch.rs` | `BraidClient`: builds requests and runs them through the selected network backend; `fetch` and `subscribe` |
+| `native_network.rs`, `wasm_network.rs` | `BraidNetwork` implementations over reqwest and the browser's `fetch` |
+| `subscription.rs` | `Subscription`: an update stream with optional heartbeat timeout |
+| `reliable.rs` | `subscribe_reliable`: a cancellable subscription that resumes from the frontier the application acknowledged |
+| `channel.rs` | `ReliableChannel`: one owner for a subscription, its outgoing updates and their durable cursor |
+| `journal.rs` | Channel journals: application state, pending sends and cursor committed in one transaction |
+| `browser.rs` | Browser capabilities and an IndexedDB channel journal |
+| `credentials.rs` | Credentials scoped to one HTTP origin, kept out of journals |
+| `payload.rs` | Digest-checked references for large outgoing bodies |
+| `retry.rs` | Retry policy, backoff and `Retry-After` handling |
+| `runtime.rs` | Task cancellation and timers without native-only APIs |
+| `parser.rs`, `headers.rs`, `utils.rs` | Response body parsing and Braid header helpers (`Version`, `Parents`, `Merge-Type`) |
+| `multiplex.rs` | Native-only client multiplexing |
+| `config.rs` | `ClientConfig` |
+| `fuzzer.rs` | Test-only fault scenarios |
 
-### Subscription Management (`subscription.rs`, `multiplex.rs`)
-Handles long-lived Braid subscriptions. It manages the connection lifecycle, heartbeats, and ensures that incoming updates are correctly parsed and delivered to the application via async channels.
+## Usage
 
-### Request/Response Engine (`fetch.rs`, `parser.rs`)
-- **`fetch.rs`**: The low-level execution engine that constructs `BraidRequest` objects and dispatches them through the selected network backend.
-- **`parser.rs`**: A robust parser for Braid-HTTP response bodies. It handles both full state snapshots and the Braid-specific patch format (including multipart/related and SFV-encoded patches).
-
-### Reliability (`retry.rs`)
-Implements customizable retry policies and exponential backoff, ensuring that Braid subscriptions remain resilient even in the face of intermittent network instability.
-
-### Headers and Utilities (`headers.rs`, `utils.rs`)
-Helpers for extracting and validating Braid-specific headers (Version, Parents, Merge-Type) from standard HTTP responses.
-
-## Usage Pattern
-
-Most users will interact with this module through the `BraidClient` re-exported at the crate root.
+`BraidClient`, `Subscription` and the request/update types are re-exported at the
+crate root.
 
 ```rust
-let client = BraidClient::new(Config::default());
-let (update_stream, subscription_handle) = client.subscribe("/my-resource").await?;
+use braid_http::{BraidClient, BraidRequest};
+
+let client = BraidClient::new()?;
+let mut subscription = client
+    .subscribe("https://example.com/resource", BraidRequest::new().subscribe())
+    .await?;
+while let Some(update) = subscription.next().await {
+    let update = update?;
+    // apply the update
+}
 ```
+
+For delivery that must survive reconnects, use `subscribe_reliable` and call
+`acknowledge` only after the update has been applied and stored.

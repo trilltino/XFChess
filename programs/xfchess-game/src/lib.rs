@@ -6,7 +6,7 @@ use ephemeral_rollups_sdk::cpi::undelegate_account;
 solana_security_txt::security_txt! {
     name: "XFChess",
     project_url: "https://xfchess.com",
-    contacts: "email:security@xfchess.org,link:https://github.com/trilltino/XFChess/security/advisories/new",
+    contacts: "email:security@xfchess.com,link:https://github.com/trilltino/XFChess/security/advisories/new",
     policy: "https://github.com/trilltino/XFChess/blob/main/SECURITY.md",
     preferred_languages: "en",
     source_code: "https://github.com/trilltino/XFChess",

@@ -16,6 +16,10 @@ The XFChess backend is an Axum HTTP server between the game client and Solana. I
 | `vps_admin` | `src/bin/vps_admin.rs` | VPS admin tasks |
 | `tournament_admin` | `src/bin/tournament_admin.rs` | CLI tournament management |
 | `import_puzzles` | `src/bin/import_puzzles.rs` | Puzzle DB importer |
+| `admin_password` | `src/bin/admin_password.rs` | Makes an `ADMIN_USERS` line (`just admin-password <name>`) |
+| `treasury_signer` | `src/bin/treasury_signer.rs` | Signs and submits `withdraw_treasury` |
+| `er_probe` | `src/bin/er_probe.rs` | Ephemeral Rollup connectivity probe |
+| `convert_keys` | `src/bin/convert_keys.rs` | Prints keypairs in other formats; prints private keys, so run it only on a trusted terminal |
 
 ```bash
 cargo run --bin signing-server
@@ -28,19 +32,20 @@ cargo test test_name   # single test
 ```
 src/
 ├── signing/
-│   ├── routes/          # HTTP handlers (matchmaking, ratings, tournament, PDF mailer)
+│   ├── routes/          # HTTP handlers (auth, games, matchmaking, tournaments, puzzles, admin, RPC proxy)
 │   ├── solana/          # Transaction building + RPC interaction
 │   │   ├── telemetry.rs # Prometheus metric collection
 │   │   └── debug.rs     # Transaction inspection API
-│   ├── cacf/            # Compliance checks (UK, Brazil, Germany, Canada)
 │   ├── social/          # Friends, presence, lobby invites
 │   ├── orchestrator.rs  # Settled tournament games → the format's rules, then on-chain reconcile
 │   ├── elimination/     # Single-elimination bracket: draw, draw-replay rule, chain mirror
 │   ├── swiss/           # Swiss events (wraps swiss-pairing crate): pairing, results, chain mirror
-│   ├── blinks/           # Solana Blinks / actions API
-│   └── storage/tournament.rs  # SQLite-backed tournament store
+│   ├── blinks/          # Solana Blinks / actions API
+│   ├── p2p_relay/       # Lobby JOIN_ACK mailbox
+│   └── storage/         # SQLite-backed stores (tournaments, seat leases, money actions)
+├── infrastructure/      # Router, auth middleware, admin sessions, database setup
 ├── db/                  # SQLite via SQLx
-├── tasks/               # Background tasks (tournament auto-advancement, auto settlement, prize distribution)
+├── tasks/               # Background tasks (settlement, tournament scheduler and prizes, forfeits, anti-cheat)
 ├── telemetry/           # Prometheus setup
 └── error.rs             # Unified error type
 ```
@@ -51,25 +56,24 @@ src/
 
 **Tournament state**: `signing/storage/tournament.rs` is the source of truth for live tournament data, persisted to SQLite (`tournaments` table, JSON blob per record) — it survives server restarts. The same DB also holds user sessions, profiles, and historical data.
 
-**Automatic settlement**: `tasks/settlement_worker.rs` scans active game sessions every 30s, reads the Game PDA on-chain, and auto-submits `finalize_game` (wager payout) once a result is committed — clients never have to call `/game/finalize`. `tasks/tournament_scheduler.rs::spawn_prize_distributor` cranks the permissionless `distribute_tournament_prizes` instruction when a tournament completes, pushing SOL prizes to winners without claim transactions.
+**Automatic settlement**: `tasks/settlement_worker.rs` scans active game sessions every 30s, reads the Game PDA on-chain, and auto-submits `finalize_game` (wager payout) once a result is committed — clients never have to call `/game/finalize`. `tasks/tournament_scheduler.rs::spawn_prize_distributor` cranks the permissionless `distribute_tournament_prizes` instruction when a tournament completes, pushing SOL prizes, and the USDC sponsor prize if there is one, to winners without claim transactions.
 
 **Game event log**: `signing/routes/game_log.rs` is a durable, ordered move/resign/draw/chat/session-info log served over Braid-HTTP 209 (`GET`/`PUT /game/:id/moves` and `/game/:id/chat`), backed by the `game_event_log` SQLite table plus an in-memory per-game `broadcast::Sender<BraidUpdate>` map (**not** `xfchess_braid_server::ResourceHub`/`AppendLog` — its JSON-Patch-wrapped bodies don't decode through `ChessSubscriber`, see the module doc comment for the regression test that proved it). It replaced `relay_bridge.rs`/`chat.rs` for move/resign/chat/session-info sync — those now push to subscribers instead of being polled, and survive a backend restart instead of being dropped. Direct P2P sync between clients (NAT traversal, QUIC) still goes over Iroh gossip via `braid-iroh`; this log is the durable backend-side fallback/catch-up path, not a replacement for gossip. `signing/p2p_relay/` is a **separate, still-live** poll-based mailbox for the lobby JOIN_ACK handshake only (pre-game, before a `game_id` exists) — it was never replaced and must not be deleted. Rooms are written through to SQLite (`p2p_relay_rooms`) and hydrated at startup (`server::run`), so a restart inside the 90s lobby TTL keeps open lobbies, pending handshakes and undelivered messages; a same-host re-announce is idempotent and another node cannot overwrite a live room. Wagered-game participant claims (`SessionInfo`) are cross-checked against on-chain `Game.white`/`black` (`signing/solana/game_participants.rs`) before being trusted into the roster, closing a first-claim-wins race.
 
-**Seat leases** (`storage/seat_lease.rs`, `/game/{id}/seat[/claim]`): one playing device per player per on-chain game. The newest device to claim a seat takes it over; `record_move` and game-log writes from a superseded device get `409 seat_superseded`, and once a seat is claimed a game-log write must also carry that wallet's JWT. Unclaimed seats keep the legacy behaviour for writes, but a relayed move needs the mover's claimed seat: the claim registers the device's `move_signer`, and the newest claim replaces it.
+**Seat leases** (`signing/storage/seat_lease.rs`, `/game/{id}/seat[/claim]`): one playing device per player per on-chain game. The newest device to claim a seat takes it over; `record_move` and game-log writes from a superseded device get `409 seat_superseded`, and once a seat is claimed a game-log write must also carry that wallet's JWT. Unclaimed seats keep the legacy behaviour for writes, but a relayed move needs the mover's claimed seat: the claim registers the device's `move_signer`, and the newest claim replaces it.
 
-**CACF compliance**: Before building a wager transaction, the signing routes check the player's country code against `cacf/` rules. Adding new restricted jurisdictions means adding a file in that directory.
-
-**Wallet identity, backend-verified**: `signing/routes/auth.rs`'s username/email/JWT login is an identity/UX layer on top of wallet identity — the wallet *is* the identity, and the game client fetches a JWT automatically on every wallet connection (`src/multiplayer/network/vps/client.rs`) before any session/lobby action. `require_relay_or_jwt` (`infrastructure/auth_middleware.rs`), which guards the session-key/move/finalize routes, **fails closed**: a request with neither a valid JWT nor a matching `RELAY_SHARED_SECRET` is rejected (401), not passed through. `record_move` lets a participant submit the other player's move (the game creator relays both sides), but only with that player's own signature over it (`signing/move_auth.rs`, message in `braid_chess::move_auth`): the mover's client signs the game, ply, move and the move it answers with its device key, registered as `move_signer` on its seat claim. The signature is published with the move in the Braid log (`MovePayload.auth`, so the gossip wire format is untouched) and the host reads it from there when it relays (`MoveRecorder` in `src/multiplayer/rollup/bridge/move_relay.rs`). The backend holds both players' session keys, so without this check one player could choose the other's moves. Covered by `record_move_relays_only_moves_the_mover_signed` (`signing/routes/main.rs`) and `dual_accept_auth_guards_signing_endpoints` (`tests/e2e_api.rs`).
+**Wallet identity, backend-verified**: `signing/routes/auth.rs`'s username/email/JWT login is an identity/UX layer on top of wallet identity — the wallet *is* the identity, and the game client fetches a JWT automatically on every wallet connection (`crates/xfchess-client-bevy/src/multiplayer/network/vps/client.rs`) before any session/lobby action. `require_relay_or_jwt` (`infrastructure/auth_middleware.rs`), which guards the session-key/move/finalize routes, **fails closed**: a request with neither a valid JWT nor a matching `RELAY_SHARED_SECRET` is rejected (401), not passed through. `record_move` lets a participant submit the other player's move (the game creator relays both sides), but only with that player's own signature over it (`signing/move_auth.rs`, message in `braid_chess::move_auth`): the mover's client signs the game, ply, move and the move it answers with its device key, registered as `move_signer` on its seat claim. The signature is published with the move in the Braid log (`MovePayload.auth`, so the gossip wire format is untouched) and the host reads it from there when it relays (`MoveRecorder` in `crates/xfchess-client-bevy/src/multiplayer/rollup/bridge/move_relay.rs`). The backend holds both players' session keys, so without this check one player could choose the other's moves. Covered by `record_move_relays_only_moves_the_mover_signed` (`signing/routes/main.rs`) and `dual_accept_auth_guards_signing_endpoints` (`tests/e2e_api.rs`).
 
 **Admin auth** (`infrastructure/admin_session.rs`): the only admin credential is a session from `POST /admin/auth/login` (username + password checked against `ADMIN_USERS`, argon2 hashes made by `just admin-password <name>`), sent as `X-Admin-Session` and checked by `require_admin`. There are no admin API keys and no debug fallback; production refuses to start without a usable `ADMIN_USERS`. `ADMIN_TOKEN` is a separate second factor for dispute and refund actions.
 
-**Feature flags**:
-- `ws_subscriber` (default) — enables WebSocket-based live game subscription
-- `polling` — alternative polling mode for environments without WebSocket support
+**Feature flags**: `coverage` adds the route-observation middleware used by the coverage
+tooling (`scripts/coverage/README.md`). `ws_subscriber` (default) and `polling` are
+declared but no code checks them.
 
 ## Database
 
-SQLite with SQLx 0.9, two databases: `data/db/sessions.db` and `data/db/vault.db` (identity/KYC). Their
+SQLite with SQLx 0.9, two databases: `sessions.db` and `vault.db` (identity/KYC), set by
+`SESSION_DB_URL` and `VAULT_DB_URL` (`data/db/` locally, `/opt/xfchess/data/` on the VPS). Their
 schema is in `services/backend/migrations/session/` and `services/backend/migrations/vault/`, one file per
 area. The server applies it on every start; there is no `sqlx migrate` version table.
 Every statement must be idempotent. A new column goes into its `CREATE TABLE` and into an
@@ -82,5 +86,5 @@ Uses `wiremock` for HTTP mocking and `tower` for in-process Axum testing. Integr
 
 ```bash
 cargo test -p backend
-cargo test -p backend -- --test-thread=1   # if tests share SQLite state
+cargo test -p backend -- --test-threads=1   # if tests share SQLite state
 ```

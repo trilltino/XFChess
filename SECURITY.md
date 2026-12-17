@@ -7,9 +7,11 @@ a security issue, please notify us so we can resolve it promptly.
 
 ## Reporting Vulnerabilities
 
-Please report security issues to:
-- Email: security@xfchess.org
+Please report security issues privately:
 - GitHub Security Advisory: [Report a vulnerability](https://github.com/trilltino/XFChess/security/advisories/new)
+- Email: security@xfchess.com
+
+Do not open a public issue for a vulnerability.
 
 Vulnerabilities are relevant even when they are not directly exploitable, for example XSS mitigated by CSP.
 
@@ -17,18 +19,20 @@ Vulnerabilities are relevant even when they are not directly exploitable, for ex
 
 This security policy applies to all of XFChess's source repositories and infrastructure, including:
 
-- **Web Frontend**: Web-based chess interface
-- **Game Client**: Desktop application (Tauri)
-- **Backend API**: REST API for game management
-- **Solana Program**: Smart contract for move verification and tournaments
-- **Infrastructure**: Hosting and deployment infrastructure
+- **Website**: xfchess.com, including tournament sign-up and prize sponsoring
+- **Game client**: the desktop game (Bevy) and the Android app
+- **Wallet app**: the desktop Tauri app that holds wallet sessions and signs transactions
+- **Backend API**: the REST, WebSocket and Braid API, including Solana Actions (Blinks) under `/api/actions/`
+- **Solana program**: `xfchess-game`, covering games, wagers, tournaments and prizes
+- **Infrastructure**: the VPS, its nginx configuration and deployment scripts
 
 ## Contract Security
 
 The XFChess Solana program handles:
 - Game move verification
+- Wager escrow and settlement
 - Tournament management
-- Prize escrow and distribution
+- Prize escrow and distribution, in SOL and USDC
 - Ephemeral Rollups delegation
 
 ### Contract-Specific Vulnerabilities
@@ -46,11 +50,9 @@ Please report issues related to:
 
 When contract vulnerabilities are reported, we will:
 1. **Assess severity** and potential impact on funds
-2. **Pause program** if necessary (using Solana's upgrade authority)
-3. **Deploy fix** after thorough testing on devnet
-4. **Upgrade program** on mainnet
-5. **Compensate affected users** if funds were lost (community fund available)
-6. **Full disclosure** after resolution
+2. **Deploy a fix** after testing on devnet. The program has no global pause switch; an urgent fix is a program upgrade by the upgrade authority.
+3. **Upgrade the program** on every cluster where it is deployed
+4. **Disclose** after resolution
 
 ## Rules for Testing Production Infrastructure
 
@@ -75,7 +77,7 @@ Please do not submit issues regarding:
 - Previously known vulnerable software or libraries without a working Proof of Concept
 - Vulnerabilities requiring access to a user's browser, or a smartphone, or email account
 - CSRF from local files (file://)
-- Cheating at puzzles or training modes (these are for practice, not competition)
+- Cheating in practice modes that pay nothing. Cheating that earns a puzzle reward, a wager or a tournament prize is in scope.
 
 ## Response Targets
 

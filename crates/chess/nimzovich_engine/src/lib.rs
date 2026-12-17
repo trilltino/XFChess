@@ -1,9 +1,9 @@
-//! A minimax chess AI with alpha-beta pruning, transposition tables, and
-//! iterative deepening search. One crate serves two builds: the full `std`
-//! search engine used by the game client and backend, and a `no_std`
-//! move-generation-only subset (`on_chain*` modules) that gets compiled into
-//! the Solana program via `chess-logic-on-chain`. See the crate README for
-//! the module map and the `std`/`no_std` feature boundary.
+//! The on-chain chess core: a `no_std` move-generation and validation subset
+//! (`on_chain*` modules) compiled into the Solana program through its
+//! `chess_logic_on_chain` module. The `std` build adds the original minimax
+//! search (alpha-beta, transposition tables, iterative deepening), kept for
+//! perft and tests; no application links it. See the crate README for the
+//! module map and the `std`/`no_std` feature boundary.
 //!
 //! ## Architecture Philosophy
 //!

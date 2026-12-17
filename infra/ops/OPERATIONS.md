@@ -101,14 +101,14 @@ Every store update must be signed by the same keystore. Keep two offline copies 
 ## Monitoring and backups
 
 Local monitoring: `bash infra/ops/monitoring/setup-local.sh`. Production monitoring:
-`bash /opt/xfchess/infra/ops/monitoring/setup.sh`, or deploy with `-UpdateMonitoring`.
+`bash /opt/xfchess/ops/monitoring/setup.sh`, or deploy with `-UpdateMonitoring`.
 Back up the existing Grafana data volume before upgrading from the older stack;
 application release rollback does not downgrade monitoring databases. See the
 [Grafana upgrade guide](https://grafana.com/docs/grafana/latest/upgrade-guide/).
 
 All dashboards bind loopback. Forward them with
 `ssh -N -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 deploy@SERVER`.
-Grafana's password stays in `monitoring/.env`. Optional Telegram settings in that
+Grafana's password stays in `/opt/xfchess/monitoring/.env` on the server. Optional Telegram settings in that
 file enable delivery; absent settings leave alerts visible in Alertmanager.
 
 Set `BACKUP_AGE_RECIPIENT`, `BACKUP_REMOTE` and `RCLONE_CONFIG` in the backend env.
@@ -123,12 +123,13 @@ secret environment need their own recovery policy; this timer covers SQLite only
 ## Validation
 
 ```bash
-docker run --rm -v "$PWD/ops:/work:ro" debian:bookworm-slim bash -c \
+docker run --rm -v "$PWD/infra/ops:/work:ro" debian:bookworm-slim bash -c \
   'apt-get update -qq && apt-get install -y -qq python3 sqlite3 age nginx openssl >/dev/null && python3 /work/tests/integration.py'
 docker run --rm --network none --entrypoint promtool -v "$PWD/infra/ops/monitoring:/etc/prometheus:ro" \
   prom/prometheus:v3.15.0 test rules /etc/prometheus/tests/rules.yml
 ```
 
 The Linux fixture refuses to run outside a disposable root Docker container.
-See [the validation coverage](docs/E2E_REMEDIATION.md) and
+See [the validation coverage](docs/VALIDATION.md),
+[website deployment](docs/WEBSITE_DEPLOYMENT.md) and
 [the hosted checklist](docs/HOSTED_BACKEND_CHECKLIST.md).

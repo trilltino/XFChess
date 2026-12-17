@@ -1,27 +1,16 @@
-# Braid-HTTP Protocol Module (`protocol`)
+# Braid-HTTP protocol module (`protocol`)
 
-The `protocol` module is the low-level byte-crunching engine of the Braid implementation. It handles the serialization and deserialization of the Braid-HTTP protocol rules.
+The wire format: converts `Update`, `Version` and `Patch` values to and from
+Braid-HTTP bytes. It has no networking of its own.
 
-## Responsibility
+| Module | Responsibility |
+|--------|----------------|
+| `headers.rs`, `parser.rs` | Parsing `Version`, `Parents`, `Content-Range` and related headers (Structured Field Values) |
+| `formatter.rs` | Formatting headers and subscription updates, including the bare-CRLF heartbeat |
+| `text.rs` | Text patches: ranges count Unicode scalar values and every patch addresses the same base |
+| `multiplex.rs` | Framing for the Braid Multiplexing Protocol v1.0 |
+| `constants.rs` | Header names, status codes (209 subscription update, 293 merge conflict) and patch MIME types |
 
-This module is responsible for translating high-level Rust types (`Update`, `Version`, `Patch`) into the specific wire format required by the Braid-HTTP specification.
-
-### Header Engineering (`headers.rs`, `formatter.rs`)
-- Implements parsing and formatting for Braid-specific headers using Structured Field Values (SFV).
-- Handles complex `Version` and `Parents` header logic, including support for vector clocks and structured version identifiers.
-- Defines the `Merge-Type` and `Patch-Type` negotiation logic.
-
-### Stream Multiplexing (`multiplex.rs`)
-Handles the orchestration of multiple Braid updates within a single long-lived HTTP stream. This includes managing the boundaries between updates and ensuring that metadata is correctly associated with body patches.
-
-### Constants (`constants.rs`)
-Centralized registry of the Braid protocol specification constants, including:
-- Standard header names (e.g., `Subscribe`, `Version`, `Parents`).
-- Protocol codes (e.g., HTTP 209).
-- MIME types for common Braid patch formats.
-
-## Key Logic
-
-- **Serialization**: Converting version DAGs into the `Parents` header format.
-- **Discovery**: Detecting Braid capability in remote servers via the `Version` header in the first response.
-- **Parsing**: A state-machine based parser for the Braid subscription stream.
+The subscription stream parser accepts LF and CRLF, single range patches,
+`Patches:` counts and MIME patch counts, and rejects conflicting lengths or
+counts and incomplete frames. Braid has no MIME boundaries between updates.

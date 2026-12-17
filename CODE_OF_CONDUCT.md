@@ -2,7 +2,7 @@
 
 Last updated: 2026-05-02
 
-If you have experienced or witnessed a violation of this code, please report it to conduct@xfchess.org. All reports will be handled with strict confidentiality.
+If you have experienced or witnessed a violation of this code, please report it to conduct@xfchess.com. All reports will be handled with strict confidentiality.
 
 ## Our Pledge
 
@@ -37,7 +37,7 @@ Community leaders have the right and responsibility to remove, edit, or reject m
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the community leaders responsible for enforcement at conduct@xfchess.org.
+Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the community leaders responsible for enforcement at conduct@xfchess.com.
 
 All complaints will be reviewed and investigated promptly and fairly.
 

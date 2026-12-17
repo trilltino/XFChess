@@ -7,15 +7,14 @@ The **protocol design** is by the [Braid working group](https://braid.org), spec
 [`draft-toomim-httpbis-braid-http`](https://datatracker.ietf.org/doc/html/draft-toomim-httpbis-braid-http).
 
 The **Rust implementation** is by the XFChess author, seeded from their own
-[braid-reborn](https://github.com/braid-org/braid-rs), licensed MIT OR
-Apache-2.0. A copy of those licenses is preserved in `LICENSE-MIT` and
-`LICENSE-APACHE` at the workspace root.
+[braid-reborn](https://github.com/trilltino/braid-reborn), licensed MIT OR
+Apache-2.0. Copies of those licenses are in `crates/network/braid-http/LICENSE-MIT`
+and `LICENSE-APACHE`.
 
-> **Licensing note.** The workspace root `LICENSE` is AGPL-3.0 (the game), while
-> `[workspace.package]` declares `MIT/Apache-2.0` and these crates derive from
-> MIT/Apache-2.0 code. The `braid-*` crates are MIT OR Apache-2.0; the AGPL
-> covers the game, not this protocol stack. Resolve the per-crate `license`
-> fields before publishing any of them.
+> **Licensing note.** The workspace root `LICENSE` is AGPL-3.0 (the game), and
+> `[workspace.package]` declares `AGPL-3.0-or-later`, which this crate inherits.
+> `braid-http` declares `MIT OR Apache-2.0`. Resolve each crate's `license`
+> field before publishing any of them.
 
 XFChess-specific changes:
 - Replaced chat/FS resource model with chess tournament resources.
