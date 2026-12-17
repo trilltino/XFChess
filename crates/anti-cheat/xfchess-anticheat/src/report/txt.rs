@@ -23,10 +23,7 @@ pub fn render(report: &AcReport) -> String {
         GameResult::Draw => "½-½",
     };
     out.push_str(&format!("Result    : {result_str}\n"));
-    out.push_str(&format!(
-        "Engine    : {}  depth={}\n",
-        report.engine_version, report.analysis_depth
-    ));
+    out.push_str(&format!("Engine    : {}\n", report.engine_version));
     out.push_str(&format!("{thin}\n"));
 
     for (label, side) in [("WHITE", &report.white), ("BLACK", &report.black)] {

@@ -735,8 +735,16 @@ impl Live {
                 .is_some_and(|r| r.iter().any(|r| r["reason"] == json!(reason))),
             "expected a {reason} hold: {event}"
         );
-        let ledger = block_in_place(|| fetch_prize_ledger(&self.rpc, &self.program, id))
-            .map_err(|e| anyhow!(e))?;
+        // A failed request reads as a missing account, so try a few times.
+        let mut ledger = Err(String::new());
+        for _ in 0..4 {
+            ledger = block_in_place(|| fetch_prize_ledger(&self.rpc, &self.program, id));
+            if ledger.is_ok() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(3)).await;
+        }
+        let ledger = ledger.map_err(|e| anyhow!(e))?;
         ensure!(
             ledger.status != TOURNAMENT_STATUS_COMPLETED,
             "a held event must not be finished on chain"

@@ -4,19 +4,26 @@ use std::sync::mpsc::{sync_channel, Receiver};
 use std::time::{Duration, Instant};
 use tracing::debug;
 
+use crate::config::MAX_MULTIPV;
 use crate::error::{AcError, AcResult};
+use crate::types::EngineLine;
 
 #[derive(Debug, Clone)]
 pub struct PosResult {
     pub top1_cp: i32,
     pub top2_cp: i32,
     pub best_move: String,
+    /// The best moves, best first, as many as the MultiPV setting asked for and the
+    /// position has. Empty when the game is over.
+    pub lines: Vec<EngineLine>,
 }
 
 pub struct StockfishHandle {
     child: Child,
     stdin: ChildStdin,
     lines: Receiver<AcResult<String>>,
+    name: String,
+    multipv: usize,
 }
 
 impl StockfishHandle {
@@ -77,14 +84,25 @@ impl StockfishHandle {
             child,
             stdin,
             lines,
+            name: String::new(),
+            multipv: 1,
         };
 
         sf.send("uci")?;
-        sf.wait_for("uciok", timeout_ms)?;
+        sf.name = sf
+            .wait_for("uciok", timeout_ms)?
+            .unwrap_or_else(|| "unknown engine".into());
+        // One thread, so the same position and amount of work always give the same answer.
+        sf.send("setoption name Threads value 1")?;
         sf.send("isready")?;
         sf.wait_for("readyok", timeout_ms)?;
 
         Ok(sf)
+    }
+
+    /// The engine's own name and version, from its `id name` line.
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
     fn send(&mut self, cmd: &str) -> AcResult<()> {
@@ -102,20 +120,29 @@ impl StockfishHandle {
             })?
     }
 
-    fn wait_for(&mut self, token: &str, timeout_ms: u64) -> AcResult<()> {
+    /// Reads until `token`, returning the engine's name if it gave one on the way.
+    fn wait_for(&mut self, token: &str, timeout_ms: u64) -> AcResult<Option<String>> {
         let deadline = deadline(timeout_ms)?;
+        let mut name = None;
         loop {
             if Instant::now() > deadline {
                 return Err(AcError::StockfishTimeout(timeout_ms));
             }
-            if self.read_line(deadline, timeout_ms)?.trim() == token {
-                return Ok(());
+            let line = self.read_line(deadline, timeout_ms)?;
+            let line = line.trim();
+            if line == token {
+                return Ok(name);
+            }
+            if let Some(id) = line.strip_prefix("id name ") {
+                name = Some(id.chars().take(80).collect());
             }
         }
     }
 
-    pub fn analyse(&mut self, fen: &str, depth: u8, movetime_ms: u64) -> AcResult<PosResult> {
-        if depth == 0 || movetime_ms == 0 || fen.contains(['\r', '\n']) {
+    /// Searches `nodes` positions from `fen`. `timeout_ms` only guards against a stuck
+    /// engine; the answer depends on the position and `nodes` alone.
+    pub fn analyse(&mut self, fen: &str, nodes: u64, timeout_ms: u64) -> AcResult<PosResult> {
+        if nodes == 0 || timeout_ms == 0 || fen.contains(['\r', '\n']) {
             return Err(AcError::InvalidInput(
                 "invalid engine search request".into(),
             ));
@@ -126,17 +153,15 @@ impl StockfishHandle {
                 top1_cp: if game.is_checkmate() { -30_000 } else { 0 },
                 top2_cp: 0,
                 best_move: String::new(),
+                lines: Vec::new(),
             });
         }
-        let timeout_ms = movetime_ms
-            .checked_mul(3)
-            .ok_or_else(|| AcError::InvalidInput("search duration is out of range".into()))?;
         let deadline = deadline(timeout_ms)?;
         self.send("ucinewgame")?;
         self.send(&format!("position fen {fen}"))?;
-        self.send(&format!("go depth {depth} movetime {movetime_ms}"))?;
+        self.send(&format!("go nodes {nodes}"))?;
 
-        let mut scores: [Option<(i32, String)>; 2] = [None, None];
+        let mut scores: Vec<Option<(i32, String)>> = vec![None; self.multipv];
 
         loop {
             if Instant::now() > deadline {
@@ -158,7 +183,7 @@ impl StockfishHandle {
                                 .checked_sub(1)
                                 .filter(|index| *index < scores.len())
                                 .ok_or_else(|| {
-                                    AcError::UciParse("MultiPV index must be one or two".into())
+                                    AcError::UciParse("MultiPV index out of range".into())
                                 })?;
                             if !game.is_legal_uci(&mv) {
                                 return Err(AcError::UciParse(
@@ -172,10 +197,16 @@ impl StockfishHandle {
             }
         }
 
-        let (top1_cp, best_move) = scores[0]
-            .take()
+        // Fewer lines than asked for when the position has fewer moves; never a gap.
+        let lines: Vec<EngineLine> = scores
+            .into_iter()
+            .map_while(|line| line.map(|(cp, move_uci)| EngineLine { move_uci, cp }))
+            .collect();
+        let best = lines
+            .first()
             .ok_or_else(|| AcError::UciParse("no principal variation score returned".into()))?;
-        let top2_cp = scores[1].as_ref().map(|(cp, _)| *cp).unwrap_or(top1_cp);
+        let (top1_cp, best_move) = (best.cp, best.move_uci.clone());
+        let top2_cp = lines.get(1).map_or(top1_cp, |line| line.cp);
 
         debug!("[stockfish] fen={fen} top1={top1_cp} top2={top2_cp} best={best_move}");
 
@@ -183,14 +214,20 @@ impl StockfishHandle {
             top1_cp,
             top2_cp,
             best_move,
+            lines,
         })
     }
 
+    /// How many of the best moves to rank, from 1 to [`MAX_MULTIPV`].
     pub fn set_multipv(&mut self, n: u8) -> AcResult<()> {
-        if !(1..=2).contains(&n) {
-            return Err(AcError::InvalidInput("MultiPV must be one or two".into()));
+        if !(1..=MAX_MULTIPV).contains(&n) {
+            return Err(AcError::InvalidInput(format!(
+                "MultiPV must be from 1 to {MAX_MULTIPV}"
+            )));
         }
-        self.send(&format!("setoption name MultiPV value {n}"))
+        self.send(&format!("setoption name MultiPV value {n}"))?;
+        self.multipv = usize::from(n);
+        Ok(())
     }
 }
 
@@ -301,10 +338,23 @@ mod tests {
         std::io::stdout().flush()?;
         for line in std::io::stdin().lock().lines() {
             match line?.as_str() {
-                "uci" => println!("uciok"),
+                "uci" => println!("id name FakeFish 1\nuciok"),
                 "isready" => println!("readyok"),
+                // Answers only a search by node count.
+                command if mode == "ranked" && command.starts_with("go nodes ") => {
+                    for (rank, (cp, mv)) in [(31, "e2e4"), (25, "d2d4"), (12, "g1f3")]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        println!(
+                            "info depth 9 multipv {} score cp {cp} nodes 900 pv {mv}",
+                            rank + 1
+                        );
+                    }
+                    println!("bestmove e2e4");
+                }
                 command if command.starts_with("go ") => {
-                    if mode == "search-silent" {
+                    if mode == "search-silent" || mode == "ranked" {
                         std::thread::sleep(Duration::from_secs(30));
                     } else {
                         println!(
@@ -334,11 +384,29 @@ mod tests {
         let mut engine = StockfishHandle::spawn_command(fake_command("search-silent")?, 2_000)?;
         let started = Instant::now();
         assert!(matches!(
-            engine.analyse(xfchess_rules::STARTING_FEN, 1, 50),
+            engine.analyse(xfchess_rules::STARTING_FEN, 1, 150),
             Err(AcError::StockfishTimeout(150))
         ));
         drop(engine);
         assert!(started.elapsed() < Duration::from_secs(3));
+        Ok(())
+    }
+
+    #[test]
+    fn a_search_by_node_count_keeps_every_ranked_move_and_names_the_engine() -> anyhow::Result<()> {
+        let mut engine = StockfishHandle::spawn_command(fake_command("ranked")?, 2_000)?;
+        assert_eq!(engine.name(), "FakeFish 1");
+        engine.set_multipv(3)?;
+        let found = engine.analyse(xfchess_rules::STARTING_FEN, 1_000, 2_000)?;
+        let ranked: Vec<(&str, i32)> = found
+            .lines
+            .iter()
+            .map(|line| (line.move_uci.as_str(), line.cp))
+            .collect();
+        assert_eq!(ranked, [("e2e4", 31), ("d2d4", 25), ("g1f3", 12)]);
+        assert_eq!((found.top1_cp, found.top2_cp), (31, 25));
+        assert_eq!(found.best_move, "e2e4");
+        assert!(engine.set_multipv(MAX_MULTIPV + 1).is_err());
         Ok(())
     }
 

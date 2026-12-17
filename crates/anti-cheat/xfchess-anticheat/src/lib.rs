@@ -23,15 +23,14 @@ pub async fn analyse_game(
 ) -> AcResult<AcReport> {
     cfg.validate()?;
     let sf_path = cfg.stockfish_path.clone();
-    let depth = cfg.analysis_depth;
     let analysis_cfg = cfg.clone();
 
     // Run the CPU-bound Stockfish work on a blocking thread
-    let (game, white_evals, black_evals) = tokio::task::spawn_blocking(move || {
+    let (game, engine, white_evals, black_evals) = tokio::task::spawn_blocking(move || {
         let mut sf = StockfishHandle::spawn(&sf_path)?;
-        sf.set_multipv(2)?;
+        sf.set_multipv(analysis_cfg.multipv)?;
         let (white, black) = evaluate_all_plies(&mut sf, &game, &analysis_cfg)?;
-        AcResult::Ok((game, white, black))
+        AcResult::Ok((game, sf.name().to_string(), white, black))
     })
     .await
     .map_err(|e| error::AcError::Stockfish(format!("spawn_blocking panicked: {e}")))??;
@@ -53,50 +52,67 @@ pub async fn analyse_game(
         result: game.result,
         white,
         black,
-        engine_version: format!("stockfish-depth{depth}"),
-        analysis_depth: depth,
+        engine_version: engine_version(&engine, cfg),
+        analysis_nodes: cfg.analysis_nodes,
         analysed_at_ms: now_ms,
     })
 }
 
-fn evaluate_all_plies(
+/// The engine, its version and the work per position: what it takes to repeat a result.
+pub fn engine_version(engine: &str, cfg: &AcConfig) -> String {
+    format!(
+        "{engine}; nodes={}; multipv={}",
+        cfg.analysis_nodes, cfg.multipv
+    )
+}
+
+/// Each position is searched once: the one after a move is the one before the next, so
+/// one search gives both the best line before a move and the value of the move played.
+/// Public so the private lab analyses its games exactly as the server does.
+pub fn evaluate_all_plies(
     sf: &mut StockfishHandle,
     game: &GameRecord,
     cfg: &AcConfig,
 ) -> AcResult<(Vec<PlyEval>, Vec<PlyEval>)> {
-    let mut white_evals: Vec<PlyEval> = Vec::new();
-    let mut black_evals: Vec<PlyEval> = Vec::new();
-
-    let mut fen_before = game.start_fen.as_str();
     for (index, mv) in game.moves.iter().enumerate() {
         if usize::try_from(mv.ply).ok() != Some(index) {
             return Err(error::AcError::InvalidInput(
                 "analysis plies must be contiguous and zero-based".into(),
             ));
         }
-
-        if fen_before.is_empty() {
+        if mv.fen_after.is_empty() {
             return Err(error::AcError::InvalidInput(format!(
-                "missing position before ply {}",
+                "missing position after ply {}",
                 mv.ply
             )));
         }
+    }
+    if game.start_fen.is_empty() {
+        return Err(error::AcError::InvalidInput(
+            "missing starting position".into(),
+        ));
+    }
 
-        let pos = sf.analyse(fen_before, cfg.analysis_depth, cfg.movetime_ms)?;
+    let mut white_evals: Vec<PlyEval> = Vec::new();
+    let mut black_evals: Vec<PlyEval> = Vec::new();
+    let search = |sf: &mut StockfishHandle, fen: &str| {
+        sf.analyse(fen, cfg.analysis_nodes, cfg.search_timeout_ms)
+    };
 
-        let played_eval =
-            eval_after_played_move(sf, &mv.fen_after, cfg.analysis_depth, cfg.movetime_ms)?;
-        let cpl = cpl_from_evals(pos.top1_cp, played_eval);
-        let is_t1 = pos.best_move == mv.move_uci;
-
+    let mut before = search(sf, &game.start_fen)?;
+    for mv in &game.moves {
+        let after = search(sf, &mv.fen_after)?;
+        // The position after the move is scored for the opponent.
+        let cpl = cpl_from_evals(before.top1_cp, after.top1_cp.saturating_neg());
         let eval = PlyEval {
             ply: mv.ply,
             move_uci: mv.move_uci.clone(),
-            top1_cp: pos.top1_cp,
-            top2_cp: pos.top2_cp,
+            top1_cp: before.top1_cp,
+            top2_cp: before.top2_cp,
             cpl,
-            is_t1,
+            is_t1: before.best_move == mv.move_uci,
             latency_ms: mv.latency_ms,
+            lines: std::mem::take(&mut before.lines),
         };
 
         if mv.ply % 2 == 0 {
@@ -104,27 +120,10 @@ fn evaluate_all_plies(
         } else {
             black_evals.push(eval);
         }
-        fen_before = &mv.fen_after;
+        before = after;
     }
 
     Ok((white_evals, black_evals))
-}
-
-fn eval_after_played_move(
-    sf: &mut StockfishHandle,
-    fen_after: &str,
-    depth: u8,
-    movetime: u64,
-) -> AcResult<i32> {
-    if fen_after.is_empty() {
-        return Err(error::AcError::InvalidInput(
-            "missing position after move".into(),
-        ));
-    }
-    Ok(sf
-        .analyse(fen_after, depth, movetime)?
-        .top1_cp
-        .saturating_neg())
 }
 
 fn cpl_from_evals(best_before_cp: i32, played_after_cp: i32) -> i32 {

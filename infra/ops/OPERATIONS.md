@@ -64,8 +64,13 @@ chmod 755 /usr/local/bin/xfchess-stockfish
 ```
 
 and `STOCKFISH_PATH=/usr/local/bin/xfchess-stockfish` with `AC_WORKERS=1` in `/opt/xfchess/.env`.
-The engine then uses one processor at low priority. Above about 32 players per event, move
-the analysis to a second small server.
+The engine then uses one processor at low priority. Each position gets the same fixed
+amount of work (`AC_NODES`, default 1,000,000) and its best 5 moves are kept (`AC_MULTIPV`),
+so a busy server gives the same answer as an idle one. On the live server that is about
+3.6 seconds a position, roughly 5 minutes for a 40-move game. Games are checked in order
+of need: tournament games, then wagers by size, then free games. Every engine result is
+kept in `anticheat_analyses`, so a game can be judged again later with the same numbers.
+Above about 32 players per event, move the analysis to a second small server.
 
 Tournament prizes are released only once every game has a result. A game the analysis
 could not check, one sent to review or flagged, and one the players ended early hold the

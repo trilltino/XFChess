@@ -6,7 +6,24 @@ use crate::config::AcConfig;
 use crate::cross_game;
 use crate::detector::Detector;
 use crate::report::{json, txt};
-use crate::types::{AcReport, SideAnalysis, Verdict};
+use crate::types::{AcReport, PlyEval, SideAnalysis, Verdict};
+
+/// The engine results stored for a game, in ply order, if it had a full analysis.
+pub async fn load_evals(
+    pool: &SqlitePool,
+    game_id: &str,
+    engine_version: &str,
+) -> crate::error::AcResult<Option<Vec<PlyEval>>> {
+    let row: Option<(String,)> = sqlx::query_as(
+        "SELECT evals FROM anticheat_analyses WHERE game_id = ? AND engine_version = ?",
+    )
+    .bind(game_id)
+    .bind(engine_version)
+    .fetch_optional(pool)
+    .await?;
+    row.map(|(json,)| serde_json::from_str(&json).map_err(Into::into))
+        .transpose()
+}
 
 pub async fn save_report(
     pool: &SqlitePool,
@@ -33,16 +50,16 @@ pub async fn save_report(
 
     sqlx::query(
         r#"INSERT OR REPLACE INTO anticheat_verdicts
-           (game_id, engine_version, analysis_depth,
+           (game_id, engine_version, analysis_depth, analysis_nodes,
             white_pubkey, black_pubkey,
             white_verdict, black_verdict,
             white_score, black_score,
             white_signals, black_signals, report_path)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
+           VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
     )
     .bind(&report.game_id)
     .bind(&report.engine_version)
-    .bind(report.analysis_depth as i64)
+    .bind(i64::try_from(report.analysis_nodes).unwrap_or(i64::MAX))
     .bind(&report.white.pubkey)
     .bind(&report.black.pubkey)
     .bind(report.white.verdict.as_str())
@@ -52,6 +69,23 @@ pub async fn save_report(
     .bind(&white_signals)
     .bind(&black_signals)
     .bind(path_str)
+    .execute(&mut *transaction)
+    .await?;
+
+    let mut evals: Vec<&PlyEval> = report
+        .white
+        .ply_evals
+        .iter()
+        .chain(&report.black.ply_evals)
+        .collect();
+    evals.sort_by_key(|eval| eval.ply);
+    sqlx::query(
+        "INSERT OR REPLACE INTO anticheat_analyses (game_id, engine_version, evals)
+         VALUES (?, ?, ?)",
+    )
+    .bind(&report.game_id)
+    .bind(&report.engine_version)
+    .bind(serde_json::to_string(&evals)?)
     .execute(&mut *transaction)
     .await?;
 
@@ -170,20 +204,42 @@ mod tests {
         sqlx::query("INSERT INTO anticheat_queue (game_id) VALUES ('42')")
             .execute(&pool)
             .await?;
-        let report = AcReport {
+        let mut report = AcReport {
             game_id: "42".into(),
             context: GameContext::Pvp { wager_sol: 0.0 },
             result: GameResult::Draw,
             white: side("white"),
             black: side("black"),
             engine_version: "fake".into(),
-            analysis_depth: 1,
+            analysis_nodes: 1,
             analysed_at_ms: 0,
         };
+        let best = vec![crate::types::EngineLine {
+            move_uci: "d2d4".into(),
+            cp: 30,
+        }];
+        report.black.ply_evals.push(PlyEval {
+            ply: 1,
+            move_uci: "e7e5".into(),
+            ..PlyEval::default()
+        });
+        report.white.ply_evals.push(PlyEval {
+            ply: 0,
+            move_uci: "e2e4".into(),
+            lines: best.clone(),
+            ..PlyEval::default()
+        });
         crate::engine::job_queue::save_and_complete(&pool, &report, &AcConfig::default(), &Silent)
             .await?;
         crate::engine::job_queue::save_and_complete(&pool, &report, &AcConfig::default(), &Silent)
             .await?;
+        let stored = load_evals(&pool, "42", "fake")
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("the engine results were not kept"))?;
+        let moves: Vec<&str> = stored.iter().map(|e| e.move_uci.as_str()).collect();
+        assert_eq!(moves, ["e2e4", "e7e5"], "both sides, in the order played");
+        assert_eq!(stored[0].lines, best);
+        assert!(load_evals(&pool, "42", "other engine").await?.is_none());
         let queued: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM anticheat_queue")
             .fetch_one(&pool)
             .await?;

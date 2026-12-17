@@ -1,14 +1,17 @@
 -- Anti-cheat: the analysis queue, per-game verdicts, rolling per-player stats,
 -- client move telemetry and multi-account linkage signals.
 
--- Finalized games waiting for engine analysis.
+-- Finalized games waiting for engine analysis. Higher priority is checked first:
+-- tournament games, then wagers by size in lamports, then free games.
 CREATE TABLE IF NOT EXISTS anticheat_queue (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     game_id     TEXT    NOT NULL UNIQUE,
     queued_at   INTEGER NOT NULL DEFAULT (strftime('%s','now')),
     attempts    INTEGER NOT NULL DEFAULT 0,
-    last_error  TEXT
+    last_error  TEXT,
+    priority    INTEGER NOT NULL DEFAULT 0
 );
+ALTER TABLE anticheat_queue ADD COLUMN priority INTEGER NOT NULL DEFAULT 0;
 
 CREATE INDEX IF NOT EXISTS idx_acqueue_queued ON anticheat_queue (queued_at);
 
@@ -17,7 +20,8 @@ CREATE TABLE IF NOT EXISTS anticheat_verdicts (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     game_id         TEXT    NOT NULL,
     engine_version  TEXT    NOT NULL DEFAULT 'stockfish',
-    analysis_depth  INTEGER NOT NULL DEFAULT 18,
+    analysis_depth  INTEGER NOT NULL DEFAULT 18,  -- searches limited by depth, before nodes
+    analysis_nodes  INTEGER NOT NULL DEFAULT 0,   -- positions searched per position
     white_pubkey    TEXT    NOT NULL,
     black_pubkey    TEXT    NOT NULL,
     white_verdict   TEXT    NOT NULL,   -- Clean | Review | Flag
@@ -30,12 +34,23 @@ CREATE TABLE IF NOT EXISTS anticheat_verdicts (
     analysed_at     INTEGER NOT NULL DEFAULT (strftime('%s','now')),
     UNIQUE(game_id, engine_version)
 );
+ALTER TABLE anticheat_verdicts ADD COLUMN analysis_nodes INTEGER NOT NULL DEFAULT 0;
 
 CREATE INDEX IF NOT EXISTS idx_acverdicts_white ON anticheat_verdicts (white_pubkey, analysed_at);
 CREATE INDEX IF NOT EXISTS idx_acverdicts_black ON anticheat_verdicts (black_pubkey, analysed_at);
 
 -- Covered by UNIQUE(game_id, engine_version).
 DROP INDEX IF EXISTS idx_acverdicts_game;
+
+-- Every engine result of a full analysis, so a game can be judged again, by a later
+-- detector or for an appeal, with exactly the same numbers.
+CREATE TABLE IF NOT EXISTS anticheat_analyses (
+    game_id         TEXT    NOT NULL,
+    engine_version  TEXT    NOT NULL,
+    evals           TEXT    NOT NULL,   -- JSON, one entry per ply in order, both sides
+    analysed_at     INTEGER NOT NULL DEFAULT (strftime('%s','now')),
+    PRIMARY KEY (game_id, engine_version)
+);
 
 -- Running statistics per player, written by xfchess-anticheat.
 CREATE TABLE IF NOT EXISTS player_anticheat_stats (

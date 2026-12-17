@@ -142,8 +142,9 @@ pub async fn enqueue_game_analysis(state: &AppState, game: FinalizedGame) {
     }
 
     // Persist the pending row before enqueueing so queue saturation or crashes cannot bypass the prize gate.
-    sqlx::query("INSERT OR IGNORE INTO anticheat_queue (game_id) VALUES (?)")
+    sqlx::query("INSERT OR IGNORE INTO anticheat_queue (game_id, priority) VALUES (?, ?)")
         .bind(&game_id_str)
+        .bind(record.context.priority())
         .execute(&pool)
         .await
         .ok();
@@ -208,7 +209,7 @@ async fn sweep_once(state: &AppState, max_attempts: i64) {
          WHERE v.game_id IS NULL
            AND q.attempts < ?
            AND q.queued_at < strftime('%s','now') - (? << q.attempts)
-         ORDER BY q.queued_at ASC LIMIT ?",
+         ORDER BY q.priority DESC, q.queued_at ASC LIMIT ?",
     )
     .bind(max_attempts)
     // Each failed attempt doubles the wait: 10, 20, then 40 minutes after the game.

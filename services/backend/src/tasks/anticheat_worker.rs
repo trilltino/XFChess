@@ -23,8 +23,8 @@ pub fn require_detector(production: bool, present: bool) -> Result<(), String> {
 pub fn spawn_anticheat_workers(pool: sqlx::SqlitePool) -> anyhow::Result<AnalysisQueue> {
     let cfg = Arc::new(AcConfig::from_env());
     info!(
-        "[anticheat] starting {} Stockfish worker(s) at depth {}",
-        cfg.worker_count, cfg.analysis_depth
+        "[anticheat] starting {} Stockfish worker(s): {} nodes per position, best {} moves",
+        cfg.worker_count, cfg.analysis_nodes, cfg.multipv
     );
     Ok(spawn_workers(cfg, xfchess_detector::detector(), pool)?)
 }

@@ -2,13 +2,13 @@ use crate::types::AcReport;
 
 pub fn render(report: &AcReport) -> serde_json::Value {
     serde_json::json!({
-        "schema_version": 2,
+        "schema_version": 3,
         "game_id": report.game_id,
         "context": report.context,
         "result": report.result,
         "engine": {
             "name": report.engine_version,
-            "depth": report.analysis_depth,
+            "nodes": report.analysis_nodes,
         },
         "analysed_at_ms": report.analysed_at_ms,
         "white": side_json(&report.white),

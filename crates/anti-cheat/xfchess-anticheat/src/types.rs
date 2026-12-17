@@ -19,6 +19,21 @@ pub enum GameContext {
     Tournament { tournament_id: u64, round: u32 },
 }
 
+impl GameContext {
+    /// Which game to check first: tournament games, whose event may be waiting to pay,
+    /// then wagers by size, then free games. Higher goes first.
+    pub fn priority(&self) -> i64 {
+        match self {
+            Self::Tournament { .. } => i64::MAX,
+            Self::Pvp { wager_sol } if wager_sol.is_finite() && *wager_sol > 0.0 => {
+                // Lamports, capped below the tournament rank.
+                (wager_sol * 1e9).min(9.0e18) as i64
+            }
+            Self::Pvp { .. } => 0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlayerRef {
     pub pubkey: String,
@@ -51,7 +66,14 @@ pub enum GameResult {
     Draw,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// One of the engine's best moves in a position, scored for the side to move.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EngineLine {
+    pub move_uci: String,
+    pub cp: i32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PlyEval {
     pub ply: u32,
     pub move_uci: String,
@@ -60,6 +82,10 @@ pub struct PlyEval {
     pub cpl: i32,
     pub is_t1: bool,
     pub latency_ms: u32,
+    /// The engine's best moves before this move, best first. Empty in results stored
+    /// before they were kept, and in positions where the game was already over.
+    #[serde(default)]
+    pub lines: Vec<EngineLine>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -101,7 +127,8 @@ pub struct AcReport {
     pub result: GameResult,
     pub white: SideAnalysis,
     pub black: SideAnalysis,
+    /// The engine, its version and the work per position, enough to repeat the analysis.
     pub engine_version: String,
-    pub analysis_depth: u8,
+    pub analysis_nodes: u64,
     pub analysed_at_ms: u64,
 }
