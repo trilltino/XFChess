@@ -217,8 +217,8 @@ impl Live {
             &game.fee_payer,
             Some(&self.review.pubkey()),
         );
-        let sig = send_as_wallet(&self.base, &self.review, &[], &[finalize])
-            .context("finalize game")?;
+        let sig =
+            send_as_wallet(&self.base, &self.review, &[], &[finalize]).context("finalize game")?;
         println!("  paid out: {sig}");
         let after = [
             self.base.get_balance(&host)?,
