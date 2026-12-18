@@ -9,6 +9,8 @@
 //!
 //! Set XFCHESS_LIVE_FUNDER to a devnet keypair file holding at least 0.15 SOL. What is
 //! left in the throwaway wallets goes back to it; about 0.03 SOL stays in rent and fees.
+//! Set XFCHESS_LIVE_REVIEW to the review key's file: the program holds a finished wager
+//! for the wager wait unless the review key signs, as the server does for a clean game.
 //! Run cargo test -p backend --test wagered_settlement_live -- --ignored --nocapture.
 
 mod live;
@@ -41,6 +43,7 @@ struct Live {
     host: Keypair,
     joiner: Keypair,
     session: Keypair,
+    review: Keypair,
 }
 
 #[derive(Clone, Copy)]
@@ -212,9 +215,9 @@ impl Live {
             &joiner,
             None,
             &game.fee_payer,
-            None,
+            Some(&self.review.pubkey()),
         );
-        let sig = solana::sign_and_submit(&self.base, &self.session, &[finalize])
+        let sig = send_as_wallet(&self.base, &self.review, &[], &[finalize])
             .context("finalize game")?;
         println!("  paid out: {sig}");
         let after = [
@@ -256,7 +259,7 @@ impl Live {
 }
 
 #[test]
-#[ignore = "live devnet: needs ~0.15 SOL; set XFCHESS_LIVE_FUNDER and pass --ignored"]
+#[ignore = "live devnet: needs ~0.15 SOL; set XFCHESS_LIVE_FUNDER and XFCHESS_LIVE_REVIEW and pass --ignored"]
 fn wallet_signed_resign_and_agreed_draw_pay_out_after_the_rollup() -> Result<()> {
     let live = Live {
         base: solana::make_rpc(&solana::rpc_url_or_devnet())?,
@@ -265,6 +268,7 @@ fn wallet_signed_resign_and_agreed_draw_pay_out_after_the_rollup() -> Result<()>
         host: Keypair::new(),
         joiner: Keypair::new(),
         session: Keypair::new(),
+        review: live::keypair_from("XFCHESS_LIVE_REVIEW")?,
     };
 
     let result = (|| {

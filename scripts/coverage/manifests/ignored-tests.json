@@ -184,9 +184,9 @@
   },
   {
     "id": "services/backend/tests/wagered_settlement_live.rs::wallet_signed_resign_and_agreed_draw_pay_out_after_the_rollup",
-    "reason": "live devnet: needs ~0.15 SOL; set XFCHESS_LIVE_FUNDER and pass --ignored",
+    "reason": "live devnet: needs ~0.15 SOL; set XFCHESS_LIVE_FUNDER and XFCHESS_LIVE_REVIEW and pass --ignored",
     "owner": "backend maintainers",
     "disposition": "nightly-live",
-    "prerequisites": "live devnet: needs ~0.15 SOL; set XFCHESS_LIVE_FUNDER and pass --ignored"
+    "prerequisites": "live devnet: needs ~0.15 SOL; set XFCHESS_LIVE_FUNDER and XFCHESS_LIVE_REVIEW and pass --ignored"
   }
 ]
