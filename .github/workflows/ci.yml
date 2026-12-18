@@ -69,12 +69,10 @@ jobs:
         run: ./gradlew assembleDebug testDebugUnitTest -Pxfchess.allowMissingNative=true --no-daemon
 
   # Android emulator: start the real app and wait for its main menu; fail when a system is
-  # skipped for missing data. Not required yet: the emulator may not draw Bevy's graphics.
-  # Make it required once it has passed.
+  # skipped for missing data. Required since it first passed (18 December 2026).
   android-emulator:
     name: Android emulator
     runs-on: ubuntu-latest
-    continue-on-error: true
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
