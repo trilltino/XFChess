@@ -96,6 +96,11 @@ jobs:
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked
       - name: Build the game library for the emulator
+        # Debug assertions off, as on phones: with them, wgpu marks every shader as WGSL
+        # source (SPIR-V source language 10), which the emulator's Vulkan cannot read, and the
+        # emulator crashes as the game starts.
+        env:
+          CARGO_PROFILE_DEV_DEBUG_ASSERTIONS: "false"
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
           jni=apps/android/app/src/main/jniLibs
@@ -110,6 +115,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Start the app and wait for the menu
+        timeout-minutes: 25
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
