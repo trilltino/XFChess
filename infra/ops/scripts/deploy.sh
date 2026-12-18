@@ -34,9 +34,13 @@ export CARGO_HOME="$ROOT/.cargo" RUSTUP_HOME="$ROOT/.rustup" HOME="$ROOT"
 export PATH="$CARGO_HOME/bin:$PATH" CARGO_TARGET_DIR="$ROOT/build-target" XFCHESS_BUILD_SHA="$sha"
 install -d -o xfchess -g xfchess "$CARGO_TARGET_DIR"
 # $1 is expanded by the unprivileged build shell.
+# The server has 2 CPUs and no swap. Built as one unit (the release profile), the backend
+# crate outgrew the memory left beside the other services and the 40-minute limit
+# (18 December 2026); in 16 units it builds in parallel and in less memory. Only this
+# crate changes, so the cached dependencies stay valid.
 # shellcheck disable=SC2016
-timeout 2400s runuser -u xfchess -- env CARGO_HOME="$CARGO_HOME" RUSTUP_HOME="$RUSTUP_HOME" HOME="$HOME" PATH="$PATH" CARGO_TARGET_DIR="$CARGO_TARGET_DIR" XFCHESS_BUILD_SHA="$sha" \
-  bash -c 'cd "$1" && cargo build --locked --release -p backend --bin signing-server-http' bash "$dest/src" | tee "$dest/build.log"
+timeout 3600s runuser -u xfchess -- env CARGO_HOME="$CARGO_HOME" RUSTUP_HOME="$RUSTUP_HOME" HOME="$HOME" PATH="$PATH" CARGO_TARGET_DIR="$CARGO_TARGET_DIR" XFCHESS_BUILD_SHA="$sha" \
+  bash -c 'cd "$1" && cargo build --locked --release -p backend --bin signing-server-http --config "profile.release.package.backend.codegen-units=16"' bash "$dest/src" | tee "$dest/build.log"
 install -m 755 "$CARGO_TARGET_DIR/release/signing-server-http" "$dest/signing-server-http"
 chmod -R a+rX "$dest/web"
 
