@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { apiClient } from "../services/api";
 import { useAuth } from "../hooks/useAuth";
 import { startPolling } from "../services/poll";
+import FairPlayCases from "./FairPlayCases";
 import PlayerReports from "./PlayerReports";
 
 interface Report {
@@ -105,6 +106,7 @@ export default function Moderation() {
         FLAGGED GAMES ({reports.length})
       </div>
 
+      <FairPlayCases />
       <PlayerReports />
 
       <div style={card}>

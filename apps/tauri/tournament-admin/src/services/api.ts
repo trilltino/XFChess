@@ -218,6 +218,19 @@ class ApiClient {
     return this.request<{ reports: PlayerReport[] }>("/admin/anti-cheat/player-reports");
   }
 
+  /** Fair play cases, newest first. */
+  async getFairPlayCases(openOnly: boolean) {
+    return this.request<{ cases: FairPlayCase[] }>(`/admin/anti-cheat/cases${openOnly ? "?open=true" : ""}`);
+  }
+
+  /** Closes a case with a decision; it releases the case's hold. Needs the admin token. */
+  async closeFairPlayCase(id: number, decision: CaseDecision, note: string, adminToken: string) {
+    return this.request<{ ok: boolean }>(`/admin/anti-cheat/cases/${id}/close`, {
+      method: "POST",
+      body: JSON.stringify({ decision, note, admin_token: adminToken }),
+    });
+  }
+
   /** Wagers held on chain for a fair play decision. */
   async getHeldWagers() {
     return this.request<{ wagers: HeldWager[] }>("/admin/dispute/wagers/held");
@@ -882,6 +895,24 @@ export interface PlayerReport {
   /** Different wallets that reported this player. */
   reporters_total: number;
 }
+
+/** Something a person has to look at beyond one game's engine result. */
+export interface FairPlayCase {
+  id: number;
+  kind: string;
+  game_id: string | null;
+  tournament_id: number | null;
+  wallets: string[];
+  note: string;
+  status: "open" | "closed";
+  decision: string | null;
+  decision_note: string | null;
+  decided_by: string | null;
+  decided_at: number | null;
+  opened_at: number;
+}
+
+export type CaseDecision = "no_action" | "confirmed";
 
 export interface HeldWager {
   game_id: string;
