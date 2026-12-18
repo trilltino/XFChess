@@ -366,6 +366,20 @@ pub enum GameErrorCode {
     UnsupportedPrizeMint,
     #[msg("USDC prize money can only go back to the wallet that funded it.")]
     PrizeRefundRecipientMismatch,
+    #[msg("This wager is in its fair play wait and cannot be settled yet.")]
+    WagerWaitNotOver,
+    #[msg("Only the fair play review key may do this.")]
+    NotReviewAuthority,
+    #[msg("A finished wager can only be held or disputed during its fair play wait.")]
+    WagerWaitOver,
+    #[msg("A running game cannot be disputed; it ends on the clock.")]
+    GameNotFinishedForDispute,
+    #[msg("Prize removals are only possible before the event is finished.")]
+    PrizeRemovalClosed,
+    #[msg("No more players can be removed from this event's prizes.")]
+    TooManyPrizeRemovals,
+    #[msg("The fair play wait must be between 0 seconds and 7 days.")]
+    InvalidWagerWait,
 }
 
 pub use GameErrorCode as XfchessGameError;

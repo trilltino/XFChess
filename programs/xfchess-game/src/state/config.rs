@@ -35,8 +35,16 @@ pub struct ProgramConfig {
 
     /// Bump seed for PDA derivation.
     pub bump: u8,
+    /// Fair play review key, separate from the everyday server key. It can pay a checked
+    /// wager at once, hold one during the wait, decide a held one and remove a player from
+    /// an event's prizes. It can never move money to itself or to us. All zeros: unset.
+    pub review_authority: Pubkey,
+    /// How long a finished wager waits before anyone may settle it. 0: no wait.
+    pub wager_settle_wait_secs: i64,
+    /// Stakes per player below this settle without the wait.
+    pub wager_wait_min_lamports: u64,
     /// Reserved space for zero-migration additions.
-    pub reserved: [u8; 64],
+    pub reserved: [u8; 16],
 }
 
 impl ProgramConfig {
@@ -44,5 +52,23 @@ impl ProgramConfig {
         + 32 * 6             // 6 pubkeys
         + 8 * 8              // 8 u64/i64 parameters
         + 1                  // bump
-        + 64; // reserved
+        + 32 + 8 + 8         // review key, wager wait, wait threshold
+        + 16; // reserved
+
+    /// The review key, if one is set.
+    pub fn review_key(&self) -> Option<Pubkey> {
+        (self.review_authority != Pubkey::default()).then_some(self.review_authority)
+    }
+
+    /// Whether a finished wager with this stake per player waits before it can be settled.
+    pub fn wager_waits(&self, wager_amount: u64) -> bool {
+        self.wager_settle_wait_secs > 0
+            && wager_amount > 0
+            && wager_amount >= self.wager_wait_min_lamports
+    }
+
+    /// When the wait for a wager that finished at `finished_at` ends.
+    pub fn wait_ends(&self, finished_at: i64) -> i64 {
+        finished_at.saturating_add(self.wager_settle_wait_secs.max(0))
+    }
 }

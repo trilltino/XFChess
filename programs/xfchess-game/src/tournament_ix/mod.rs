@@ -15,7 +15,7 @@ pub use matches::{
 };
 pub use prizes::{
     ClaimTournamentPrize, DistributeTournamentPrizes, DistributeUsdcPrizes, FundSolPrize,
-    FundUsdcPrize, ReturnUsdcPrizeRemainder, SetUsdcPrizeSponsor,
+    FundUsdcPrize, RemoveFromPrizes, ReturnUsdcPrizeRemainder, SetUsdcPrizeSponsor,
 };
 pub use registration::{
     BindTournamentPass, IssuePassEligibility, LeaveTournament, RegisterPlayer,

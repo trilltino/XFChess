@@ -79,3 +79,20 @@ pub fn opponent_of(game: &Game, player: Pubkey) -> Result<Pubkey> {
         Ok(game.white)
     }
 }
+
+/// The largest stake per player. The settings account, when the creating app passes it as
+/// the first extra account, can lower the contract's ceiling; apps that pass nothing get
+/// the ceiling, so installed apps keep working.
+pub fn wager_limit(remaining: &[AccountInfo<'_>]) -> Result<u64> {
+    let Some(info) = remaining.first() else {
+        return Ok(crate::constants::MAX_WAGER_AMOUNT);
+    };
+    let config_key = Pubkey::find_program_address(&[crate::constants::CONFIG_SEED], &crate::ID).0;
+    if *info.key != config_key || info.owner != &crate::ID {
+        return Ok(crate::constants::MAX_WAGER_AMOUNT);
+    }
+    let config = crate::state::ProgramConfig::try_deserialize(&mut &info.try_borrow_data()?[..])?;
+    Ok(config
+        .max_wager_amount
+        .min(crate::constants::MAX_WAGER_AMOUNT))
+}

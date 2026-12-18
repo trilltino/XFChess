@@ -16,6 +16,8 @@ use xfchess_game::state::{
     TournamentStatus, TournamentType,
 };
 
+pub mod common;
+
 const PROGRAM: &str = "xfchess_game";
 const TOURNAMENT_ID: u64 = 1;
 
@@ -168,6 +170,11 @@ fn complete_swiss_tournament_ix(authority: Pubkey, places: Vec<Pubkey>) -> Instr
             tournament_players_shard_2: None,
             tournament_players_shard_3: None,
             authority,
+            prize_removals: Pubkey::find_program_address(
+                &[b"prize_removals", &TOURNAMENT_ID.to_le_bytes()],
+                &xfchess_game::ID,
+            )
+            .0,
         }
         .to_account_metas(None);
     let data = xfchess_game::instruction::CompleteSwissTournament {
@@ -411,6 +418,155 @@ async fn rejects_completion_that_omits_a_required_shard() -> anyhow::Result<()> 
     assert_eq!(
         fetch_tournament(&mut ctx).await?.status,
         TournamentStatus::Active
+    );
+    Ok(())
+}
+
+fn removals_pda() -> Pubkey {
+    Pubkey::find_program_address(
+        &[b"prize_removals", &TOURNAMENT_ID.to_le_bytes()],
+        &xfchess_game::ID,
+    )
+    .0
+}
+
+fn remove_from_prizes_ix(review: Pubkey, player: Pubkey) -> Instruction {
+    Instruction {
+        program_id: xfchess_game::ID,
+        accounts: xfchess_game::__client_accounts_remove_from_prizes::RemoveFromPrizes {
+            tournament: tournament_pda(TOURNAMENT_ID).0,
+            prize_removals: removals_pda(),
+            config: common::config_pda(),
+            review_authority: review,
+            system_program: solana_system_interface::program::ID,
+        }
+        .to_account_metas(None),
+        data: xfchess_game::instruction::RemoveFromPrizes {
+            tournament_id: TOURNAMENT_ID,
+            player,
+        }
+        .data(),
+    }
+}
+
+/// The finished-rounds event with a review key in the settings.
+async fn setup_with_review() -> anyhow::Result<(ProgramTestContext, Field, Keypair)> {
+    let field = Field {
+        authority: Keypair::new(),
+        p1: Pubkey::new_unique(),
+        p2: Pubkey::new_unique(),
+        p3: Pubkey::new_unique(),
+        p4: Pubkey::new_unique(),
+    };
+    let review = Keypair::new();
+    let (_, t_bump) = tournament_pda(TOURNAMENT_ID);
+    let mut payer_funds = common::system_account(1_000_000_000);
+    payer_funds.owner = solana_system_interface::program::ID;
+    let ctx = start(vec![
+        (
+            tournament_pda(TOURNAMENT_ID).0,
+            serialize_padded(
+                &tournament(field.authority.pubkey(), field.p1, t_bump, 2),
+                8 + Tournament::INIT_SPACE,
+            )?,
+        ),
+        (
+            shard_pda(TOURNAMENT_ID, 0).0,
+            serialize_padded(
+                &shard0(field.p1, field.p2, field.p3, field.p4),
+                8 + TournamentPlayersShard::space_for(),
+            )?,
+        ),
+        common::config_fixture(review.pubkey(), 86_400, 0)?,
+        (review.pubkey(), payer_funds.clone()),
+        // The tournament authority has SOL too, so a refusal comes from the review key
+        // rule and not from an empty wallet.
+        (field.authority.pubkey(), payer_funds),
+    ])
+    .await;
+    Ok((ctx, field, review))
+}
+
+// E11 and rule 3: a player removed for fair play reasons gets no place, everyone below
+// moves up, and the prize money still all goes to players.
+#[tokio::test]
+async fn a_removed_player_has_no_place_and_the_next_players_move_up() -> anyhow::Result<()> {
+    let (mut ctx, f, review) = setup_with_review().await?;
+    let shares_before = fetch_tournament(&mut ctx).await?.prize_shares;
+    send(
+        &mut ctx,
+        remove_from_prizes_ix(review.pubkey(), f.p1),
+        &[&review],
+    )
+    .await?
+    .context("the review key removes the leader")?;
+
+    // The removed player cannot be given a place.
+    let err = send(
+        &mut ctx,
+        complete_swiss_tournament_ix(f.authority.pubkey(), vec![f.p1, f.p2, f.p3, f.p4]),
+        &[&f.authority],
+    )
+    .await?
+    .err()
+    .context("a removed player cannot be placed")?;
+    assert_eq!(
+        custom_code(&err),
+        Some(ec(GameErrorCode::InvalidSwissPlaces))
+    );
+
+    send(
+        &mut ctx,
+        complete_swiss_tournament_ix(f.authority.pubkey(), vec![f.p2, f.p3, f.p4]),
+        &[&f.authority],
+    )
+    .await?
+    .context("the event finishes without the removed player")?;
+    let t = fetch_tournament(&mut ctx).await?;
+    assert_eq!(t.winner, Some(f.p2));
+    assert_eq!(t.second_place, Some(f.p3));
+    assert_eq!(t.third_place, Some(f.p4));
+    assert_eq!(t.fourth_place, None);
+    let total = |s: &[u16; 10]| s.iter().map(|v| u32::from(*v)).sum::<u32>();
+    assert_eq!(total(&t.prize_shares), total(&shares_before));
+    assert_eq!(t.prize_shares[3], 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_the_review_key_removes_and_only_before_the_end() -> anyhow::Result<()> {
+    let (mut ctx, f, review) = setup_with_review().await?;
+    let err = send(
+        &mut ctx,
+        remove_from_prizes_ix(f.authority.pubkey(), f.p1),
+        &[&f.authority],
+    )
+    .await?
+    .err()
+    .context("the tournament authority is not the review key")?;
+    assert_eq!(
+        custom_code(&err),
+        Some(ec(GameErrorCode::NotReviewAuthority))
+    );
+
+    send(
+        &mut ctx,
+        complete_swiss_tournament_ix(f.authority.pubkey(), vec![f.p1, f.p2, f.p3, f.p4]),
+        &[&f.authority],
+    )
+    .await?
+    .context("the event finishes")?;
+    let err = send(
+        &mut ctx,
+        remove_from_prizes_ix(review.pubkey(), f.p1),
+        &[&review],
+    )
+    .await?
+    .err()
+    .context("too late to remove")?;
+    assert_eq!(
+        custom_code(&err),
+        Some(ec(GameErrorCode::PrizeRemovalClosed))
     );
     Ok(())
 }

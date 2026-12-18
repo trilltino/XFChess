@@ -127,6 +127,8 @@ fn finalize_game_ix(game_id: u64, white: Pubkey, black: Pubkey, fee_payer: Pubke
         treasury_vault: treasury_vault_pda(),
         fee_payer,
         system_program: solana_system_interface::program::ID,
+        config: config_pda(),
+        review_authority: None,
     }
     .to_account_metas(None);
     let data = xfchess_game::instruction::FinalizeGame { game_id }.data();
@@ -411,6 +413,8 @@ fn finalize_game_ix_with_spoofed_black_authority(
         treasury_vault: treasury_vault_pda(),
         fee_payer,
         system_program: solana_system_interface::program::ID,
+        config: config_pda(),
+        review_authority: None,
     }
     .to_account_metas(None);
     let data = xfchess_game::instruction::FinalizeGame { game_id }.data();

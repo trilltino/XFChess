@@ -10,8 +10,8 @@ use solana_sdk::{
 };
 use xfchess_game::chess_logic_on_chain::CompactBoard;
 use xfchess_game::state::{
-    Game, GameResult, GameStatus, GameType, MatchType, PlayerProfile, RecoveryIdentity,
-    RecoveryStatus, SessionDelegation,
+    Game, GameResult, GameStatus, GameType, MatchType, PlayerProfile, ProgramConfig,
+    RecoveryIdentity, RecoveryStatus, SessionDelegation,
 };
 
 pub const PROGRAM: &str = "xfchess_game";
@@ -255,7 +255,55 @@ pub fn session_account(
     })
 }
 
-pub async fn start(accounts: Vec<(Pubkey, Account)>) -> ProgramTestContext {
+pub fn config_pda() -> Pubkey {
+    Pubkey::find_program_address(&[b"config"], &xfchess_game::ID).0
+}
+
+/// The settings account with a review key, a fair play wait and the stake below which a
+/// wager does not wait. Every other value is the program's default.
+pub fn config_fixture(
+    review_authority: Pubkey,
+    wager_settle_wait_secs: i64,
+    wager_wait_min_lamports: u64,
+) -> anyhow::Result<(Pubkey, Account)> {
+    let (key, bump) = Pubkey::find_program_address(&[b"config"], &xfchess_game::ID);
+    let config = ProgramConfig {
+        authority: Pubkey::new_unique(),
+        treasury_authority: Pubkey::new_unique(),
+        vps_authority: Pubkey::new_unique(),
+        dispute_authority: Pubkey::new_unique(),
+        link_authority: Pubkey::new_unique(),
+        kyc_authority: Pubkey::new_unique(),
+        max_wager_amount: xfchess_game::constants::MAX_WAGER_AMOUNT,
+        min_wager_lamports: xfchess_game::constants::MIN_WAGER_LAMPORTS,
+        max_platform_fee_lamports: xfchess_game::constants::MAX_PLATFORM_FEE_LAMPORTS,
+        er_session_fee_lamports: xfchess_game::constants::ER_SESSION_FEE_LAMPORTS,
+        dispute_bond_lamports: xfchess_game::constants::DISPUTE_BOND_LAMPORTS,
+        dispute_ttl_secs: xfchess_game::constants::DISPUTE_TTL_SECS,
+        crank_max_slot_delay: xfchess_game::constants::CRANK_MAX_SLOT_DELAY,
+        crank_max_seconds_early: xfchess_game::constants::CRANK_MAX_SECONDS_EARLY,
+        bump,
+        review_authority,
+        wager_settle_wait_secs,
+        wager_wait_min_lamports,
+        reserved: [0; 16],
+    };
+    Ok((key, program_account(&config, ProgramConfig::LEN)?))
+}
+
+/// Starts the program with `accounts`. A settings account without a review key or a wait
+/// is added unless `accounts` has one, so settlement behaves as it did before the wait.
+pub async fn start(mut accounts: Vec<(Pubkey, Account)>) -> ProgramTestContext {
+    if !accounts.iter().any(|(key, _)| *key == config_pda()) {
+        if let Ok(config) = config_fixture(Pubkey::default(), 0, 0) {
+            accounts.push(config);
+        }
+    }
+    start_bare(accounts).await
+}
+
+/// Starts the program with exactly `accounts`.
+pub async fn start_bare(accounts: Vec<(Pubkey, Account)>) -> ProgramTestContext {
     std::env::set_var(
         "SBF_OUT_DIR",
         concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/deploy"),

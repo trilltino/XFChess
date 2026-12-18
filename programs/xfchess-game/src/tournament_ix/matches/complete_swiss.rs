@@ -34,6 +34,9 @@ pub struct CompleteSwissTournament<'info> {
     )]
     pub tournament_players_shard_3: Option<Account<'info, TournamentPlayersShard>>,
     pub authority: Signer<'info>,
+    /// CHECK: the event's prize removal record; `removed_players` checks its address and owner.
+    #[account(seeds = [PRIZE_REMOVALS_SEED, &tournament_id.to_le_bytes()], bump)]
+    pub prize_removals: UncheckedAccount<'info>,
 }
 
 /// Finalises a Swiss tournament. Tiebreaks (Buchholz, Sonneborn-Berger) need each
@@ -94,7 +97,19 @@ pub fn handler(
         standings.extend(shard.swiss_standings.iter().cloned());
     }
 
+    // Players removed for fair play reasons have no place; everyone below them moves up.
+    let would_fill = standings.len().min(10);
+    let removed = crate::tournament_ix::prizes::remove::removed_players(
+        &ctx.accounts.prize_removals.to_account_info(),
+        tournament_id,
+    )?;
+    standings.retain(|s| !removed.contains(&s.player));
     validate_places(&standings, &places)?;
+    crate::tournament_ix::prizes::remove::pass_on_empty_shares(
+        &mut t.prize_shares,
+        places.len(),
+        would_fill,
+    );
 
     let mut slots: [Option<Pubkey>; 10] = [None; 10];
     for (slot, player) in slots.iter_mut().zip(places.iter()) {

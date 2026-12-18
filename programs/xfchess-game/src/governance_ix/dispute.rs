@@ -23,6 +23,8 @@ pub struct DisputeGame<'info> {
     )]
     pub player: Signer<'info>,
     pub system_program: Program<'info, System>,
+    #[account(seeds = [CONFIG_SEED], bump = config.bump)]
+    pub config: Account<'info, ProgramConfig>,
 }
 
 pub fn handler(
@@ -35,14 +37,12 @@ pub fn handler(
     let game = &mut ctx.accounts.game;
     let dispute = &mut ctx.accounts.dispute_record;
 
-    require!(
-        game.status == GameStatus::Active || game.status == GameStatus::Inactive,
-        GameErrorCode::InvalidGameStatus
-    );
-
     let now = Clock::get()?.unix_timestamp;
+    // A running game ends on the clock; only a finished wager can be disputed, during
+    // its wait. Its result and finish time stay, so a dispute nobody decides pays them.
+    crate::lifecycle::guards::require_undelegated(game)?;
+    crate::governance_ix::hold::require_in_wait(&ctx.accounts.config, game, now)?;
     game.status = GameStatus::Disputed;
-    game.updated_at = now;
 
     dispute.game_id = _game_id;
     dispute.challenger = ctx.accounts.player.key();

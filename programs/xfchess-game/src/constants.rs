@@ -243,6 +243,15 @@ pub const GLOBAL_SESSION_SEED: &[u8] = b"global_session";
 
 pub const DISPUTE_TTL_SECS: i64 = 604_800;
 
+/// A finished wager waits this long for fair play checks before anyone may settle it.
+pub const DEFAULT_WAGER_SETTLE_WAIT_SECS: i64 = 86_400;
+
+/// The wait can never be set longer than this, so no wager is stuck for long.
+pub const MAX_WAGER_SETTLE_WAIT_SECS: i64 = DISPUTE_TTL_SECS;
+
+/// Seed of an event's list of players removed from its prizes.
+pub const PRIZE_REMOVALS_SEED: &[u8] = b"prize_removals";
+
 pub const CRANK_MAX_SLOT_DELAY: u64 = 300;
 
 pub const CRANK_MAX_SECONDS_EARLY: i64 = 60;

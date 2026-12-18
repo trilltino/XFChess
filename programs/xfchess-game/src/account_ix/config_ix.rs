@@ -18,6 +18,17 @@ pub struct InitializeConfigArgs {
     pub dispute_ttl_secs: Option<i64>,
     pub crank_max_slot_delay: Option<u64>,
     pub crank_max_seconds_early: Option<i64>,
+    pub review_authority: Option<Pubkey>,
+    pub wager_settle_wait_secs: Option<i64>,
+    pub wager_wait_min_lamports: Option<u64>,
+}
+
+fn require_wager_wait(secs: i64) -> Result<()> {
+    require!(
+        (0..=MAX_WAGER_SETTLE_WAIT_SECS).contains(&secs),
+        GameErrorCode::InvalidWagerWait
+    );
+    Ok(())
 }
 
 #[derive(Accounts)]
@@ -64,8 +75,16 @@ pub fn initialize_config_handler(
         .crank_max_seconds_early
         .unwrap_or(CRANK_MAX_SECONDS_EARLY);
 
+    config.review_authority = args.review_authority.unwrap_or_default();
+    let wait = args
+        .wager_settle_wait_secs
+        .unwrap_or(DEFAULT_WAGER_SETTLE_WAIT_SECS);
+    require_wager_wait(wait)?;
+    config.wager_settle_wait_secs = wait;
+    config.wager_wait_min_lamports = args.wager_wait_min_lamports.unwrap_or(0);
+
     config.bump = ctx.bumps.config;
-    config.reserved = [0u8; 64];
+    config.reserved = [0u8; 16];
 
     Ok(())
 }
@@ -86,6 +105,9 @@ pub struct UpdateConfigArgs {
     pub new_dispute_ttl_secs: Option<i64>,
     pub new_crank_max_slot_delay: Option<u64>,
     pub new_crank_max_seconds_early: Option<i64>,
+    pub new_review_authority: Option<Pubkey>,
+    pub new_wager_settle_wait_secs: Option<i64>,
+    pub new_wager_wait_min_lamports: Option<u64>,
 }
 
 #[derive(Accounts)]
@@ -146,6 +168,16 @@ pub fn update_config_handler(ctx: Context<UpdateConfig>, args: UpdateConfigArgs)
     }
     if let Some(val) = args.new_crank_max_seconds_early {
         config.crank_max_seconds_early = val;
+    }
+    if let Some(key) = args.new_review_authority {
+        config.review_authority = key;
+    }
+    if let Some(secs) = args.new_wager_settle_wait_secs {
+        require_wager_wait(secs)?;
+        config.wager_settle_wait_secs = secs;
+    }
+    if let Some(val) = args.new_wager_wait_min_lamports {
+        config.wager_wait_min_lamports = val;
     }
 
     Ok(())

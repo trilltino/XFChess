@@ -38,6 +38,29 @@ pub fn handler(ctx: Context<ClaimStaleDispute>, game_id: u64) -> Result<()> {
     let wager = ctx.accounts.game.wager_amount;
     let escrow_bump = ctx.bumps.escrow_pda;
 
+    // A finished wager that was held or disputed and that nobody decided: nobody profits
+    // from our silence, so the original result stands and `finalize_game` pays it. The
+    // bond comes back, because the delay was ours.
+    if ctx.accounts.game.result != GameResult::None {
+        {
+            let dispute = &mut ctx.accounts.dispute_record;
+            dispute.status = DisputeStatus::Dismissed;
+            dispute.resolution = "Not decided in time: the original result stands".to_string();
+            dispute.resolved_at = Some(now);
+        }
+        ctx.accounts.game.status = GameStatus::Finished;
+        if bond > 0 {
+            let dispute_info = ctx.accounts.dispute_record.to_account_info();
+            let dest = if challenger == game_white {
+                ctx.accounts.white_authority.as_ref()
+            } else {
+                ctx.accounts.black_authority.as_ref()
+            };
+            escrow::debit_program_pda(&dispute_info, dest, bond)?;
+        }
+        return Ok(());
+    }
+
     {
         let dispute = &mut ctx.accounts.dispute_record;
         dispute.status = DisputeStatus::Dismissed;

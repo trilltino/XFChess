@@ -15,7 +15,7 @@ pub fn config_pda() -> (Pubkey, u8) {
 
 #[tokio::test]
 async fn test_initialize_and_update_config() -> anyhow::Result<()> {
-    let mut ctx = start(vec![]).await;
+    let mut ctx = start_bare(vec![]).await;
     let (config_key, _bump) = config_pda();
     let authority = ctx.payer.pubkey();
 
@@ -39,6 +39,9 @@ async fn test_initialize_and_update_config() -> anyhow::Result<()> {
         dispute_ttl_secs: None,
         crank_max_slot_delay: None,
         crank_max_seconds_early: None,
+        review_authority: None,
+        wager_settle_wait_secs: None,
+        wager_wait_min_lamports: None,
     };
 
     let init_ix = Instruction {

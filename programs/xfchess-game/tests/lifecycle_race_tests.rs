@@ -594,6 +594,8 @@ fn finalize_ix(id: u64, white: Pubkey, black: Pubkey, fee_payer: Pubkey) -> Inst
         treasury_vault: Pubkey::find_program_address(&[b"treasury_vault"], &xfchess_game::ID).0,
         fee_payer,
         system_program: solana_system_interface::program::ID,
+        config: config_pda(),
+        review_authority: None,
     }
     .to_account_metas(None);
     Instruction {

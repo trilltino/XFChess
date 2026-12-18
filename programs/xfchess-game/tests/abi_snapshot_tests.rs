@@ -168,7 +168,7 @@ fn every_idl_discriminator_is_the_anchor_derivation_of_its_name() -> anyhow::Res
     let instructions = idl["instructions"].as_array().cloned().unwrap_or_default();
     assert_eq!(
         instructions.len(),
-        74,
+        76,
         "instruction count is part of the ABI"
     );
     for ix in &instructions {

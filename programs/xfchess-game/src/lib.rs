@@ -72,7 +72,7 @@ pub use game_ix::{
     GlobalJoinGameCore, JoinGameCore, OfferDraw, ResignGame,
 };
 pub use governance_ix::{
-    ClaimStaleDispute, DisputeGame, RecoverStuckDelegationCore, ResolveDispute,
+    ClaimStaleDispute, DisputeGame, HoldGame, RecoverStuckDelegationCore, ResolveDispute,
 };
 pub use moves_ix::{ClaimDraw, GlobalRecordMove, RecordMove};
 pub use tournament_ix::{
@@ -82,9 +82,9 @@ pub use tournament_ix::{
     DistributeUsdcPrizes, FundSolPrize, FundUsdcPrize, InitializeMatch, InitializeShardsMedium,
     InitializeShardsSmall, InitializeTournament, InitializeTournamentEscrow,
     InitializeTournamentShards, IssuePassEligibility, LeaveTournament, RecordMatchResult,
-    RecordSwissResult, RegisterPlayer, ReturnUsdcPrizeRemainder, RevokePassEligibility,
-    RevokeTournamentSessionCtx, SessionCreateGameCore, SessionJoinGameCore, SetPassPaused,
-    SetUsdcPrizeSponsor, StartTournament, SwissMatchResult,
+    RecordSwissResult, RegisterPlayer, RemoveFromPrizes, ReturnUsdcPrizeRemainder,
+    RevokePassEligibility, RevokeTournamentSessionCtx, SessionCreateGameCore, SessionJoinGameCore,
+    SetPassPaused, SetUsdcPrizeSponsor, StartTournament, SwissMatchResult,
 };
 
 // Anchor-generated client account modules must be reachable from the crate
@@ -155,6 +155,12 @@ pub mod __client_accounts_dispute_game {
 }
 pub mod __client_accounts_resolve_dispute {
     pub use crate::governance_ix::resolve::__client_accounts_resolve_dispute::*;
+}
+pub mod __client_accounts_hold_game {
+    pub use crate::governance_ix::hold::__client_accounts_hold_game::*;
+}
+pub mod __client_accounts_remove_from_prizes {
+    pub use crate::tournament_ix::prizes::remove::__client_accounts_remove_from_prizes::*;
 }
 pub mod __client_accounts_record_move {
     pub use crate::moves_ix::record::__client_accounts_record_move::*;
@@ -796,6 +802,20 @@ pub mod xfchess_game {
     pub fn claim_stale_dispute(ctx: Context<ClaimStaleDispute>, game_id: u64) -> Result<()> {
         crate::recovery_ix::close_identity(ctx.remaining_accounts, game_id)?;
         crate::governance_ix::claim_stale_dispute::handler(ctx, game_id)
+    }
+
+    /// Holds a finished wager during its fair play wait, signed by the review key.
+    pub fn hold_game(ctx: Context<HoldGame>, game_id: u64, evidence_hash: [u8; 32]) -> Result<()> {
+        crate::governance_ix::hold::handler(ctx, game_id, evidence_hash)
+    }
+
+    /// Removes a player from an event's prizes before it is finished, signed by the review key.
+    pub fn remove_from_prizes(
+        ctx: Context<RemoveFromPrizes>,
+        tournament_id: u64,
+        player: Pubkey,
+    ) -> Result<()> {
+        crate::tournament_ix::prizes::remove::handler(ctx, tournament_id, player)
     }
 
     pub fn authorize_session_key(

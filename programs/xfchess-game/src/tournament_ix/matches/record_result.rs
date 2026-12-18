@@ -22,6 +22,9 @@ pub struct RecordMatchResult<'info> {
     pub tournament_match: Account<'info, TournamentMatch>,
     #[account(mut)]
     pub authority: Signer<'info>,
+    /// CHECK: the event's prize removal record; `removed_players` checks its address and owner.
+    #[account(seeds = [PRIZE_REMOVALS_SEED, &tournament_id.to_le_bytes()], bump)]
+    pub prize_removals: UncheckedAccount<'info>,
 }
 
 pub fn handler(
@@ -61,6 +64,23 @@ pub fn handler(
     if match_index == final_idx {
         tournament.winner = Some(winner);
         tournament.second_place = Some(loser);
+        // Players removed for fair play reasons have no place; everyone below moves up.
+        let removed = crate::tournament_ix::prizes::remove::removed_players(
+            &ctx.accounts.prize_removals.to_account_info(),
+            tournament_id,
+        )?;
+        let mut places = crate::tournament_ix::prizes::ledger::places(tournament);
+        let (would_fill, filled) =
+            crate::tournament_ix::prizes::remove::close_up_places(&mut places, &removed);
+        tournament.winner = places[0];
+        tournament.second_place = places[1];
+        tournament.third_place = places[2];
+        tournament.fourth_place = places[3];
+        crate::tournament_ix::prizes::remove::pass_on_empty_shares(
+            &mut tournament.prize_shares,
+            filled,
+            would_fill,
+        );
         tournament.status = TournamentStatus::Completed;
         tournament.completed_at = Some(Clock::get()?.unix_timestamp);
     } else if final_idx >= 2 && match_index == final_idx - 2 {

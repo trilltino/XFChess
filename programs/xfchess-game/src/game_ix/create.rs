@@ -1,4 +1,4 @@
-use crate::constants::{GAME_SEED, MAX_WAGER_AMOUNT, MIN_WAGER_LAMPORTS, WAGER_ESCROW_SEED};
+use crate::constants::{GAME_SEED, MIN_WAGER_LAMPORTS, WAGER_ESCROW_SEED};
 use crate::errors::GameErrorCode;
 use crate::game_ix::common::{init_game_fields, InitGameArgs};
 use crate::state::{Game, MatchType};
@@ -35,7 +35,7 @@ pub fn handler(
     increment_seconds: u16,
 ) -> Result<()> {
     require!(
-        wager_amount <= MAX_WAGER_AMOUNT,
+        wager_amount <= crate::game_ix::common::wager_limit(ctx.remaining_accounts)?,
         GameErrorCode::WagerTooHigh
     );
     require!(

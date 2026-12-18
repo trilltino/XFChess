@@ -54,6 +54,12 @@ pub fn settle_finished_game(ctx: Context<EndGame>, game_id: u64) -> Result<()> {
             game.result != GameResult::None,
             GameErrorCode::GameStillInProgress
         );
+        crate::game_ix::finalize::require_wait_over(
+            &ctx.accounts.config,
+            game,
+            ctx.accounts.review_authority.as_ref().map(|s| s.key()),
+            Clock::get()?.unix_timestamp,
+        )?;
 
         game.status = GameStatus::Settled;
         (

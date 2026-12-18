@@ -13,7 +13,12 @@ pub struct ResolveDispute<'info> {
     pub dispute: Account<'info, DisputeRecord>,
     #[account(mut, seeds = [WAGER_ESCROW_SEED, &game_id.to_le_bytes()], bump)]
     pub escrow_pda: SystemAccount<'info>,
-    #[account(address = crate::constants::dispute_authority::ID @ GameErrorCode::UnauthorizedDisputeResolution)]
+    /// The dispute key, or the fair play review key from the settings.
+    #[account(
+        constraint = dispute_authority.key() == crate::constants::dispute_authority::ID
+            || config.review_key() == Some(dispute_authority.key())
+            @ GameErrorCode::UnauthorizedDisputeResolution
+    )]
     pub dispute_authority: Signer<'info>,
     #[account(mut, constraint = white_account.key() == game.white @ GameErrorCode::NotInGame)]
     pub white_account: SystemAccount<'info>,
@@ -22,6 +27,55 @@ pub struct ResolveDispute<'info> {
     #[account(mut, seeds = [TREASURY_VAULT_SEED], bump)]
     pub platform_treasury: SystemAccount<'info>,
     pub system_program: Program<'info, System>,
+    #[account(seeds = [CONFIG_SEED], bump = config.bump)]
+    pub config: Account<'info, ProgramConfig>,
+}
+
+/// A finished wager that was held or disputed: the decision becomes its result and the game
+/// is finished again, so `finalize_game` pays it with the usual fees and rating change. A
+/// player's bond comes back when the decision changed the result, and otherwise goes to the
+/// other player, never to us.
+fn decide_finished_game(
+    ctx: Context<ResolveDispute>,
+    resolution: String,
+    decided: GameResult,
+) -> Result<()> {
+    let now = Clock::get()?.unix_timestamp;
+    let original = ctx.accounts.game.result;
+    let challenger = ctx.accounts.dispute.challenger;
+    let bond = ctx.accounts.dispute.bond_amount;
+    let game_white = ctx.accounts.game.white;
+    let game_black = ctx.accounts.game.black;
+
+    {
+        let dispute = &mut ctx.accounts.dispute;
+        dispute.status = DisputeStatus::Resolved;
+        dispute.resolution = resolution;
+        dispute.resolved_at = Some(now);
+        dispute.resolved_by = Some(ctx.accounts.dispute_authority.key());
+    }
+    {
+        let game = &mut ctx.accounts.game;
+        game.result = decided;
+        game.status = GameStatus::Finished;
+    }
+
+    if bond > 0 {
+        let to_challenger = decided != original;
+        let dest = match (
+            to_challenger,
+            challenger == game_white,
+            challenger == game_black,
+        ) {
+            (true, true, _) | (false, false, true) => ctx.accounts.white_account.as_ref(),
+            (true, false, true) | (false, true, _) => ctx.accounts.black_account.as_ref(),
+            // A bond only comes from a player's own dispute.
+            _ => return Err(GameErrorCode::NotInGame.into()),
+        };
+        let dispute_info = ctx.accounts.dispute.to_account_info();
+        escrow::debit_program_pda(&dispute_info, dest, bond)?;
+    }
+    Ok(())
 }
 
 pub fn handler(
@@ -42,6 +96,16 @@ pub fn handler(
 
     let game_white = ctx.accounts.game.white;
     let result = crate::governance_ix::resolution::validate_resolution(&ctx.accounts.game, winner)?;
+    if ctx.accounts.game.result != GameResult::None {
+        return decide_finished_game(ctx, resolution, result);
+    }
+    // A dispute from before the fair play wait charges a fee to the treasury, so only the
+    // dispute key may decide it; the review key never moves money to us.
+    require_keys_eq!(
+        ctx.accounts.dispute_authority.key(),
+        crate::constants::dispute_authority::ID,
+        GameErrorCode::UnauthorizedDisputeResolution
+    );
 
     let now = Clock::get()?.unix_timestamp;
     let challenger = ctx.accounts.dispute.challenger;
