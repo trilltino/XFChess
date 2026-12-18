@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { apiClient } from "../services/api";
 import { useAuth } from "../hooks/useAuth";
 import { startPolling } from "../services/poll";
+import PlayerReports from "./PlayerReports";
 
 interface Report {
   game_id: number;
@@ -103,6 +104,8 @@ export default function Moderation() {
       <div style={{ ...cardTitle, fontSize: "11px" }}>
         FLAGGED GAMES ({reports.length})
       </div>
+
+      <PlayerReports />
 
       <div style={card}>
         <div style={{ ...cardTitle, marginBottom: "10px" }}>DISPUTE RESOLUTION — 2ND FACTOR</div>

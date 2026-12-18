@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HeldPrizeEvent } from "./api";
-import { canApprove, describeCheck, describeReason, gamesToLookAt } from "./heldPrizes";
+import { canApprove, describeCheck, describeReason, describeWager, flaggedWallets, gamesToLookAt } from "./heldPrizes";
 
 const event = (over: Partial<HeldPrizeEvent> = {}): HeldPrizeEvent => ({
   tournament_id: 1, name: "t", prize_pool: 1_000_000, usdc_prize_units: 0, large: false,
@@ -35,5 +35,23 @@ describe("held prizes", () => {
       { game_id: 3, check: { result: "review" } },
     ] });
     expect(gamesToLookAt(e).map(g => g.game_id)).toEqual([3]);
+  });
+});
+
+describe("fair play decisions", () => {
+  it("lists each flagged player once, for removal from the prizes", () => {
+    const e = event({ reasons: [
+      { reason: "flagged", games: [1], wallets: ["a", "b"] },
+      { reason: "flagged", games: [2], wallets: ["a"] },
+      { reason: "review", games: [3] },
+    ] });
+    expect(flaggedWallets(e)).toEqual(["a", "b"]);
+  });
+
+  it("describes a held wager without naming anyone as a cheat", () => {
+    const wager = { game_id: "7", white: "w", black: "b", winner: "b", wager_lamports: 500_000_000,
+      reason: "flagged", held_at: 1, hold_sig: null };
+    expect(describeWager(wager)).toBe("0.5 SOL each, won by black, flagged");
+    expect(describeWager({ ...wager, winner: null, reason: "review" })).toBe("0.5 SOL each, drawn, sent to review");
   });
 });

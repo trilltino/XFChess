@@ -205,6 +205,32 @@ class ApiClient {
     return this.request<{ events: HeldPrizeEvent[] }>("/admin/tournament/held");
   }
 
+  /** Removes a player from an event's prizes for fair play reasons; the next players move up. */
+  async removeFromPrizes(id: number, wallet: string, note: string, adminToken: string) {
+    return this.request<{ ok: boolean; signature: string }>(`/admin/tournament/${id}/remove-from-prizes`, {
+      method: "POST",
+      body: JSON.stringify({ wallet, note, admin_token: adminToken }),
+    });
+  }
+
+  /** Reports players filed against their opponents, newest first. */
+  async getPlayerReports() {
+    return this.request<{ reports: PlayerReport[] }>("/admin/anti-cheat/player-reports");
+  }
+
+  /** Wagers held on chain for a fair play decision. */
+  async getHeldWagers() {
+    return this.request<{ wagers: HeldWager[] }>("/admin/dispute/wagers/held");
+  }
+
+  /** Decides a held wager: as played, to one player, or a draw. `note` stays off chain. */
+  async decideWager(gameId: string, decision: WagerDecision, note: string, adminToken: string) {
+    return this.request<{ ok: boolean; signature: string }>(`/admin/dispute/wagers/${gameId}/decide`, {
+      method: "POST",
+      body: JSON.stringify({ decision, note, admin_token: adminToken }),
+    });
+  }
+
   async getTournaments() {
     const response = await this.request<any>("/api/tournaments");
     if (!response.ok) return response as ApiResponse<TournamentSummary[]>;
@@ -840,4 +866,30 @@ export interface HeldPrizeEvent {
   release: boolean;
   reasons: HoldReason[];
   games: { game_id: number; check: GameCheck }[];
+  /** Players removed from the prizes for fair play reasons. */
+  removed?: string[];
+}
+
+export type WagerDecision = "as_played" | "white" | "black" | "draw";
+
+export interface PlayerReport {
+  id: number;
+  reporter: string;
+  reported: string;
+  game_id: string;
+  reason: string;
+  created_at: number;
+  /** Different wallets that reported this player. */
+  reporters_total: number;
+}
+
+export interface HeldWager {
+  game_id: string;
+  white: string;
+  black: string;
+  winner: string | null;
+  wager_lamports: number;
+  reason: string;
+  held_at: number;
+  hold_sig: string | null;
 }

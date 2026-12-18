@@ -1,4 +1,4 @@
-import type { GameCheck, HeldPrizeEvent, HoldReason } from "./api";
+import type { GameCheck, HeldPrizeEvent, HeldWager, HoldReason } from "./api";
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -49,4 +49,17 @@ export function canApprove(e: HeldPrizeEvent, now = Date.now() / 1000): boolean 
 /** Games worth opening first: anything not clean and not a no-show. */
 export function gamesToLookAt(e: HeldPrizeEvent) {
   return e.games.filter(g => g.check.result !== "clean" && !(g.check.result === "too_short" && g.check.plies === 0));
+}
+
+/** Players the analysis flagged in this event, each once. A person decides whether to remove them. */
+export function flaggedWallets(e: HeldPrizeEvent): string[] {
+  const wallets = e.reasons.flatMap(r => (r.reason === "flagged" ? r.wallets : []));
+  return [...new Set(wallets)];
+}
+
+/** A held wager in a few words. */
+export function describeWager(w: HeldWager): string {
+  const sol = (w.wager_lamports / 1e9).toLocaleString(undefined, { maximumFractionDigits: 4 });
+  const result = w.winner === null ? "drawn" : w.winner === w.white ? "won by white" : "won by black";
+  return `${sol} SOL each, ${result}, ${w.reason === "flagged" ? "flagged" : "sent to review"}`;
 }
