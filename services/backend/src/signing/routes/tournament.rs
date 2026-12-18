@@ -2723,6 +2723,13 @@ async fn remove_from_prizes(
         req.note.as_deref().unwrap_or(""),
     )
     .await;
+    crate::signing::fair_play_reviews::record_decision(
+        &state.store.pool(),
+        crate::signing::fair_play_reviews::Subject::Event(id),
+        &req.wallet,
+        crate::signing::fair_play_reviews::REMOVED_FROM_PRIZES,
+    )
+    .await;
     if let Some(tx) = &state.orchestrator_tx {
         let _ = tx
             .send(crate::signing::orchestrator::OrchestratorEvent::Reconcile { tournament_id: id })

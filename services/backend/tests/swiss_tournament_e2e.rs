@@ -101,6 +101,18 @@ impl TestApp {
         })
     }
 
+    async fn get_as(&self, uri: &str, wallet: &str) -> anyhow::Result<(StatusCode, Value)> {
+        let req = Request::builder()
+            .uri(uri)
+            .header(
+                "authorization",
+                format!("Bearer {}", self.state.jwt.issue(wallet)?),
+            )
+            .body(Body::empty())
+            .context("test setup failed")?;
+        self.send(req).await
+    }
+
     async fn post_json_as(
         &self,
         uri: &str,
@@ -606,6 +618,148 @@ async fn fair_play_cases_are_listed_and_closing_one_needs_the_admin_token() -> a
     let (_, body) = app.get_admin("/admin/anti-cheat/cases").await?;
     assert_eq!(body["cases"][0]["decision"], "no_action");
     assert_eq!(body["cases"][0]["decision_note"], "friends");
+    Ok(())
+}
+
+// A held game goes from hold to appeal: the player explains, the admin writes and reads
+// the case file, the hold is decided, the player appeals and the admin decides it.
+#[tokio::test]
+async fn a_held_game_goes_from_hold_to_appeal() -> anyhow::Result<()> {
+    use backend::signing::fair_play_reviews::{record_decision, wager_outcome, Subject};
+    use backend::signing::wager_hold::{record_hold, NewHold};
+    let app = spawn_app().await?;
+    let (white, black, stranger) = (
+        "11111111111111111111111111111111",
+        "So11111111111111111111111111111111111111112",
+        "SysvarC1ock11111111111111111111111111111111",
+    );
+    let pool = app.state.store.pool();
+    record_hold(
+        &pool,
+        NewHold {
+            game_id: 88,
+            white,
+            black,
+            winner: Some(white),
+            wager_lamports: 500_000_000,
+            reason: "flagged",
+            sig: "sig",
+        },
+    )
+    .await?;
+
+    let (status, _) = app.get("/fair-play/reviews").await?;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "no login");
+    let (status, body) = app.get_as("/fair-play/reviews", white).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["reviews"][0]["subject"], "game:88");
+    assert_eq!(body["reviews"][0]["status"], "under_review");
+    assert_eq!(body["reviews"][0]["can_explain"], true);
+    let (_, body) = app.get_as("/fair-play/reviews", stranger).await?;
+    assert_eq!(body["reviews"], json!([]));
+
+    let say = |text: &str| json!({ "subject": "game:88", "text": text });
+    let (status, _) = app
+        .post_json_as("/fair-play/statement", stranger, &say("hi"))
+        .await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "not their game");
+    let (status, _) = app
+        .post_json_as("/fair-play/statement", white, &say(""))
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = app
+        .post_json_as(
+            "/fair-play/statement",
+            white,
+            &json!({ "subject": "board:1", "text": "x" }),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, body) = app
+        .post_json_as("/fair-play/statement", white, &say("I study this opening"))
+        .await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, _) = app
+        .post_json_as("/fair-play/appeal", white, &say("no"))
+        .await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "nothing decided yet");
+
+    let message =
+        json!({ "subject": "game:88", "wallet": white, "body": "Which club do you play at?" });
+    let (status, _) = app
+        .post_json("/admin/anti-cheat/messages", &message)
+        .await?;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "no admin session");
+    let (status, body) = app
+        .post_json_admin("/admin/anti-cheat/messages", &message)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, file) = app
+        .get_admin("/admin/anti-cheat/case-file?subject=game:88")
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{file}");
+    assert_eq!(file["hold"]["reason"], "flagged");
+    let bodies: Vec<&str> = file["messages"]
+        .as_array()
+        .context("messages")?
+        .iter()
+        .filter_map(|m| m["body"].as_str())
+        .collect();
+    assert_eq!(
+        bodies,
+        vec!["I study this opening", "Which club do you play at?"]
+    );
+    let (status, _) = app
+        .get_admin("/admin/anti-cheat/case-file?subject=nothing")
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // The decision as the hold route records it (the on-chain part needs devnet).
+    backend::signing::wager_hold::record_decision(&pool, 88, "black", "", "sig").await?;
+    for wallet in [white, black] {
+        record_decision(&pool, Subject::Game(88), wallet, wager_outcome("black")).await;
+    }
+    let (_, body) = app.get_as("/fair-play/reviews", white).await?;
+    assert_eq!(body["reviews"][0]["status"], "decided");
+    assert_eq!(body["reviews"][0]["outcome"], wager_outcome("black"));
+    assert_eq!(body["reviews"][0]["can_appeal"], true);
+    let (status, body) = app
+        .post_json_as(
+            "/fair-play/appeal",
+            white,
+            &say("Please look at my rating history"),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, _) = app
+        .post_json_as("/fair-play/appeal", white, &say("again"))
+        .await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "one appeal");
+
+    let (status, body) = app.get_admin("/admin/anti-cheat/appeals?open=true").await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["appeals"][0]["wallet"], white);
+    let id = body["appeals"][0]["id"].as_i64().context("appeal id")?;
+    let uri = format!("/admin/anti-cheat/appeals/{id}/decide");
+    let (status, _) = app
+        .post_json(&uri, &json!({ "decision": "decision_stands" }))
+        .await?;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "no admin session");
+    let (status, _) = app
+        .post_json_admin(&uri, &json!({ "decision": "maybe" }))
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let decide = json!({ "decision": "decision_stands", "note": "engine moves at every turn" });
+    let (status, body) = app.post_json_admin(&uri, &decide).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _) = app.post_json_admin(&uri, &decide).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (_, body) = app.get_as("/fair-play/reviews", white).await?;
+    assert_eq!(
+        body["reviews"][0]["outcome"],
+        "Your appeal was read: the decision stands."
+    );
+    assert_eq!(body["reviews"][0]["appeal"]["status"], "decision_stands");
     Ok(())
 }
 

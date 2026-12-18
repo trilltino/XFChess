@@ -1305,9 +1305,43 @@ async fn end_undecided_hold(
     })
     .await;
     match outcome {
-        Ok(Ok(Some(sig))) => warn!(
-            "[settlement] game {game_id}: nobody decided its hold in time; the original result stands, sig {sig}"
-        ),
+        Ok(Ok(Some(sig))) => {
+            warn!(
+                "[settlement] game {game_id}: nobody decided its hold in time; the original result stands, sig {sig}"
+            );
+            let pool = state.store.pool();
+            if let Err(e) = wager_hold::record_decision(
+                &pool,
+                game_id,
+                "stale",
+                "nobody decided in time",
+                &sig.to_string(),
+            )
+            .await
+            {
+                error!("[settlement] game {game_id}: stale hold not recorded: {e}");
+            }
+            for wallet in [snap.white.to_string(), snap.black.to_string()] {
+                crate::signing::fair_play_reviews::record_decision(
+                    &pool,
+                    crate::signing::fair_play_reviews::Subject::Game(game_id),
+                    &wallet,
+                    crate::signing::fair_play_reviews::wager_outcome("stale"),
+                )
+                .await;
+            }
+            if let Err(e) = crate::signing::fair_play_cases::close_on_game(
+                &pool,
+                game_id,
+                "paid_as_played_after_7_days",
+                "",
+                "nobody",
+            )
+            .await
+            {
+                error!("[settlement] game {game_id}: cases not closed: {e}");
+            }
+        }
         Ok(Ok(None)) => {}
         Ok(Err(e)) => warn!("[settlement] game {game_id}: hold check failed: {e}"),
         Err(e) => warn!("[settlement] game {game_id}: hold check task failed: {e}"),

@@ -262,6 +262,9 @@ pub fn protected_routes() -> Router<AppState> {
         .route("/game/{game_id}/seat", get(get_seat))
         .route("/game/{game_id}/seat/claim", post(claim_seat))
         .route("/fair-play/report", post(report_opponent))
+        .route("/fair-play/reviews", get(my_reviews))
+        .route("/fair-play/statement", post(review_statement))
+        .route("/fair-play/appeal", post(review_appeal))
 }
 
 #[derive(Deserialize)]
@@ -270,6 +273,102 @@ pub struct ReportReq {
     /// The player's own words; only admins read it.
     #[serde(default)]
     pub reason: String,
+}
+
+#[derive(Deserialize)]
+pub struct ReviewTextReq {
+    /// `game:ID` or `event:ID`, as `/fair-play/reviews` lists it.
+    pub subject: String,
+    pub text: String,
+}
+
+/// The caller's games and events under review or recently decided, in plain words.
+async fn my_reviews(
+    State(state): State<AppState>,
+    caller: crate::signing::auth::RequireWallet,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let events = state.tournament_store.list().await;
+    let now = chrono::Utc::now().timestamp();
+    let reviews = crate::signing::fair_play_reviews::reviews_for(
+        &state.store.pool(),
+        &events,
+        &caller.0,
+        now,
+    )
+    .await
+    .map_err(|e| {
+        error!("[fair-play] reviews unreadable: {e}");
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Could not read your reviews; try again".to_string(),
+        )
+    })?;
+    Ok(Json(serde_json::json!({ "reviews": reviews })))
+}
+
+fn review_error(e: crate::signing::fair_play_reviews::ReviewError) -> (StatusCode, String) {
+    use crate::signing::fair_play_reviews::ReviewError;
+    match e {
+        ReviewError::NotAllowed(why) => (StatusCode::FORBIDDEN, why.to_string()),
+        ReviewError::BadText => (StatusCode::BAD_REQUEST, e.to_string()),
+        ReviewError::Db(db) => {
+            error!("[fair-play] review write failed: {db}");
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Could not save that; try again".to_string(),
+            )
+        }
+    }
+}
+
+/// A player explains a game or event under review. A person reads it before deciding.
+async fn review_statement(
+    State(state): State<AppState>,
+    caller: crate::signing::auth::RequireWallet,
+    Json(req): Json<ReviewTextReq>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    use crate::signing::fair_play_reviews::{add_statement, Subject};
+    let subject = Subject::parse(&req.subject)
+        .ok_or((StatusCode::BAD_REQUEST, "unknown subject".to_string()))?;
+    let events = state.tournament_store.list().await;
+    let now = chrono::Utc::now().timestamp();
+    add_statement(
+        &state.store.pool(),
+        &events,
+        &caller.0,
+        subject,
+        &req.text,
+        now,
+    )
+    .await
+    .map_err(review_error)?;
+    info!("[fair-play] {subject}: a player sent a statement");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// A player appeals a decision, once, within 14 days. A person decides it.
+async fn review_appeal(
+    State(state): State<AppState>,
+    caller: crate::signing::auth::RequireWallet,
+    Json(req): Json<ReviewTextReq>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    use crate::signing::fair_play_reviews::{add_appeal, Subject};
+    let subject = Subject::parse(&req.subject)
+        .ok_or((StatusCode::BAD_REQUEST, "unknown subject".to_string()))?;
+    let events = state.tournament_store.list().await;
+    let now = chrono::Utc::now().timestamp();
+    add_appeal(
+        &state.store.pool(),
+        &events,
+        &caller.0,
+        subject,
+        &req.text,
+        now,
+    )
+    .await
+    .map_err(review_error)?;
+    warn!("[fair-play] {subject}: a player appealed");
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// A player reports the opponent of a finished game. The opponent's recent games are

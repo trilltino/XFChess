@@ -317,11 +317,7 @@ pub async fn release_decision(
 pub type EventChecks = Result<(Vec<(u64, GameCheck)>, Vec<i64>), sqlx::Error>;
 
 /// The pure part of [`release_decision`].
-pub fn decide(
-    t: &TournamentRecord,
-    checks: EventChecks,
-    now: i64,
-) -> ReleaseDecision {
+pub fn decide(t: &TournamentRecord, checks: EventChecks, now: i64) -> ReleaseDecision {
     let large = is_large_event(t);
     if !has_prizes(t) {
         // Nothing to protect: finish the event on chain as soon as it is played.

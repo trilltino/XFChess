@@ -7,6 +7,7 @@ pub mod elimination;
 pub mod elo_cache;
 pub mod fair_play;
 pub mod fair_play_cases;
+pub mod fair_play_reviews;
 pub mod feepayer;
 pub mod game_pgn;
 pub mod identity;

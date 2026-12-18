@@ -358,6 +358,10 @@ pub fn admin_routes() -> Router<AppState> {
         .route("/admin/anti-cheat/reports", get(anti_cheat_reports))
         .route("/admin/anti-cheat/player-reports", get(player_reports))
         .route("/admin/anti-cheat/cases", get(fair_play_cases))
+        .route("/admin/anti-cheat/case-file", get(case_file))
+        .route("/admin/anti-cheat/messages", post(message_player))
+        .route("/admin/anti-cheat/appeals", get(list_appeals))
+        .route("/admin/anti-cheat/appeals/{id}/decide", post(decide_appeal))
         .route(
             "/admin/anti-cheat/cases/{id}/close",
             post(close_fair_play_case),
@@ -441,6 +445,124 @@ async fn fair_play_cases(
         .await
         .map_err(reporting::query_error)?;
     Ok(Json(json!({ "cases": cases })))
+}
+
+#[derive(Deserialize)]
+struct SubjectQuery {
+    subject: String,
+}
+
+/// Everything about a game or event under review: moves, clock, engine results, earlier
+/// games, links, cases, messages and appeals.
+async fn case_file(
+    State(state): State<AppState>,
+    Query(q): Query<SubjectQuery>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    use crate::signing::fair_play_reviews::{self, Subject};
+    let subject = Subject::parse(&q.subject).ok_or(StatusCode::BAD_REQUEST)?;
+    let events = state.tournament_store.list().await;
+    fair_play_reviews::case_file(&state.store.pool(), &events, subject)
+        .await
+        .map(Json)
+        .map_err(reporting::query_error)
+}
+
+#[derive(Deserialize)]
+struct MessageReq {
+    subject: String,
+    wallet: String,
+    body: String,
+}
+
+/// A message to a player about one of their reviews; they see it in the game.
+async fn message_player(
+    State(state): State<AppState>,
+    Json(req): Json<MessageReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    use crate::signing::fair_play_reviews::{self, ReviewError, Subject};
+    let fail =
+        |status: StatusCode, error: &str| (status, Json(json!({ "ok": false, "error": error })));
+    let subject = Subject::parse(&req.subject)
+        .ok_or_else(|| fail(StatusCode::BAD_REQUEST, "unknown subject"))?;
+    match fair_play_reviews::send_message(&state.store.pool(), subject, &req.wallet, &req.body)
+        .await
+    {
+        Ok(()) => {}
+        Err(ReviewError::BadText) => {
+            return Err(fail(
+                StatusCode::BAD_REQUEST,
+                "write between 1 and 2000 characters",
+            ))
+        }
+        Err(e) => return Err(fail(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string())),
+    }
+    record_admin_decision(
+        &state,
+        "fair_play_message",
+        &format!("{subject}:{}", req.wallet),
+        &req.body,
+    )
+    .await;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Appeals, oldest first; `?open=true` for undecided ones only.
+async fn list_appeals(
+    State(state): State<AppState>,
+    Query(q): Query<CasesQuery>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    let appeals = crate::signing::fair_play_reviews::appeals(&state.store.pool(), q.open)
+        .await
+        .map_err(reporting::query_error)?;
+    Ok(Json(json!({ "appeals": appeals })))
+}
+
+#[derive(Deserialize)]
+struct DecideAppealReq {
+    /// `decision_stands` or `decision_changed`.
+    decision: String,
+    #[serde(default)]
+    note: String,
+}
+
+/// Decides an appeal; the player is told. Changing a decision is done separately (a
+/// refund, a rating correction): this records it.
+async fn decide_appeal(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(req): Json<DecideAppealReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let fail =
+        |status: StatusCode, error: &str| (status, Json(json!({ "ok": false, "error": error })));
+    let changed = match req.decision.as_str() {
+        "decision_stands" => false,
+        "decision_changed" => true,
+        _ => {
+            return Err(fail(
+                StatusCode::BAD_REQUEST,
+                "decision must be decision_stands or decision_changed",
+            ))
+        }
+    };
+    let decided = crate::signing::fair_play_reviews::decide_appeal(
+        &state.store.pool(),
+        id,
+        changed,
+        &req.note,
+    )
+    .await
+    .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    if !decided {
+        return Err(fail(StatusCode::CONFLICT, "No open appeal with this id"));
+    }
+    record_admin_decision(
+        &state,
+        "fair_play_appeal_decided",
+        &format!("appeal:{id}"),
+        &format!("{}: {}", req.decision, req.note),
+    )
+    .await;
+    Ok(Json(json!({ "ok": true })))
 }
 
 #[derive(Deserialize)]

@@ -145,6 +145,15 @@ async fn decide_wager(
     {
         error!("[wager-hold] game {game_id}: decision landed ({sig}) but was not recorded: {e}");
     }
+    for wallet in [&hold.white, &hold.black] {
+        crate::signing::fair_play_reviews::record_decision(
+            &pool,
+            crate::signing::fair_play_reviews::Subject::Game(game_id),
+            wallet,
+            crate::signing::fair_play_reviews::wager_outcome(&req.decision),
+        )
+        .await;
+    }
     if let Err(e) = crate::signing::fair_play_cases::close_on_game(
         &pool,
         game_id,

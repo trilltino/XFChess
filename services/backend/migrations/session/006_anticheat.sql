@@ -192,3 +192,36 @@ CREATE TABLE IF NOT EXISTS fair_play_cases (
 CREATE INDEX IF NOT EXISTS idx_fair_play_cases_game       ON fair_play_cases (game_id, status);
 CREATE INDEX IF NOT EXISTS idx_fair_play_cases_tournament ON fair_play_cases (tournament_id, status);
 CREATE INDEX IF NOT EXISTS idx_fair_play_cases_status     ON fair_play_cases (status, opened_at);
+
+-- What players and the admin say about a game or event under review
+-- (signing/fair_play_reviews.rs). subject is game:ID or event:ID. kind is statement (a
+-- player explains), message (the admin writes to a player) or decision (the outcome,
+-- as the player is told it). Every decision is kept here with its time.
+CREATE TABLE IF NOT EXISTS fair_play_messages (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    subject     TEXT    NOT NULL,
+    wallet      TEXT    NOT NULL,
+    author      TEXT    NOT NULL,
+    kind        TEXT    NOT NULL,
+    body        TEXT    NOT NULL,
+    created_at  INTEGER NOT NULL DEFAULT (strftime('%s','now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_fair_play_messages_wallet  ON fair_play_messages (wallet, created_at);
+CREATE INDEX IF NOT EXISTS idx_fair_play_messages_subject ON fair_play_messages (subject, created_at);
+
+-- Appeals against a decision: one per player and subject, read and decided by a person.
+-- status is open, decision_stands or decision_changed.
+CREATE TABLE IF NOT EXISTS fair_play_appeals (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    subject         TEXT    NOT NULL,
+    wallet          TEXT    NOT NULL,
+    body            TEXT    NOT NULL,
+    status          TEXT    NOT NULL DEFAULT 'open',
+    decision_note   TEXT,
+    decided_at      INTEGER,
+    created_at      INTEGER NOT NULL DEFAULT (strftime('%s','now')),
+    UNIQUE(subject, wallet)
+);
+
+CREATE INDEX IF NOT EXISTS idx_fair_play_appeals_status ON fair_play_appeals (status, created_at);

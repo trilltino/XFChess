@@ -1965,6 +1965,49 @@
     ]
   },
   {
+    "method": "GET",
+    "path": "/admin/anti-cheat/case-file",
+    "success": [
+      "services/backend/tests/swiss_tournament_e2e.rs::a_held_game_goes_from_hold_to_appeal"
+    ],
+    "failure": [
+      "services/backend/tests/route_auth.rs::admin_routes_require_an_admin_session",
+      "services/backend/tests/swiss_tournament_e2e.rs::a_held_game_goes_from_hold_to_appeal"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/admin/anti-cheat/messages",
+    "success": [
+      "services/backend/tests/swiss_tournament_e2e.rs::a_held_game_goes_from_hold_to_appeal"
+    ],
+    "failure": [
+      "services/backend/tests/route_auth.rs::admin_routes_require_an_admin_session",
+      "services/backend/tests/swiss_tournament_e2e.rs::a_held_game_goes_from_hold_to_appeal"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/admin/anti-cheat/appeals",
+    "success": [
+      "services/backend/tests/swiss_tournament_e2e.rs::a_held_game_goes_from_hold_to_appeal"
+    ],
+    "failure": [
+      "services/backend/tests/route_auth.rs::admin_routes_require_an_admin_session"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/admin/anti-cheat/appeals/{id}/decide",
+    "success": [
+      "services/backend/tests/swiss_tournament_e2e.rs::a_held_game_goes_from_hold_to_appeal"
+    ],
+    "failure": [
+      "services/backend/tests/route_auth.rs::admin_routes_require_an_admin_session",
+      "services/backend/tests/swiss_tournament_e2e.rs::a_held_game_goes_from_hold_to_appeal"
+    ]
+  },
+  {
     "method": "POST",
     "path": "/fair-play/report",
     "success": [
@@ -1972,6 +2015,36 @@
     ],
     "failure": [
       "services/backend/tests/swiss_tournament_e2e.rs::a_player_reports_the_opponent_and_the_admin_sees_it"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/fair-play/reviews",
+    "success": [
+      "services/backend/tests/swiss_tournament_e2e.rs::a_held_game_goes_from_hold_to_appeal"
+    ],
+    "failure": [
+      "services/backend/tests/swiss_tournament_e2e.rs::a_held_game_goes_from_hold_to_appeal"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/fair-play/statement",
+    "success": [
+      "services/backend/tests/swiss_tournament_e2e.rs::a_held_game_goes_from_hold_to_appeal"
+    ],
+    "failure": [
+      "services/backend/tests/swiss_tournament_e2e.rs::a_held_game_goes_from_hold_to_appeal"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/fair-play/appeal",
+    "success": [
+      "services/backend/tests/swiss_tournament_e2e.rs::a_held_game_goes_from_hold_to_appeal"
+    ],
+    "failure": [
+      "services/backend/tests/swiss_tournament_e2e.rs::a_held_game_goes_from_hold_to_appeal"
     ]
   }
 ]
