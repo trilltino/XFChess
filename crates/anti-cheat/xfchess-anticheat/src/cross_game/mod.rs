@@ -15,6 +15,8 @@ pub struct PlayerStats {
     pub last_30_t1s: Vec<f64>,
     pub flags_received: u32,
     pub reviews_received: u32,
+    /// The detector's running score for the account; see `Detector::running_score`.
+    pub running_score: f64,
 }
 
 pub async fn load_stats(pool: &SqlitePool, pubkey: &str) -> AcResult<PlayerStats> {
@@ -25,9 +27,9 @@ pub(crate) async fn load_stats_on(
     connection: &mut SqliteConnection,
     pubkey: &str,
 ) -> AcResult<PlayerStats> {
-    let row: Option<(i64, f64, String, String, i64, i64)> = sqlx::query_as(
+    let row: Option<(i64, f64, String, String, i64, i64, f64)> = sqlx::query_as(
         "SELECT games_analysed, lifetime_cpl, last_30_cpls, last_30_t1s,
-                flags_received, reviews_received
+                flags_received, reviews_received, running_score
          FROM player_anticheat_stats WHERE pubkey = ?",
     )
     .bind(pubkey)
@@ -39,7 +41,7 @@ pub(crate) async fn load_stats_on(
             .map_err(|_| AcError::InvalidInput("invalid stored analysis count".into()))
     };
     Ok(match row {
-        Some((games, cpl, cpls_json, t1s_json, flags, reviews)) => PlayerStats {
+        Some((games, cpl, cpls_json, t1s_json, flags, reviews, running_score)) => PlayerStats {
             pubkey: pubkey.to_string(),
             games_analysed: count(games)?,
             lifetime_cpl: cpl,
@@ -47,6 +49,7 @@ pub(crate) async fn load_stats_on(
             last_30_t1s: serde_json::from_str(&t1s_json)?,
             flags_received: count(flags)?,
             reviews_received: count(reviews)?,
+            running_score,
         },
         None => PlayerStats {
             pubkey: pubkey.to_string(),
@@ -56,13 +59,15 @@ pub(crate) async fn load_stats_on(
             last_30_t1s: vec![],
             flags_received: 0,
             reviews_received: 0,
+            running_score: 0.0,
         },
     })
 }
 
+/// Adds a game to the player's statistics, keeping the running score as it is.
 pub async fn update_stats(pool: &SqlitePool, side: &SideAnalysis) -> AcResult<()> {
     let mut transaction = pool.begin().await?;
-    update_stats_on(&mut transaction, side).await?;
+    update_stats_on(&mut transaction, side, None).await?;
     transaction.commit().await?;
     Ok(())
 }
@@ -70,9 +75,13 @@ pub async fn update_stats(pool: &SqlitePool, side: &SideAnalysis) -> AcResult<()
 pub(crate) async fn update_stats_on(
     connection: &mut SqliteConnection,
     side: &SideAnalysis,
+    running_score: Option<f64>,
 ) -> AcResult<()> {
     let pubkey = &side.pubkey;
     let mut stats = load_stats_on(connection, pubkey).await?;
+    if let Some(score) = running_score {
+        stats.running_score = score;
+    }
 
     let game_cpl = side.avg_cpl;
     let game_t1 = side.t1_rate;
@@ -111,8 +120,8 @@ pub(crate) async fn update_stats_on(
     sqlx::query(
         r#"INSERT INTO player_anticheat_stats
                (pubkey, games_analysed, lifetime_cpl, last_30_cpls, last_30_t1s,
-                flags_received, reviews_received, last_updated)
-           VALUES (?, ?, ?, ?, ?, ?, ?, strftime('%s','now'))
+                flags_received, reviews_received, running_score, last_updated)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, strftime('%s','now'))
            ON CONFLICT(pubkey) DO UPDATE SET
                games_analysed   = excluded.games_analysed,
                lifetime_cpl     = excluded.lifetime_cpl,
@@ -120,6 +129,7 @@ pub(crate) async fn update_stats_on(
                last_30_t1s      = excluded.last_30_t1s,
                flags_received   = excluded.flags_received,
                reviews_received = excluded.reviews_received,
+               running_score    = excluded.running_score,
                last_updated     = excluded.last_updated"#,
     )
     .bind(&stats.pubkey)
@@ -129,6 +139,7 @@ pub(crate) async fn update_stats_on(
     .bind(&t1s_json)
     .bind(stats.flags_received as i64)
     .bind(stats.reviews_received as i64)
+    .bind(stats.running_score)
     .execute(connection)
     .await?;
     Ok(())
@@ -152,7 +163,8 @@ mod tests {
                 last_30_t1s     TEXT    NOT NULL DEFAULT '[]',
                 flags_received  INTEGER NOT NULL DEFAULT 0,
                 reviews_received INTEGER NOT NULL DEFAULT 0,
-                last_updated    INTEGER NOT NULL DEFAULT (strftime('%s','now'))
+                last_updated    INTEGER NOT NULL DEFAULT (strftime('%s','now')),
+                running_score   REAL    NOT NULL DEFAULT 0.0
             )"#,
             )
             .execute(&pool)

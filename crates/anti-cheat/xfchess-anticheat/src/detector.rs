@@ -27,6 +27,19 @@ pub trait Detector: Send + Sync {
     fn compare_with_history(&self, _side: &SideAnalysis, _history: &PlayerStats) -> Option<String> {
         None
     }
+
+    /// The player's running score after this game, from the one before it. A detector that
+    /// keeps one makes it grow with surprising games and shrink with normal ones, so it can
+    /// be looked at after every game.
+    fn running_score(&self, previous: f64, _side: &SideAnalysis) -> f64 {
+        previous
+    }
+
+    /// Whether a running score is high enough for a person to look at the account. The game
+    /// that raised it is then held for review, whatever its own verdict.
+    fn running_score_alert(&self, _score: f64) -> bool {
+        false
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default)]

@@ -61,8 +61,10 @@ CREATE TABLE IF NOT EXISTS player_anticheat_stats (
     last_30_t1s      TEXT    NOT NULL DEFAULT '[]',  -- JSON t1_rate per game
     flags_received   INTEGER NOT NULL DEFAULT 0,
     reviews_received INTEGER NOT NULL DEFAULT 0,
-    last_updated     INTEGER NOT NULL DEFAULT (strftime('%s','now'))
+    last_updated     INTEGER NOT NULL DEFAULT (strftime('%s','now')),
+    running_score    REAL    NOT NULL DEFAULT 0.0    -- kept by the detector, across games
 );
+ALTER TABLE player_anticheat_stats ADD COLUMN running_score REAL NOT NULL DEFAULT 0.0;
 
 -- Client telemetry per ply, first write wins. think_ms is a client claim,
 -- audited against server wall-clock time before scoring.

@@ -1,4 +1,4 @@
-use sqlx::{SqliteConnection, SqlitePool};
+use sqlx::SqlitePool;
 use std::path::Path;
 use tracing::{info, warn};
 
@@ -6,7 +6,7 @@ use crate::config::AcConfig;
 use crate::cross_game;
 use crate::detector::Detector;
 use crate::report::{json, txt};
-use crate::types::{AcReport, PlyEval, SideAnalysis, Verdict};
+use crate::types::{AcReport, PlyEval, Verdict};
 
 /// The engine results stored for a game, in ply order, if it had a full analysis.
 pub async fn load_evals(
@@ -31,9 +31,51 @@ pub async fn save_report(
     cfg: &AcConfig,
     detector: &dyn Detector,
 ) -> crate::error::AcResult<()> {
+    let mut transaction = pool.begin().await?;
+    let existing: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM anticheat_verdicts WHERE game_id = ?")
+            .bind(&report.game_id)
+            .fetch_one(&mut *transaction)
+            .await?;
+
+    // Compare with each player's earlier games before this one is added to them, and move
+    // their running score on. A score that alerts holds the game for a person.
+    let mut report = report.clone();
+    let mut scores = [None, None];
+    for (side, score) in [&mut report.white, &mut report.black]
+        .into_iter()
+        .zip(&mut scores)
+    {
+        let history = cross_game::load_stats_on(&mut transaction, &side.pubkey).await?;
+        let running = if existing == 0 {
+            if let Some(note) = detector.compare_with_history(side, &history) {
+                warn!("[anticheat] {}: {note}", side.pubkey);
+            }
+            let running = detector.running_score(history.running_score, side);
+            *score = Some(running);
+            running
+        } else {
+            // A retry: the score already counts this game.
+            history.running_score
+        };
+        if detector.running_score_alert(running) && side.verdict == Verdict::Clean {
+            warn!(
+                "[anticheat] {}: the account's running score asks for a person to look",
+                side.pubkey
+            );
+            side.verdict = Verdict::Review;
+            if let Some(signals) = side.signals.as_object_mut() {
+                signals.insert("account_running_score".into(), running.into());
+            }
+            side.summary.push(format!(
+                "account running score: {running:.2}, a person looks"
+            ));
+        }
+    }
+
     let report_path =
         if report.white.verdict != Verdict::Clean || report.black.verdict != Verdict::Clean {
-            Some(write_report_files(report, cfg).await?)
+            Some(write_report_files(&report, cfg).await?)
         } else {
             None
         };
@@ -41,12 +83,6 @@ pub async fn save_report(
     let path_str = report_path.as_deref().unwrap_or("");
     let white_signals = serde_json::to_string(&report.white.signals)?;
     let black_signals = serde_json::to_string(&report.black.signals)?;
-    let mut transaction = pool.begin().await?;
-    let existing: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM anticheat_verdicts WHERE game_id = ?")
-            .bind(&report.game_id)
-            .fetch_one(&mut *transaction)
-            .await?;
 
     sqlx::query(
         r#"INSERT OR REPLACE INTO anticheat_verdicts
@@ -98,28 +134,12 @@ pub async fn save_report(
         report.black.score,
     );
 
-    // Compare against each player's own rolling baseline *before* this game
-    // gets folded into it below.
     if existing == 0 {
-        log_cross_game_evidence(&mut transaction, &report.white, detector).await?;
-        log_cross_game_evidence(&mut transaction, &report.black, detector).await?;
-        cross_game::update_stats_on(&mut transaction, &report.white).await?;
-        cross_game::update_stats_on(&mut transaction, &report.black).await?;
+        cross_game::update_stats_on(&mut transaction, &report.white, scores[0]).await?;
+        cross_game::update_stats_on(&mut transaction, &report.black, scores[1]).await?;
     }
     transaction.commit().await?;
 
-    Ok(())
-}
-
-async fn log_cross_game_evidence(
-    connection: &mut SqliteConnection,
-    side: &SideAnalysis,
-    detector: &dyn Detector,
-) -> crate::error::AcResult<()> {
-    let history = cross_game::load_stats_on(connection, &side.pubkey).await?;
-    if let Some(note) = detector.compare_with_history(side, &history) {
-        warn!("[anticheat] {}: {note}", side.pubkey);
-    }
     Ok(())
 }
 
@@ -156,7 +176,7 @@ async fn write_report_files(report: &AcReport, cfg: &AcConfig) -> crate::error::
 mod tests {
     use super::*;
     use crate::detector::{Judgement, Screen};
-    use crate::types::{GameContext, GameRecord, GameResult, PlyEval};
+    use crate::types::{GameContext, GameRecord, GameResult, PlyEval, SideAnalysis};
 
     struct Silent;
 
@@ -183,6 +203,82 @@ mod tests {
             ply_notes: vec![],
             ply_evals: vec![],
         }
+    }
+
+    /// Adds one per game; asks for a person from two.
+    struct Counting;
+
+    impl Detector for Counting {
+        fn screen(&self, _game: &GameRecord) -> Screen {
+            Screen::default()
+        }
+
+        fn judge(&self, _game: &GameRecord, _parity: usize, _evals: &[PlyEval]) -> Judgement {
+            Judgement::default()
+        }
+
+        fn running_score(&self, previous: f64, _side: &SideAnalysis) -> f64 {
+            previous + 1.0
+        }
+
+        fn running_score_alert(&self, score: f64) -> bool {
+            score >= 2.0
+        }
+    }
+
+    async fn schema() -> anyhow::Result<SqlitePool> {
+        let pool = SqlitePool::connect("sqlite::memory:").await?;
+        let schema = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../services/backend/migrations/session/006_anticheat.sql"
+        ))
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("ALTER TABLE "))
+        .collect::<Vec<_>>()
+        .join("\n");
+        sqlx::raw_sql(sqlx::AssertSqlSafe(schema.as_str()))
+            .execute(&pool)
+            .await?;
+        Ok(pool)
+    }
+
+    #[tokio::test]
+    async fn a_running_score_that_alerts_holds_the_game_that_raised_it() -> anyhow::Result<()> {
+        let pool = schema().await?;
+        let report = |id: &str| AcReport {
+            game_id: id.into(),
+            context: GameContext::Pvp { wager_sol: 0.0 },
+            result: GameResult::Draw,
+            white: side("white"),
+            black: side("black"),
+            engine_version: "fake".into(),
+            analysis_nodes: 1,
+            analysed_at_ms: 0,
+        };
+        let cfg = AcConfig {
+            reports_dir: std::env::temp_dir()
+                .join(format!("xfchess-ac-reports-{}", std::process::id()))
+                .to_string_lossy()
+                .into_owned(),
+            ..AcConfig::default()
+        };
+        save_report(&pool, &report("1"), &cfg, &Counting).await?;
+        save_report(&pool, &report("2"), &cfg, &Counting).await?;
+        // A retry of the second game neither counts it again nor loses the hold.
+        save_report(&pool, &report("2"), &cfg, &Counting).await?;
+        let verdicts: Vec<(String, String)> = sqlx::query_as(
+            "SELECT game_id, white_verdict FROM anticheat_verdicts ORDER BY game_id",
+        )
+        .fetch_all(&pool)
+        .await?;
+        assert_eq!(
+            verdicts,
+            [("1".into(), "Clean".into()), ("2".into(), "Review".into())]
+        );
+        let stats = cross_game::load_stats(&pool, "white").await?;
+        assert_eq!((stats.games_analysed, stats.running_score), (2, 2.0));
+        let _ = std::fs::remove_dir_all(&cfg.reports_dir);
+        Ok(())
     }
 
     #[tokio::test]
