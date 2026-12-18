@@ -20,6 +20,8 @@ pub fn game_over_popup_system(
     mut popup_queue: ResMut<crate::ui::menus::popup::GamePopupQueue>,
     tokio_runtime: Option<Res<crate::multiplayer::TokioRuntime>>,
     player_identity: Res<crate::states::main_menu::PlayerIdentity>,
+    // The game this player reported, so the button shows it was sent.
+    mut reported: Local<Option<u64>>,
     #[cfg(feature = "solana")] sol_usd_rate: Option<
         Res<crate::multiplayer::solana::wager_rate::SolUsdRate>,
     >,
@@ -62,6 +64,7 @@ pub fn game_over_popup_system(
     let mut play_again_bot = false;
     let mut go_to_bracket = false;
     let mut trigger_rematch = false;
+    let mut trigger_report = false;
 
     let is_single_player = matches!(*game_mode, crate::core::GameMode::SinglePlayer);
     let _is_online = matches!(
@@ -417,10 +420,14 @@ pub fn game_over_popup_system(
 
                 {
                     let has_rematch = payout_info.as_ref().map(|i| i.game_id > 0).unwrap_or(false);
+                    let can_report = has_rematch
+                        && !is_single_player
+                        && !player_identity.is_guest
+                        && player_identity.jwt_token.is_some();
                     let dark_btn = egui::Color32::from_rgba_unmultiplied(40, 40, 44, 200);
                     let spacing = 6.0_f32;
                     let btn_w = 80.0_f32;
-                    let n = if has_rematch { 2 } else { 1 };
+                    let n = 1 + usize::from(has_rematch) + usize::from(can_report);
                     let total = n as f32 * btn_w + (n - 1) as f32 * spacing;
                     let pad = ((ui.available_width() - total) / 2.0).max(0.0);
                     ui.horizontal(|ui| {
@@ -453,6 +460,31 @@ pub fn game_over_popup_system(
                                 .clicked()
                         {
                             trigger_rematch = true;
+                        }
+                        if can_report {
+                            let game_id = payout_info.as_ref().map(|i| i.game_id).unwrap_or(0);
+                            let sent = *reported == Some(game_id);
+                            let resp = ui.add_enabled(
+                                !sent,
+                                egui::Button::new(
+                                    egui::RichText::new(if sent { "Reported" } else { "Report" })
+                                        .size(11.0),
+                                )
+                                .fill(dark_btn)
+                                .min_size(egui::vec2(btn_w, 26.0)),
+                            );
+                            if sent {
+                                resp.on_disabled_hover_text(
+                                    "Thanks. XFChess will check this opponent's recent games.",
+                                );
+                            } else if resp
+                                .on_hover_text(
+                                    "Ask XFChess to check this opponent's recent games for engine use",
+                                )
+                                .clicked()
+                            {
+                                trigger_report = true;
+                            }
                         }
                     });
                 }
@@ -568,6 +600,29 @@ pub fn game_over_popup_system(
 
     if go_to_bracket {
         next_state.set(GameState::MainMenu);
+    }
+
+    if trigger_report {
+        if let (Some(info), Some(token)) = (payout_info.as_ref(), player_identity.jwt_token.clone())
+        {
+            let game_id = info.game_id;
+            *reported = Some(game_id);
+            let base = crate::multiplayer::network::vps::vps_base();
+            crate::core::net_task::spawn_detached("report", move || {
+                let sent = reqwest::blocking::Client::new()
+                    .post(format!("{base}/fair-play/report"))
+                    .bearer_auth(token)
+                    .json(&serde_json::json!({ "game_id": game_id.to_string(), "reason": "" }))
+                    .send();
+                match sent {
+                    Ok(r) if r.status().is_success() => {
+                        info!("[report] game {game_id}: report sent")
+                    }
+                    Ok(r) => warn!("[report] game {game_id}: refused with {}", r.status()),
+                    Err(e) => warn!("[report] game {game_id}: could not send: {e}"),
+                }
+            });
+        }
     }
 
     if trigger_rematch {

@@ -30,6 +30,10 @@ pub(super) fn main_menu_ui_wrapper(
             }
             return;
         }
+        if fade_started.is_none() {
+            // The Android emulator job in CI waits for this line.
+            info!("[MAIN_MENU] menu shown");
+        }
         if let Ok(egui_ctx) = ctx.contexts.ctx_mut() {
             // Fade the same black cover used during loading, so the scene and
             // every menu overlay appear together. This runs only on startup.

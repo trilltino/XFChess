@@ -90,6 +90,10 @@ pub fn activate_session(game_id: u64, signed_tx_bytes: &[u8]) -> Result<String, 
     if !response.status().is_success() {
         let status = response.status();
         let body = response.text().unwrap_or_default();
+        // A stake above what this wallet may play for yet: show the server's sentence.
+        if let Some(reason) = body.strip_prefix("new_wallet_limit: ") {
+            return Err(format!("{}.", reason.trim_end_matches('.')));
+        }
         return Err(format!("vps activate_session: HTTP {status} — {body}"));
     }
     let resp = response
