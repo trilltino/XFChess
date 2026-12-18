@@ -49,4 +49,5 @@ pub enum MenuPanel {
     Profile,
     Multiplayer,
     Updates,
+    FairPlay,
 }

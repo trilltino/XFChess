@@ -92,6 +92,7 @@ pub struct MainMenuUIContext<'w, 's> {
     pub focus_mode: ResMut<'w, MenuFocusMode>,
     pub board_animator: ResMut<'w, crate::states::main_menu::BoardAnimator>,
     pub update_check: ResMut<'w, crate::core::update_check::UpdateCheck>,
+    pub fair_play: ResMut<'w, crate::ui::menus::fair_play::FairPlayInbox>,
     pub spectate_events: Option<MessageWriter<'w, SpectateViaLinkEvent>>,
     pub tokio_runtime: Res<'w, crate::multiplayer::TokioRuntime>,
     pub puzzle_hub: ResMut<'w, crate::puzzle::PuzzleHub>,

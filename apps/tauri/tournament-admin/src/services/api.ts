@@ -231,6 +231,32 @@ class ApiClient {
     });
   }
 
+  /** Everything about a game or event under review, for the case screen. */
+  async getCaseFile(subject: string) {
+    return this.request<CaseFile>(`/admin/anti-cheat/case-file?subject=${encodeURIComponent(subject)}`);
+  }
+
+  /** A message to a player about one of their reviews; they read it in the game. */
+  async messagePlayer(subject: string, wallet: string, body: string) {
+    return this.request<{ ok: boolean }>("/admin/anti-cheat/messages", {
+      method: "POST",
+      body: JSON.stringify({ subject, wallet, body }),
+    });
+  }
+
+  /** Appeals, oldest first. */
+  async getAppeals(openOnly: boolean) {
+    return this.request<{ appeals: FairPlayAppeal[] }>(`/admin/anti-cheat/appeals${openOnly ? "?open=true" : ""}`);
+  }
+
+  /** Decides an appeal; the player is told. */
+  async decideAppeal(id: number, decision: AppealDecision, note: string) {
+    return this.request<{ ok: boolean }>(`/admin/anti-cheat/appeals/${id}/decide`, {
+      method: "POST",
+      body: JSON.stringify({ decision, note }),
+    });
+  }
+
   /** Wagers held on chain for a fair play decision. */
   async getHeldWagers() {
     return this.request<{ wagers: HeldWager[] }>("/admin/dispute/wagers/held");
@@ -914,6 +940,78 @@ export interface FairPlayCase {
 
 export type CaseDecision = "no_action" | "confirmed";
 
+export type AppealDecision = "decision_stands" | "decision_changed";
+
+export interface FairPlayAppeal {
+  id: number;
+  subject: string;
+  wallet: string;
+  body: string;
+  status: "open" | "decision_stands" | "decision_changed";
+  decision_note: string | null;
+  decided_at: number | null;
+  created_at: number;
+}
+
+export interface FairPlayMessage {
+  id: number;
+  subject: string;
+  wallet: string;
+  author: "player" | "admin";
+  kind: "statement" | "message" | "decision";
+  body: string;
+  created_at: number;
+}
+
+export interface CaseMove {
+  ply: number;
+  uci: string;
+  san: string | null;
+  fen_after: string | null;
+  player: string;
+  at: number;
+  think_ms: number | null;
+  left_window: boolean | null;
+}
+
+export interface CaseEval {
+  ply: number;
+  move_uci: string;
+  cpl: number;
+  is_t1: boolean;
+}
+
+export interface EarlierGame {
+  game_id: string;
+  opponent: string;
+  result: "win" | "loss" | "draw";
+  plies: number;
+  wager_lamports: number;
+  tournament_id: number | null;
+  ended_at: number;
+  verdict: string | null;
+}
+
+/** The case screen's data. A game file has moves and players; an event file has games. */
+export interface CaseFile {
+  subject: string;
+  game_id?: string;
+  tournament_id?: number;
+  name?: string | null;
+  result?: { white: string; black: string; winner: string | null; plies: number; wager_lamports: number; tournament_id: number | null; white_elo: number; black_elo: number; ended_at: number } | null;
+  moves?: CaseMove[];
+  verdicts?: { engine: string; analysed_at: number; white: { wallet: string; verdict: string; score: number; signals: Record<string, unknown> }; black: { wallet: string; verdict: string; score: number; signals: Record<string, unknown> } }[];
+  evals?: CaseEval[] | null;
+  hold?: HeldWager | null;
+  links?: string[];
+  players?: { wallet: string; earlier_games: EarlierGame[] }[] | string[];
+  removed?: string[];
+  games?: { game_id: string; check: { result: string } }[];
+  cases: FairPlayCase[];
+  messages: FairPlayMessage[];
+  appeals: FairPlayAppeal[];
+}
+
 export interface HeldWager {
   game_id: string;
   white: string;
@@ -923,4 +1021,6 @@ export interface HeldWager {
   reason: string;
   held_at: number;
   hold_sig: string | null;
+  decision?: string | null;
+  decided_at?: number | null;
 }

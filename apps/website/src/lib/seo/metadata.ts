@@ -34,6 +34,11 @@ export const PAGE_METADATA: Record<string, PageMetadata> = {
     'Tournaments',
     'Browse live and upcoming XFChess tournaments on Solana devnet.',
   ),
+  fairPlay: page(
+    '/fair-play',
+    'Fair Play',
+    'How XFChess keeps games with money at stake fair: checks, holds, reviews by a person, and appeals.',
+  ),
   features: page(
     '/features',
     'Features',

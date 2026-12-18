@@ -163,6 +163,7 @@ pub fn render_menu(ctx: &egui::Context, cx: &mut MainMenuUIContext) {
                 MenuPanel::Settings => render_settings_panel(ui, cx),
                 MenuPanel::Profile => render_profile_panel(ui, cx),
                 MenuPanel::Updates => render_updates_panel(ui, cx),
+                MenuPanel::FairPlay => render_fair_play_panel(ui, cx),
             });
             let measured = (panel.response.rect.height() + 2.0 * margin)
                 .ceil()

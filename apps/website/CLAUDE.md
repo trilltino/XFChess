@@ -14,6 +14,7 @@ transaction.
 | `/`, `/home` | `pages/marketing/home.tsx` | |
 | `/features` | `pages/marketing/features.tsx` | |
 | `/play` | `pages/play/play.tsx` | Download links |
+| `/fair-play` | `pages/fair-play/fair-play.tsx` | Fair play rules, holds, reviews and appeals |
 | `/tournaments` | `pages/tournaments/tournaments.tsx` | Only when built with `VITE_TOURNAMENTS=true` (`src/lib/features.ts`) |
 | `/sponsor/:id` | `pages/sponsor/fund-prize.tsx` | Lazy-loaded; the only page with a wallet connection |
 

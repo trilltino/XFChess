@@ -278,6 +278,105 @@ pub(super) fn render_extras_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext)
     #[cfg(not(target_os = "android"))]
     render_update_entry(ui, cx, W);
     ui.add_space(SP);
+
+    if cx.player_identity.jwt_token.is_some() {
+        let open = cx.fair_play.under_review();
+        let label = if open > 0 {
+            format!("Fair play ({open} under review)")
+        } else {
+            "Fair play".to_string()
+        };
+        if item_tip(
+            ui,
+            &label,
+            "Your games under review, what was decided, and your explanations and appeals.",
+            W,
+        ) {
+            if let Some(token) = cx.player_identity.jwt_token.clone() {
+                cx.fair_play.refresh(&token);
+            }
+            *cx.menu_panel = MenuPanel::FairPlay;
+        }
+        ui.add_space(SP);
+    }
+}
+
+/// The player's fair play reviews, with a box to explain or appeal.
+pub(super) fn render_fair_play_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext) {
+    const W: f32 = 300.0;
+    ui.horizontal(|ui| {
+        if ui
+            .add(
+                egui::Button::new(egui::RichText::new("< Back").size(10.0))
+                    .fill(egui::Color32::TRANSPARENT)
+                    .stroke(egui::Stroke::NONE),
+            )
+            .clicked()
+        {
+            *cx.menu_panel = MenuPanel::Extras;
+        }
+        ui.add_space(6.0);
+        ui.label(egui::RichText::new("Fair play").size(16.5).strong());
+    });
+    ui.add_space(10.0);
+    let Some(token) = cx.player_identity.jwt_token.clone() else {
+        ui.label("Sign in to see your reviews.");
+        return;
+    };
+    let inbox = &mut *cx.fair_play;
+    if let Some(error) = &inbox.error {
+        ui.label(egui::RichText::new(format!("Could not load: {error}")).size(11.0));
+    }
+    if inbox.loaded && inbox.reviews.is_empty() {
+        ui.label(egui::RichText::new("Nothing of yours is under review.").size(12.0));
+    } else if !inbox.loaded {
+        ui.label(egui::RichText::new("Loading…").size(12.0));
+    }
+    let busy = inbox.busy();
+    let mut send: Option<(String, bool)> = None;
+    egui::ScrollArea::vertical()
+        .max_height(360.0)
+        .show(ui, |ui| {
+            ui.set_width(W);
+            for review in &inbox.reviews {
+                ui.separator();
+                ui.label(egui::RichText::new(&review.title).strong().size(13.0));
+                ui.label(egui::RichText::new(review.state_line()).size(11.0));
+                for m in &review.messages {
+                    let who = if m.author == "player" {
+                        "You"
+                    } else {
+                        "XFChess"
+                    };
+                    ui.label(egui::RichText::new(format!("{who}: {}", m.body)).size(10.5));
+                }
+                if review.can_explain || review.can_appeal {
+                    let draft = inbox.drafts.entry(review.subject.clone()).or_default();
+                    ui.add(
+                        egui::TextEdit::multiline(draft)
+                            .desired_rows(2)
+                            .desired_width(W)
+                            .char_limit(2000)
+                            .hint_text(if review.can_appeal {
+                                "Why the decision is wrong (one appeal)"
+                            } else {
+                                "Anything we should know"
+                            }),
+                    );
+                    let label = if review.can_appeal { "Appeal" } else { "Send" };
+                    if ui.add_enabled(!busy, egui::Button::new(label)).clicked() {
+                        send = Some((review.subject.clone(), review.can_appeal));
+                    }
+                }
+            }
+        });
+    if let Some((subject, appeal)) = send {
+        inbox.send(&token, &subject, appeal);
+    }
+    if let Some(notice) = &inbox.notice {
+        ui.add_space(6.0);
+        ui.label(egui::RichText::new(notice).size(11.0));
+    }
 }
 
 #[cfg(not(target_os = "android"))]

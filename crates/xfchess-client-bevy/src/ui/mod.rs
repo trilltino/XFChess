@@ -38,6 +38,7 @@ impl Plugin for UiPlugin {
         app.add_plugins(profile_onboarding::ProfileOnboardingPlugin);
         app.add_plugins(popup::PopupPlugin);
         app.add_plugins(stats::StatsPlugin);
+        app.add_plugins(menus::fair_play::FairPlayPlugin);
         app.add_plugins(SpectatorModePlugin);
     }
 }

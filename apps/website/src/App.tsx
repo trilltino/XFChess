@@ -4,6 +4,7 @@ import PlayPage from './pages/play/play';
 import { Tournaments } from './pages/tournaments/tournaments';
 import { Home } from './pages/marketing/home';
 import { Features } from './pages/marketing/features';
+import { FairPlay } from './pages/fair-play/fair-play';
 import { OrganizationSchema } from './components/StructuredData';
 import { Menu, X } from 'lucide-react';
 import { TOURNAMENTS_ENABLED } from './lib/features';
@@ -72,6 +73,7 @@ function AppContent() {
                 <div className={`nav-links ${isMenuOpen ? 'active' : ''}`}>
                     <Link to="/play" className="nav-link" onClick={() => setIsMenuOpen(false)}>Play</Link>
                     <Link to="/features" className="nav-link" onClick={() => setIsMenuOpen(false)}>Features</Link>
+                    <Link to="/fair-play" className="nav-link" onClick={() => setIsMenuOpen(false)}>Fair play</Link>
                     {TOURNAMENTS_ENABLED && (
                         <Link to="/tournaments" className="nav-link" onClick={() => setIsMenuOpen(false)}>Tournaments</Link>
                     )}
@@ -86,6 +88,7 @@ function AppContent() {
                     <Route path="/play" element={<PlayPage />} />
                     {TOURNAMENTS_ENABLED && <Route path="/tournaments" element={<Tournaments />} />}
                     <Route path="/features" element={<Features />} />
+                    <Route path="/fair-play" element={<FairPlay />} />
                     <Route
                         path="/sponsor/:id"
                         element={

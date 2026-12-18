@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { apiClient } from "../services/api";
 import { useAuth } from "../hooks/useAuth";
 import { startPolling } from "../services/poll";
+import Appeals from "./Appeals";
+import CaseScreen from "./CaseScreen";
 import FairPlayCases from "./FairPlayCases";
 import PlayerReports from "./PlayerReports";
 
@@ -38,6 +40,7 @@ const field: React.CSSProperties = {
 /** Games the anti-cheat flagged, and recorded IP bans. */
 export default function Moderation() {
   const { authState } = useAuth();
+  const [caseSubject, setCaseSubject] = useState("");
   const [reports, setReports] = useState<Report[]>([]);
   const [ipBanInput, setIpBanInput] = useState({ ip: "", reason: "" });
   const [ipBanMsg, setIpBanMsg] = useState<string | null>(null);
@@ -106,7 +109,9 @@ export default function Moderation() {
         FLAGGED GAMES ({reports.length})
       </div>
 
-      <FairPlayCases />
+      <CaseScreen subject={caseSubject} onSubject={setCaseSubject} />
+      <FairPlayCases onOpen={setCaseSubject} />
+      <Appeals onOpen={setCaseSubject} />
       <PlayerReports />
 
       <div style={card}>

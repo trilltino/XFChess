@@ -9,7 +9,7 @@ import { ghostButtonStyle, inputStyle, Message, primaryButtonStyle } from "./tou
  * the event's prizes. Closing it releases that hold; a held wager is still paid through
  * Held wagers, and a player is removed from prizes from the event.
  */
-export default function FairPlayCases() {
+export default function FairPlayCases({ onOpen }: { onOpen?: (subject: string) => void }) {
   const [cases, setCases] = useState<FairPlayCase[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [adminToken, setAdminToken] = useState("");
@@ -43,14 +43,15 @@ export default function FairPlayCases() {
           <input type="password" value={adminToken} onChange={e => setAdminToken(e.target.value)}
             placeholder="Admin token (needed to close)" aria-label="Admin token for cases"
             style={{ ...inputStyle, width: "260px", marginBottom: "0.5rem" }} />
-          {cases.map(c => <Case key={c.id} item={c} adminToken={adminToken} onChanged={load} />)}
+          {cases.map(c => <Case key={c.id} item={c} adminToken={adminToken} onChanged={load} onOpen={onOpen} />)}
         </>
       )}
     </div>
   );
 }
 
-function Case({ item, adminToken, onChanged }: { item: FairPlayCase; adminToken: string; onChanged: () => Promise<void> }) {
+function Case({ item, adminToken, onChanged, onOpen }: { item: FairPlayCase; adminToken: string; onChanged: () => Promise<void>; onOpen?: (subject: string) => void }) {
+  const subject = item.game_id ? `game:${item.game_id}` : item.tournament_id !== null ? `event:${item.tournament_id}` : null;
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -78,6 +79,7 @@ function Case({ item, adminToken, onChanged }: { item: FairPlayCase; adminToken:
           aria-label={`Reason for case ${item.id}`} style={{ ...inputStyle, width: "220px" }} />
         <button disabled={busy} onClick={() => void close("no_action", "nothing wrong")} style={primaryButtonStyle}>NO ACTION</button>
         <button disabled={busy} onClick={() => void close("confirmed", "confirmed (act on the wager or prizes yourself)")} style={ghostButtonStyle}>CONFIRMED</button>
+        {onOpen && subject && <button onClick={() => onOpen(subject)} style={ghostButtonStyle}>OPEN CASE</button>}
       </div>
       <Message text={message} />
     </div>

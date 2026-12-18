@@ -21,6 +21,7 @@ const ROUTES = [
     ? [{ path: '/tournaments', file: 'src/pages/tournaments/tournaments.tsx', name: 'Tournaments' }]
     : []),
   { path: '/features', file: 'src/pages/marketing/features.tsx', name: 'Features' },
+  { path: '/fair-play', file: 'src/pages/fair-play/fair-play.tsx', name: 'FairPlay' },
 ];
 
 // React hoists title/meta/link; JSON-LD scripts remain in place and are valid there.
