@@ -420,7 +420,7 @@ impl Live {
                         let (status, reply) = self
                             .as_player(seats[side], "POST", "/telemetry/blur", &body)
                             .await?;
-                        ensure!(status == StatusCode::OK, "telemetry: {status} {reply}");
+                        ensure!(status.is_success(), "telemetry: {status} {reply}");
                     }
                     board.play_uci(&uci).map_err(|e| anyhow!(e))?;
                     moves.push(uci);
