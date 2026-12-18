@@ -29,14 +29,41 @@ fn send_and_poll(
         .send_sdk_transaction_with_config(tx, config)
         .map_err(|e| anyhow!(e))?;
 
-    poll_confirmation(rpc, sig, deadline, context)
+    poll_and_resend(rpc, tx, sig, config, deadline, context)
 }
+
+/// Waits for a sent transaction. A node can drop a transaction without saying so, so the
+/// same signed bytes are sent again while we wait. They carry the same signature, so they
+/// can land at most once.
+fn poll_and_resend(
+    rpc: &RpcClient,
+    tx: &impl xfchess_client_compat::SdkTransaction,
+    sig: Signature,
+    config: RpcSendTransactionConfig,
+    deadline: Duration,
+    context: &str,
+) -> Result<Signature> {
+    let mut last_send = Instant::now();
+    poll_confirmation(rpc, sig, deadline, context, || {
+        if last_send.elapsed() < RESEND_EVERY {
+            return;
+        }
+        last_send = Instant::now();
+        if let Err(e) = rpc.send_sdk_transaction_with_config(tx, config) {
+            warn!("[{context}] resend failed (non-fatal): {e}");
+        }
+    })
+}
+
+/// How often an unconfirmed transaction is sent again.
+const RESEND_EVERY: Duration = Duration::from_secs(2);
 
 fn poll_confirmation(
     rpc: &RpcClient,
     sig: Signature,
     deadline: Duration,
     context: &str,
+    mut resend: impl FnMut(),
 ) -> Result<Signature> {
     let commitment = CommitmentConfig::confirmed();
     let end = Instant::now() + deadline;
@@ -44,6 +71,7 @@ fn poll_confirmation(
         if Instant::now() > end {
             return Err(anyhow!("{context} confirmation timeout for {sig}"));
         }
+        resend();
         match rpc.get_signature_status_with_commitment(&sig, commitment) {
             Ok(Some(Ok(()))) => return Ok(sig),
             Ok(Some(Err(e))) => return Err(anyhow!("{context} failed (sig={sig}): {e:?}")),
@@ -276,7 +304,7 @@ pub fn cosign_and_submit_tx(
         .map_err(|e| anyhow!(e))?;
 
     // Retain ix_summary on failure so setup transaction errors identify their instructions.
-    match poll_confirmation(rpc, sig, Duration::from_secs(30), "setup TX") {
+    match poll_and_resend(rpc, &tx, sig, config, Duration::from_secs(30), "setup TX") {
         Ok(sig) => {
             info!(
                 "[SOLANA_TX] cosign_and_submit_tx confirmed {sig} in {:?}",
