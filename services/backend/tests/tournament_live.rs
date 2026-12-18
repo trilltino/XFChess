@@ -40,6 +40,7 @@ use backend::signing::solana::{
 use backend::signing::storage::tournament::{TournamentRecord, TournamentStatus, TournamentStore};
 use backend::signing::{AppState, SigningConfig};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use live::players::{self, Action, Player, Turn};
 use live::{send_as_wallet, PROGRAM_ID};
 use serde_json::{json, Value};
 use solana_client::rpc_client::RpcClient;
@@ -179,6 +180,23 @@ impl Script {
     fn agreed_draw(self) -> bool {
         matches!(self, Self::LongAgreedDraw)
     }
+
+    fn seats(self) -> [Box<dyn Player>; 2] {
+        players::scripted(&format!("{self:?}"), self.moves(), self.agreed_draw())
+    }
+}
+
+/// Seats every game from the next script, in order.
+fn lineup(
+    scripts: impl IntoIterator<Item = Script>,
+) -> impl FnMut([&Keypair; 2]) -> Result<[Box<dyn Player>; 2]> {
+    let mut scripts = scripts.into_iter();
+    move |_| {
+        scripts
+            .next()
+            .map(Script::seats)
+            .context("more games than planned")
+    }
 }
 
 struct Live {
@@ -259,11 +277,12 @@ impl Live {
         self.app.send(request).await
     }
 
-    /// Creates a four-seat tournament and locks its prize, as the admin panel does.
+    /// Creates a tournament, four seats unless `extra` says otherwise, and locks its
+    /// prize, as the admin panel does.
     async fn create(&self, name: &str, mut extra: Value) -> Result<u64> {
         let body = extra.as_object_mut().context("extra must be an object")?;
         body.insert("name".into(), json!(name));
-        body.insert("max_players".into(), json!(4));
+        body.entry("max_players").or_insert(json!(4));
         body.insert("platform_fee_lamports".into(), json!(0));
         let reply = self.admin("/admin/tournament/create", &extra).await?;
         let id = reply["tournament_id"].as_u64().context("no id in reply")?;
@@ -333,7 +352,7 @@ impl Live {
         id: u64,
         game_id: u64,
         seats: [&Keypair; 2],
-        script: Script,
+        mut players: [Box<dyn Player>; 2],
     ) -> Result<()> {
         for (player, route) in seats
             .into_iter()
@@ -354,55 +373,126 @@ impl Live {
             .await?;
         ensure!(status == StatusCode::OK, "delegate: {status} {reply}");
 
-        for (index, uci) in script.moves().iter().enumerate() {
-            let mover = seats[index % 2];
-            let body = json!({
-                "game_id": game_id,
-                "move_uci": uci,
-                "next_fen": "",
-                "nonce": index + 1,
-                "mover_wallet": mover.pubkey().to_string(),
-            });
-            // The rollup needs a moment to pick up a game that was just delegated.
-            let tries = if index == 0 { 20 } else { 1 };
-            let mut last = String::new();
-            for attempt in 1..=tries {
-                let (status, reply) = self.as_player(mover, "POST", "/move/record", &body).await?;
-                if status == StatusCode::OK {
-                    last.clear();
-                    break;
+        let mut board = xfchess_rules::new_game();
+        let mut moves: Vec<String> = Vec::new();
+        let mut clock_ms = [600_000u64; 2];
+        let ending = loop {
+            if board.is_checkmate() {
+                break "checkmate";
+            }
+            if board.is_stalemate() || board.is_insufficient_material() {
+                break "draw by the rules";
+            }
+            ensure!(moves.len() < 400, "game {game_id} ran past 400 half-moves");
+            let side = moves.len() % 2;
+            let fen = board.fen();
+            let turn = Turn {
+                fen: &fen,
+                ply: moves.len(),
+                moves: &moves,
+                clock_ms,
+            };
+            let action = block_in_place(|| players[side].play(&turn))?;
+            match action {
+                Action::Move {
+                    uci,
+                    think_ms,
+                    report,
+                } => {
+                    ensure!(
+                        board.is_legal_uci(&uci),
+                        "{} played the illegal move {uci}",
+                        players[side].name()
+                    );
+                    // The server times moves by when they arrive.
+                    tokio::time::sleep(Duration::from_millis(think_ms.into())).await;
+                    clock_ms[side] = clock_ms[side].saturating_sub(think_ms.into());
+                    self.send_move(game_id, seats[side], moves.len(), &uci)
+                        .await?;
+                    if let Some(report) = report {
+                        let body = json!({
+                            "game_id": game_id,
+                            "move_number": moves.len() + 1,
+                            "color": if side == 0 { "white" } else { "black" },
+                            "blurred": report.blurred,
+                            "think_ms": report.think_ms,
+                        });
+                        let (status, reply) = self
+                            .as_player(seats[side], "POST", "/telemetry/blur", &body)
+                            .await?;
+                        ensure!(status == StatusCode::OK, "telemetry: {status} {reply}");
+                    }
+                    board.play_uci(&uci).map_err(|e| anyhow!(e))?;
+                    moves.push(uci);
                 }
-                last = format!("{status} {reply}");
-                if attempt < tries {
-                    tokio::time::sleep(Duration::from_secs(2)).await;
+                Action::AgreeDraw => {
+                    let er = solana::routing::er_rpc_for_game(&self.config, game_id)
+                        .await
+                        .map_err(|e| anyhow!(e))?;
+                    let [white, black] = seats.map(Signer::pubkey);
+                    block_in_place(|| -> Result<Signature> {
+                        let offer = client::offer_draw_ix(self.program, game_id, white)?;
+                        send_as_wallet(&er, seats[0], &[], &[offer]).context("offer draw")?;
+                        let accept = client::accept_draw_ix(self.program, game_id, black)?;
+                        send_as_wallet(&er, seats[1], &[], &[accept]).context("accept draw")
+                    })?;
+                    break "agreed draw";
+                }
+                Action::Resign => {
+                    let er = solana::routing::er_rpc_for_game(&self.config, game_id)
+                        .await
+                        .map_err(|e| anyhow!(e))?;
+                    let mover = seats[side];
+                    block_in_place(|| -> Result<Signature> {
+                        let resign = client::resign_ix(self.program, game_id, mover.pubkey())?;
+                        send_as_wallet(&er, mover, &[], &[resign]).context("resign")
+                    })?;
+                    break "resignation";
                 }
             }
-            ensure!(last.is_empty(), "game {game_id} move {uci}: {last}");
-        }
-
-        if script.agreed_draw() {
-            let er = solana::routing::er_rpc_for_game(&self.config, game_id)
-                .await
-                .map_err(|e| anyhow!(e))?;
-            let [white, black] = seats.map(Signer::pubkey);
-            block_in_place(|| -> Result<Signature> {
-                let offer = client::offer_draw_ix(self.program, game_id, white)?;
-                send_as_wallet(&er, seats[0], &[], &[offer]).context("offer draw")?;
-                let accept = client::accept_draw_ix(self.program, game_id, black)?;
-                send_as_wallet(&er, seats[1], &[], &[accept]).context("accept draw")
-            })?;
-        }
+        };
         println!(
-            "  game {game_id}: {} (W) v {} (B), {script:?}",
+            "  game {game_id}: {} (W, {}) v {} (B, {}), {} half-moves, {ending}",
             &seats[0].pubkey().to_string()[..6],
+            players[0].name(),
             &seats[1].pubkey().to_string()[..6],
+            players[1].name(),
+            moves.len(),
         );
         Ok(())
     }
 
+    async fn send_move(&self, game_id: u64, mover: &Keypair, ply: usize, uci: &str) -> Result<()> {
+        let body = json!({
+            "game_id": game_id,
+            "move_uci": uci,
+            "next_fen": "",
+            "nonce": ply + 1,
+            "mover_wallet": mover.pubkey().to_string(),
+        });
+        // The rollup needs a moment to pick up a game that was just delegated.
+        let tries = if ply == 0 { 20 } else { 1 };
+        let mut last = String::new();
+        for attempt in 1..=tries {
+            let (status, reply) = self.as_player(mover, "POST", "/move/record", &body).await?;
+            if status == StatusCode::OK {
+                return Ok(());
+            }
+            last = format!("{status} {reply}");
+            if attempt < tries {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+        }
+        bail!("game {game_id} move {uci}: {last}")
+    }
+
     /// Plays every game the backend assigns, in order, until the event is decided.
-    async fn play_out(&self, id: u64, mut scripts: impl Iterator<Item = Script>) -> Result<usize> {
-        let end = Instant::now() + Duration::from_secs(900);
+    async fn play_out(
+        &self,
+        id: u64,
+        mut seat: impl FnMut([&Keypair; 2]) -> Result<[Box<dyn Player>; 2]>,
+    ) -> Result<usize> {
+        let end = Instant::now() + Duration::from_secs(3600);
         let mut played = HashSet::new();
         loop {
             let t = self.record(id).await?;
@@ -431,8 +521,9 @@ impl Live {
                     .iter()
                     .find(|p| p.pubkey().to_string() == opponent)
                     .context("paired with an unknown wallet")?;
-                let script = scripts.next().context("more games than planned")?;
-                self.play(id, game_id, [player, opponent], script).await?;
+                let seats = [player, opponent];
+                let players = seat(seats)?;
+                self.play(id, game_id, seats, players).await?;
             }
             tokio::time::sleep(Duration::from_secs(2)).await;
         }
@@ -647,7 +738,7 @@ impl Live {
         println!("  started");
         let sol_before = self.balances()?;
         let sponsor_before = block_in_place(|| usdc.balance(&self.rpc, &usdc.sponsor.pubkey()));
-        let games = self.play_out(id, [Script::WhiteMates].into_iter()).await?;
+        let games = self.play_out(id, lineup([Script::WhiteMates])).await?;
         ensure!(games == 1, "expected one final, played {games}");
         // Seven half-moves: cut too short to judge, so a person looks first.
         self.expect_held(id, "ended_early").await?;
@@ -833,6 +924,102 @@ impl Live {
         Ok(())
     }
 
+    /// Waits until the admin list gives `reason` for holding the event.
+    async fn wait_for_reason(&self, id: u64, reason: &str, timeout: Duration) -> Result<Value> {
+        let end = Instant::now() + timeout;
+        loop {
+            let (status, held) = self
+                .app
+                .admin_request("GET", "/admin/tournament/held", None)
+                .await?;
+            ensure!(status == StatusCode::OK, "held list: {status} {held}");
+            let found = held["events"].as_array().and_then(|events| {
+                events
+                    .iter()
+                    .filter(|e| e["tournament_id"] == json!(id))
+                    .flat_map(|e| e["reasons"].as_array().cloned().unwrap_or_default())
+                    .find(|r| r["reason"] == json!(reason))
+            });
+            if let Some(found) = found {
+                return Ok(found);
+            }
+            ensure!(
+                Instant::now() < end,
+                "tournament {id} was never held as {reason}: {held}"
+            );
+            tokio::time::sleep(Duration::from_secs(10)).await;
+        }
+    }
+
+    /// A two-player final in which one seat is a cheating program and the other an honest
+    /// one, from XFCHESS_LIVE_CHEATER and XFCHESS_LIVE_HONEST: commands that speak the
+    /// protocol in `live/players.rs`. The server sees the moves as they are played and
+    /// analyses the game; the prize must be held with the cheater named and the honest
+    /// player not. It is then paid as played, which returns the test funds.
+    async fn cheat(&self, cheater_cmd: &str, honest_cmd: &str) -> Result<()> {
+        let id = self
+            .create(
+                "Live cheat",
+                json!({ "format": "SingleElimination", "entry_fee_lamports": 0, "max_players": 2 }),
+            )
+            .await?;
+        let (cheater, honest) = (&self.players[0], &self.players[1]);
+        for player in [cheater, honest] {
+            self.register(id, player).await?;
+        }
+        self.wait_until(id, "the start", Duration::from_secs(90), |t| {
+            t.status == TournamentStatus::Active
+        })
+        .await?;
+        println!("  started");
+        let before = self.balances()?;
+        let games = self
+            .play_out(id, |seats| {
+                let seat = |wallet: &Keypair| -> Result<Box<dyn Player>> {
+                    Ok(if wallet.pubkey() == cheater.pubkey() {
+                        Box::new(players::Program::spawn("cheater", cheater_cmd)?)
+                    } else {
+                        Box::new(players::Program::spawn("honest", honest_cmd)?)
+                    })
+                };
+                Ok([seat(seats[0])?, seat(seats[1])?])
+            })
+            .await?;
+        ensure!(games == 1, "expected one final, played {games}");
+        let flagged = self
+            .wait_for_reason(id, "flagged", Duration::from_secs(1800))
+            .await?;
+        let wallets = flagged["wallets"].as_array().cloned().unwrap_or_default();
+        ensure!(
+            wallets.contains(&json!(cheater.pubkey().to_string())),
+            "the cheater was not named: {flagged}"
+        );
+        ensure!(
+            !wallets.contains(&json!(honest.pubkey().to_string())),
+            "the honest player was flagged: {flagged}"
+        );
+        self.expect_held(id, "flagged").await?;
+        self.bypasses_are_refused(id, None)?;
+        self.approve(id).await?;
+        let t = self
+            .wait_until(id, "the prizes", Duration::from_secs(600), |t| {
+                t.prizes_distributed
+            })
+            .await?;
+        for ((wallet, before), (_, after)) in before.iter().zip(self.balances()?) {
+            let place = [&t.winner, &t.second_place]
+                .iter()
+                .position(|p| p.as_ref() == Some(wallet));
+            println!(
+                "  {}: place {:?}, received {} lamports",
+                &wallet[..6],
+                place.map(|p| p + 1),
+                after.saturating_sub(*before)
+            );
+        }
+        Ok(())
+    }
+
     /// An open event of brand-new wallets, played with games long enough to be
     /// analysed: it pays from sign-up to payout without anyone deciding anything.
     async fn bracket(&self) -> Result<()> {
@@ -855,13 +1042,12 @@ impl Live {
         let games = self
             .play_out(
                 id,
-                [
+                lineup([
                     Script::LongWhiteMates,
                     Script::LongAgreedDraw,
                     Script::LongBlackMates,
                     Script::LongWhiteMates,
-                ]
-                .into_iter(),
+                ]),
             )
             .await?;
         ensure!(
@@ -898,10 +1084,7 @@ impl Live {
         let first = TournamentStore::swiss_game_id(id, 1, 1).context("game id")?;
         self.flag(first).await?;
         let games = self
-            .play_out(
-                id,
-                [Script::LongWhiteMates, Script::LongAgreedDraw].into_iter(),
-            )
+            .play_out(id, lineup([Script::LongWhiteMates, Script::LongAgreedDraw]))
             .await?;
         ensure!(games == 2, "expected one game a round, played {games}");
         self.expect_held(id, "flagged").await?;
@@ -1129,7 +1312,7 @@ async fn bracket_swiss_and_cancelled_tournaments_run_to_the_payout() -> Result<(
             }
             Ok(())
         })?;
-        // XFCHESS_LIVE_ONLY=bracket|swiss|cancelled|usdc|blink runs one of them.
+        // XFCHESS_LIVE_ONLY=bracket|swiss|cancelled|usdc|blink|cheat runs one of them.
         let only = std::env::var("XFCHESS_LIVE_ONLY").unwrap_or_default();
         let wanted = |name: &str| only.is_empty() || only == name;
         if wanted("usdc") {
@@ -1153,6 +1336,20 @@ async fn bracket_swiss_and_cancelled_tournaments_run_to_the_payout() -> Result<(
         }
         if wanted("swiss") {
             live.swiss().await.context("swiss")?;
+        }
+        // Only with the two programs named; the cheaters are private.
+        let programs = (
+            std::env::var("XFCHESS_LIVE_CHEATER"),
+            std::env::var("XFCHESS_LIVE_HONEST"),
+        );
+        match programs {
+            (Ok(cheater), Ok(honest)) if wanted("cheat") => {
+                live.cheat(&cheater, &honest).await.context("cheat")?;
+            }
+            _ if only == "cheat" => {
+                bail!("set XFCHESS_LIVE_CHEATER and XFCHESS_LIVE_HONEST to run the cheat event")
+            }
+            _ => {}
         }
         Ok(())
     }
