@@ -11,6 +11,8 @@
 //! - XFCHESS_LIVE_TOURNAMENT_AUTHORITY: the keypair file of the program's
 //!   `vps_authority`, the only key that may create tournaments.
 //! - STOCKFISH_PATH: an engine for the anti-cheat check that clears prizes.
+//! - XFCHESS_LIVE_REVIEW (optional): the review key's file, for the appeal event, in
+//!   which the review key removes a player from the prizes.
 //!
 //! The USDC scenarios mint their own six-decimal test token (devnet USDC comes only
 //! from Circle's web faucet), name a throwaway sponsor wallet, and have it fund the
@@ -1100,6 +1102,164 @@ impl Live {
         self.check_prizes(id, &before, [6_000, 3_000, 1_000]).await
     }
 
+    /// Phase 6 from hold to appeal: a flagged Swiss event is held, the admin removes a
+    /// player from its prizes with the review key, the player sees the decision and
+    /// appeals, the admin reads the case file and decides the appeal, the player sees
+    /// that, and the approved event pays the others with the places closed up.
+    async fn appeal(&self) -> Result<()> {
+        let id = self
+            .create(
+                "Live appeal",
+                json!({
+                    "format": "Swiss", "swiss_rounds": 2, "min_players": 3,
+                    "entry_fee_lamports": 0,
+                }),
+            )
+            .await?;
+        for player in &self.players[..3] {
+            self.register(id, player).await?;
+        }
+        self.admin(&format!("/admin/tournament/{id}/start"), &json!({}))
+            .await?;
+        self.wait_until(id, "the start", Duration::from_secs(90), |t| {
+            t.status == TournamentStatus::Active
+        })
+        .await?;
+        println!("  started");
+        let before = self.balances()?;
+        let first = TournamentStore::swiss_game_id(id, 1, 1).context("game id")?;
+        self.flag(first).await?;
+        let games = self
+            .play_out(id, lineup([Script::LongWhiteMates, Script::LongAgreedDraw]))
+            .await?;
+        ensure!(games == 2, "expected one game a round, played {games}");
+        self.expect_held(id, "flagged").await?;
+
+        let removed = &self.players[0];
+        let wallet = removed.pubkey().to_string();
+        let subject = format!("event:{id}");
+        let reply = self
+            .admin(
+                &format!("/admin/tournament/{id}/remove-from-prizes"),
+                &json!({
+                    "wallet": wallet,
+                    "note": "live test: engine moves",
+                    "admin_token": "test-admin-token",
+                }),
+            )
+            .await?;
+        println!(
+            "  removed {} from the prizes: {}",
+            &wallet[..6],
+            reply["signature"]
+        );
+
+        let review = |reviews: &Value| -> Option<Value> {
+            reviews["reviews"]
+                .as_array()?
+                .iter()
+                .find(|r| r["subject"] == json!(subject))
+                .cloned()
+        };
+        let (status, reviews) = self
+            .as_player(removed, "GET", "/fair-play/reviews", &json!({}))
+            .await?;
+        ensure!(status == StatusCode::OK, "reviews: {status} {reviews}");
+        let seen = review(&reviews).with_context(|| format!("no review shown: {reviews}"))?;
+        ensure!(
+            seen["status"] == json!("decided") && seen["can_appeal"] == json!(true),
+            "the removal is not shown as a decision to appeal: {seen}"
+        );
+        println!("  the player sees: {}", seen["outcome"]);
+
+        let (status, reply) = self
+            .as_player(
+                removed,
+                "POST",
+                "/fair-play/appeal",
+                &json!({ "subject": subject, "text": "Live test: I played these games myself." }),
+            )
+            .await?;
+        ensure!(status.is_success(), "appeal: {status} {reply}");
+        let (status, again) = self
+            .as_player(
+                removed,
+                "POST",
+                "/fair-play/appeal",
+                &json!({ "subject": subject, "text": "And again." }),
+            )
+            .await?;
+        ensure!(!status.is_success(), "a second appeal was taken: {again}");
+        println!("  appealed");
+
+        let (status, file) = self
+            .app
+            .admin_request(
+                "GET",
+                &format!("/admin/anti-cheat/case-file?subject={subject}"),
+                None,
+            )
+            .await?;
+        ensure!(status == StatusCode::OK, "case file: {status} {file}");
+        ensure!(
+            file["removed"]
+                .as_array()
+                .is_some_and(|r| r.contains(&json!(wallet))),
+            "the case file does not name the removed player: {file}"
+        );
+        let (status, open) = self
+            .app
+            .admin_request("GET", "/admin/anti-cheat/appeals?open=true", None)
+            .await?;
+        ensure!(status == StatusCode::OK, "appeals: {status} {open}");
+        let appeal_id = open["appeals"]
+            .as_array()
+            .and_then(|a| a.iter().find(|a| a["subject"] == json!(subject)))
+            .and_then(|a| a["id"].as_i64())
+            .with_context(|| format!("the appeal is not listed: {open}"))?;
+        self.admin(
+            &format!("/admin/anti-cheat/appeals/{appeal_id}/decide"),
+            &json!({ "decision": "decision_stands", "note": "live test: the moves match an engine" }),
+        )
+        .await?;
+        let (_, reviews) = self
+            .as_player(removed, "GET", "/fair-play/reviews", &json!({}))
+            .await?;
+        let seen = review(&reviews).with_context(|| format!("review gone: {reviews}"))?;
+        ensure!(
+            seen["outcome"] == json!("Your appeal was read: the decision stands."),
+            "the player was not told the appeal decision: {seen}"
+        );
+        println!("  the appeal was decided and the player told");
+
+        self.approve(id).await?;
+        let t = self
+            .wait_until(id, "the prizes", Duration::from_secs(1200), |t| {
+                t.prizes_distributed
+            })
+            .await?;
+        let places = [&t.winner, &t.second_place, &t.third_place];
+        ensure!(
+            !places.iter().any(|p| p.as_deref() == Some(wallet.as_str())),
+            "the removed player still has a place: {places:?}"
+        );
+        let mut paid = 0;
+        for ((who, before), (_, after)) in before.iter().zip(self.balances()?) {
+            let got = after.saturating_sub(*before);
+            println!("  {}: received {got} lamports", &who[..6]);
+            if *who == wallet {
+                ensure!(got == 0, "the removed player was paid {got}");
+            }
+            paid += got;
+        }
+        // The two who are left share the whole prize, less a lamport of rounding each.
+        ensure!(
+            paid + 3 >= PRIZE && paid <= PRIZE,
+            "paid {paid} of a {PRIZE} prize"
+        );
+        Ok(())
+    }
+
     /// Cancels `id` through the admin route, retrying until the refunds have gone out.
     async fn cancel(&self, id: u64) -> Result<()> {
         let end = Instant::now() + Duration::from_secs(120);
@@ -1312,7 +1472,7 @@ async fn bracket_swiss_and_cancelled_tournaments_run_to_the_payout() -> Result<(
             }
             Ok(())
         })?;
-        // XFCHESS_LIVE_ONLY=bracket|swiss|cancelled|usdc|blink|cheat runs one of them.
+        // XFCHESS_LIVE_ONLY=bracket|swiss|appeal|cancelled|usdc|blink|cheat runs one of them.
         let only = std::env::var("XFCHESS_LIVE_ONLY").unwrap_or_default();
         let wanted = |name: &str| only.is_empty() || only == name;
         if wanted("usdc") {
@@ -1336,6 +1496,15 @@ async fn bracket_swiss_and_cancelled_tournaments_run_to_the_payout() -> Result<(
         }
         if wanted("swiss") {
             live.swiss().await.context("swiss")?;
+        }
+        // Only with the review key, which signs the removal.
+        match std::env::var("XFCHESS_LIVE_REVIEW") {
+            Ok(review) if wanted("appeal") => {
+                std::env::set_var("REVIEW_AUTHORITY_KEYPAIR", review);
+                live.appeal().await.context("appeal")?;
+            }
+            _ if only == "appeal" => bail!("set XFCHESS_LIVE_REVIEW to run the appeal event"),
+            _ => {}
         }
         // Only with the two programs named; the cheaters are private.
         let programs = (
@@ -1370,7 +1539,10 @@ async fn bracket_swiss_and_cancelled_tournaments_run_to_the_payout() -> Result<(
                 let back =
                     solana_system_interface::instruction::transfer(&authority.pubkey(), &to, left);
                 if let Err(e) = solana::sign_and_submit(&live.rpc, &authority, &[back]) {
-                    println!("could not return the authority's funds: {e}");
+                    println!(
+                        "could not return the authority's funds: {}",
+                        solana::redact_urls_in(&e.to_string())
+                    );
                 }
             }
         }

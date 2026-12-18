@@ -264,7 +264,10 @@ pub async fn reviews_for(
         }
         let subject = Subject::Event(t.tournament_id);
         titles.insert(subject, format!("Event: {}", t.name));
-        if crate::signing::fair_play::results_under_review(t) {
+        // A removed player's part is decided, even while the event is still held for
+        // the others, so they can appeal at once.
+        let removed = t.fair_play_removed.iter().any(|p| p == wallet);
+        if !removed && crate::signing::fair_play::results_under_review(t) {
             let since = t.prize_hold_since.or(t.completed_at).unwrap_or(now);
             open.entry(subject)
                 .or_insert((format!("Event: {}", t.name), since));
@@ -842,6 +845,39 @@ mod tests {
         let file = case_file(&pool, std::slice::from_ref(&t), Subject::Event(2)).await?;
         assert_eq!(file["messages"][0]["body"], "I played fair");
         assert_eq!(file["name"], "Friday blitz");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_removed_player_can_appeal_while_the_event_is_still_held() -> anyhow::Result<()> {
+        let pool = pool().await?;
+        let mut t = TournamentRecord::new(3, "Sunday rapid", 0);
+        t.players = vec!["P".into(), "Q".into()];
+        t.status = crate::signing::storage::tournament::TournamentStatus::Completed;
+        t.prize_hold_since = Some(50);
+        t.fair_play_removed = vec!["P".into()];
+        record_decision(&pool, Subject::Event(3), "P", REMOVED_FROM_PRIZES).await;
+        let events = std::slice::from_ref(&t);
+        let p = reviews_for(&pool, events, "P", 100).await?;
+        assert_eq!(p.len(), 1);
+        assert_eq!(p[0].status, ReviewStatus::Decided);
+        assert!(p[0].can_appeal);
+        assert_eq!(p[0].outcome.as_deref(), Some(REMOVED_FROM_PRIZES));
+        let q = reviews_for(&pool, events, "Q", 100).await?;
+        assert_eq!(
+            q[0].status,
+            ReviewStatus::UnderReview,
+            "still held for the others"
+        );
+        add_appeal(
+            &pool,
+            events,
+            "P",
+            Subject::Event(3),
+            "I did not cheat",
+            100,
+        )
+        .await?;
         Ok(())
     }
 }

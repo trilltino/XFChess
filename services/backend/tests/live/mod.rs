@@ -91,8 +91,15 @@ pub fn return_funds(rpc: &RpcClient, wallet: &Keypair, to: &solana_sdk::pubkey::
         })
     });
     match result {
-        Ok(Some(Err(e))) => println!("could not return funds: {e}"),
-        Err(e) => println!("could not read a wallet balance: {e}"),
+        // Client errors carry the RPC URL, whose path is a secret.
+        Ok(Some(Err(e))) => println!(
+            "could not return funds: {}",
+            solana::redact_urls_in(&e.to_string())
+        ),
+        Err(e) => println!(
+            "could not read a wallet balance: {}",
+            solana::redact_urls_in(&e.to_string())
+        ),
         _ => {}
     }
 }

@@ -458,6 +458,37 @@ impl TournamentRecord {
         Ok(())
     }
 
+    /// Takes players removed from the prizes out of the stored places; everyone below
+    /// moves up, as the program does on chain. Called once every place is known (an
+    /// elimination fills its places from the bottom up while it is played).
+    pub fn close_up_removed_places(&mut self) {
+        if self.fair_play_removed.is_empty() {
+            return;
+        }
+        let mut slots = [
+            &mut self.winner,
+            &mut self.second_place,
+            &mut self.third_place,
+            &mut self.fourth_place,
+            &mut self.fifth_place,
+            &mut self.sixth_place,
+            &mut self.seventh_place,
+            &mut self.eighth_place,
+            &mut self.ninth_place,
+            &mut self.tenth_place,
+        ];
+        let mut places: Vec<Option<String>> = slots.iter_mut().map(|s| s.take()).collect();
+        for removed in &self.fair_play_removed {
+            while let Some(i) = places.iter().position(|p| p.as_ref() == Some(removed)) {
+                places.remove(i);
+                places.push(None);
+            }
+        }
+        for (slot, place) in slots.into_iter().zip(places) {
+            *slot = place;
+        }
+    }
+
     fn placing_for(&self, player: &str) -> Option<u8> {
         let places = [
             &self.winner,
@@ -1706,5 +1737,22 @@ mod tests {
         );
         assert!(store.start_tournament(99).await.is_err());
         Ok(())
+    }
+
+    #[test]
+    fn removed_players_give_up_their_places_and_the_rest_move_up() {
+        let mut t = record_with_players(12, 4);
+        t.winner = Some("P0".into());
+        t.second_place = Some("P1".into());
+        t.third_place = Some("P2".into());
+        t.fourth_place = Some("P3".into());
+        t.close_up_removed_places();
+        assert_eq!(t.winner.as_deref(), Some("P0"), "nobody removed: unchanged");
+        t.fair_play_removed = vec!["P0".into(), "P2".into()];
+        t.close_up_removed_places();
+        assert_eq!(t.winner.as_deref(), Some("P1"));
+        assert_eq!(t.second_place.as_deref(), Some("P3"));
+        assert!(t.third_place.is_none() && t.fourth_place.is_none());
+        assert_eq!(t.placing_for("P0"), None);
     }
 }

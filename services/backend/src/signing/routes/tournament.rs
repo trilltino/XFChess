@@ -1920,7 +1920,7 @@ async fn confirm_join(
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
 
-    let player_count = admit_registered_player(
+    let admitted = admit_registered_player(
         &state.tournament_store,
         id,
         &player,
@@ -1928,24 +1928,44 @@ async fn confirm_join(
         JoinPassword::Supplied(req.password.as_deref()),
         Some(&req.signature),
     )
-    .await
-    .map_err(AdmissionRefusal::status)?;
-    if let Some(trigger_tx) = &state.tournament_trigger {
+    .await;
+    if let (Ok(player_count), Some(trigger_tx)) = (&admitted, &state.tournament_trigger) {
         let _ = trigger_tx
             .send(TournamentTrigger::PlayerJoined {
                 tournament_id: id,
-                player_count,
+                player_count: *player_count,
             })
             .await;
     }
+    let roster = state.tournament_store.get(id).await.map(|t| t.players);
+    let slot = confirmed_slot(admitted, roster.as_deref(), &req.player)?;
     Ok(Json(serde_json::json!({
         "ok": true,
         "confirmed": true,
         "tournament_id": id,
         "player": player,
         "signature": req.signature,
-        "slot": player_count - 1,
+        "slot": slot,
     })))
+}
+
+/// The wallet's place on the roster once its registration has landed on chain. The
+/// scheduler's sync from the chain can add the registration (and start a full event)
+/// before the wallet confirms it; a wallet already on the roster is then confirmed.
+fn confirmed_slot(
+    admitted: Result<usize, AdmissionRefusal>,
+    roster: Option<&[String]>,
+    player: &str,
+) -> Result<usize, StatusCode> {
+    match admitted {
+        Ok(player_count) => Ok(player_count.saturating_sub(1)),
+        Err(
+            refusal @ (AdmissionRefusal::AlreadyRegistered | AdmissionRefusal::NotInRegistration),
+        ) => roster
+            .and_then(|players| players.iter().position(|p| p == player))
+            .ok_or(refusal.status()),
+        Err(refusal) => Err(refusal.status()),
+    }
 }
 
 fn default_join_elo() -> u32 {
@@ -2713,6 +2733,10 @@ async fn remove_from_prizes(
         .update(id, |t| {
             if !t.fair_play_removed.contains(&req.wallet) {
                 t.fair_play_removed.push(req.wallet.clone());
+            }
+            // Places are closed up once all of them are known (see the formats).
+            if t.status == TournamentStatus::Completed {
+                t.close_up_removed_places();
             }
         })
         .await;
@@ -3541,6 +3565,28 @@ mod tests {
 
         let elos: Vec<u32> = record.seeding().into_iter().map(|(_, elo)| elo).collect();
         assert_eq!(elos, vec![2000, 1800, 1500, 1200]);
+    }
+
+    #[test]
+    fn a_registration_the_chain_sync_already_added_is_confirmed() {
+        let roster = vec!["A".to_string(), "B".to_string()];
+        assert_eq!(confirmed_slot(Ok(3), None, "C"), Ok(2));
+        // Synced from the chain before the confirm, and the full event then started.
+        for refusal in [
+            AdmissionRefusal::AlreadyRegistered,
+            AdmissionRefusal::NotInRegistration,
+        ] {
+            assert_eq!(confirmed_slot(Err(refusal), Some(&roster), "B"), Ok(1));
+            assert_eq!(
+                confirmed_slot(Err(refusal), Some(&roster), "C"),
+                Err(StatusCode::CONFLICT),
+                "not on the roster: still refused"
+            );
+        }
+        assert_eq!(
+            confirmed_slot(Err(AdmissionRefusal::LinkedPlayer), Some(&roster), "B"),
+            Err(StatusCode::FORBIDDEN)
+        );
     }
 }
 

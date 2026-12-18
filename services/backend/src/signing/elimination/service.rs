@@ -26,6 +26,8 @@ fn apply_placing(t: &mut TournamentRecord, decision: &Decision) {
             t.second_place = Some(decision.loser.clone());
             t.status = TournamentStatus::Completed;
             t.completed_at = Some(chrono::Utc::now().timestamp());
+            // Every place is known now; players removed from the prizes give theirs up.
+            t.close_up_removed_places();
         }
         Stage::SemiFinal { loser_place: 3 } => t.third_place = Some(decision.loser.clone()),
         Stage::SemiFinal { .. } => t.fourth_place = Some(decision.loser.clone()),
@@ -192,6 +194,24 @@ mod tests {
         assert_eq!(t.status, TournamentStatus::Completed);
         assert_eq!(t.winner.as_deref(), Some("P1"));
         assert_eq!(t.second_place.as_deref(), Some("P0"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_player_removed_from_the_prizes_gives_up_their_place_at_the_end() -> anyhow::Result<()> {
+        let mut t = started(4);
+        t.fair_play_removed = vec!["P1".into()];
+        let g = game(&t, 0)?;
+        record_game(&mut t, g, "P0", "P3", GameOutcome::WhiteWin).context("test setup failed")?;
+        let g = game(&t, 1)?;
+        record_game(&mut t, g, "P1", "P2", GameOutcome::WhiteWin).context("test setup failed")?;
+        let g = game(&t, 2)?;
+        record_game(&mut t, g, "P0", "P1", GameOutcome::BlackWin).context("test setup failed")?;
+        // P1 won the final; P0, P2 and P3 move up, as on chain.
+        assert_eq!(t.winner.as_deref(), Some("P0"));
+        assert_eq!(t.second_place.as_deref(), Some("P2"));
+        assert_eq!(t.third_place.as_deref(), Some("P3"));
+        assert!(t.fourth_place.is_none());
         Ok(())
     }
 

@@ -554,6 +554,7 @@ fn apply_places(t: &mut TournamentRecord, standings: &[StandingsEntry]) {
     for (i, slot) in slots.into_iter().enumerate() {
         *slot = standings.get(i).map(|s| s.player_id.clone());
     }
+    t.close_up_removed_places();
 }
 
 /// Rebuilds every player's score, colour history, opponents, byes and floats from
