@@ -19,7 +19,8 @@ test.describe('Homepage', () => {
 
     const nav = page.locator('nav.navbar');
     await expect(nav).toBeVisible();
-    await expect(nav.getByRole('link', { name: 'Play' })).toBeVisible();
+    await expect(nav.getByRole('link', { name: 'Play', exact: true })).toBeVisible();
+    await expect(nav.getByRole('link', { name: 'Fair play', exact: true })).toBeVisible();
     await expect(nav.getByRole('link', { name: 'Tournaments' })).toHaveCount(0);
     await expect(nav.getByRole('link', { name: 'Features' })).toBeVisible();
   });
