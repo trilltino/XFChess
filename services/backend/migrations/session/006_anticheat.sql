@@ -126,3 +126,69 @@ CREATE TABLE IF NOT EXISTS player_reports (
 
 CREATE INDEX IF NOT EXISTS idx_player_reports_reported ON player_reports (reported, created_at);
 CREATE INDEX IF NOT EXISTS idx_player_reports_reporter ON player_reports (reporter, created_at);
+
+-- What links wallets that may belong to one person (signing/linkage.rs): the device and
+-- network a wallet played from, as keyed hashes, and the wallet that first sent it money.
+CREATE TABLE IF NOT EXISTS wallet_signals (
+    wallet      TEXT    NOT NULL,
+    kind        TEXT    NOT NULL,
+    value       TEXT    NOT NULL,
+    first_seen  INTEGER NOT NULL DEFAULT (strftime('%s','now')),
+    last_seen   INTEGER NOT NULL DEFAULT (strftime('%s','now')),
+    PRIMARY KEY (wallet, kind, value)
+);
+
+CREATE INDEX IF NOT EXISTS idx_wallet_signals_value ON wallet_signals (kind, value);
+
+-- Wallets whose first funder was looked up on chain. outcome is found, none or failed;
+-- failed lookups are tried again.
+CREATE TABLE IF NOT EXISTS funder_lookups (
+    wallet      TEXT    PRIMARY KEY,
+    outcome     TEXT    NOT NULL,
+    attempts    INTEGER NOT NULL DEFAULT 1,
+    looked_at   INTEGER NOT NULL
+);
+
+-- One row per finished game with something at stake or a player still building a history,
+-- for the checks on pairs of players and on a player's results (signing/fair_play_cases.rs).
+CREATE TABLE IF NOT EXISTS fair_play_results (
+    game_id         TEXT    PRIMARY KEY,
+    white           TEXT    NOT NULL,
+    black           TEXT    NOT NULL,
+    winner          TEXT,
+    plies           INTEGER NOT NULL,
+    opening         TEXT    NOT NULL DEFAULT '',
+    wager_lamports  INTEGER NOT NULL DEFAULT 0,
+    tournament_id   INTEGER,
+    white_elo       INTEGER NOT NULL DEFAULT 0,
+    black_elo       INTEGER NOT NULL DEFAULT 0,
+    ended_at        INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_fair_play_results_pair  ON fair_play_results (white, black);
+CREATE INDEX IF NOT EXISTS idx_fair_play_results_white ON fair_play_results (white, ended_at);
+CREATE INDEX IF NOT EXISTS idx_fair_play_results_black ON fair_play_results (black, ended_at);
+
+-- Fair play cases (signing/fair_play_cases.rs): something a person has to look at that is
+-- not a single game's engine result, such as linked wallets meeting for money or a pair
+-- of players whose games look arranged. An open case holds the game's wager, or the
+-- event's prizes. wallets is a JSON array. dedupe_key stops the same case opening twice.
+CREATE TABLE IF NOT EXISTS fair_play_cases (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind            TEXT    NOT NULL,
+    game_id         TEXT,
+    tournament_id   INTEGER,
+    wallets         TEXT    NOT NULL DEFAULT '[]',
+    note            TEXT    NOT NULL DEFAULT '',
+    status          TEXT    NOT NULL DEFAULT 'open',
+    decision        TEXT,
+    decision_note   TEXT,
+    decided_by      TEXT,
+    decided_at      INTEGER,
+    opened_at       INTEGER NOT NULL DEFAULT (strftime('%s','now')),
+    dedupe_key      TEXT    NOT NULL UNIQUE
+);
+
+CREATE INDEX IF NOT EXISTS idx_fair_play_cases_game       ON fair_play_cases (game_id, status);
+CREATE INDEX IF NOT EXISTS idx_fair_play_cases_tournament ON fair_play_cases (tournament_id, status);
+CREATE INDEX IF NOT EXISTS idx_fair_play_cases_status     ON fair_play_cases (status, opened_at);

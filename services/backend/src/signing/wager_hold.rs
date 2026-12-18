@@ -88,7 +88,7 @@ pub fn wager_step(
     }
     match check {
         GameCheck::Clean => WagerStep::PayChecked,
-        GameCheck::Review | GameCheck::Flag { .. } => WagerStep::Hold,
+        GameCheck::Review | GameCheck::Flag { .. } | GameCheck::Case { .. } => WagerStep::Hold,
         // Not checked yet, not checkable, or too short: paid when the wait ends.
         GameCheck::Pending | GameCheck::NotChecked { .. } | GameCheck::TooShort { .. } => {
             WagerStep::Wait
@@ -270,6 +270,15 @@ mod tests {
     fn a_clean_game_is_paid_at_once_and_a_suspicious_one_held() {
         assert_eq!(step(GameCheck::Clean, 1_100), WagerStep::PayChecked);
         assert_eq!(step(GameCheck::Review, 1_100), WagerStep::Hold);
+        assert_eq!(
+            step(
+                GameCheck::Case {
+                    kind: "linked_players".into()
+                },
+                1_100
+            ),
+            WagerStep::Hold
+        );
         assert_eq!(
             step(GameCheck::Flag { wallets: vec![] }, 1_100),
             WagerStep::Hold

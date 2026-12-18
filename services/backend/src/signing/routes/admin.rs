@@ -357,6 +357,11 @@ pub fn admin_routes() -> Router<AppState> {
         .route("/admin/wallet-balances", get(get_wallet_balances))
         .route("/admin/anti-cheat/reports", get(anti_cheat_reports))
         .route("/admin/anti-cheat/player-reports", get(player_reports))
+        .route("/admin/anti-cheat/cases", get(fair_play_cases))
+        .route(
+            "/admin/anti-cheat/cases/{id}/close",
+            post(close_fair_play_case),
+        )
         .route("/admin/anti-cheat/game/{game_id}/eval", get(get_game_eval))
         .route(
             "/admin/anti-cheat/player/{pubkey}",
@@ -419,6 +424,81 @@ pub fn admin_routes() -> Router<AppState> {
         .route("/admin/moderation/ip-ban", post(ip_ban))
         .route("/admin/moderation/ip-bans", get(list_ip_bans))
         .route("/admin/disputes/{game_id}/assign", post(assign_dispute))
+}
+
+#[derive(Deserialize)]
+struct CasesQuery {
+    #[serde(default)]
+    open: bool,
+}
+
+/// Fair play cases, newest first; `?open=true` for open ones only.
+async fn fair_play_cases(
+    State(state): State<AppState>,
+    Query(q): Query<CasesQuery>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    let cases = crate::signing::fair_play_cases::list(&state.store.pool(), q.open, 200)
+        .await
+        .map_err(reporting::query_error)?;
+    Ok(Json(json!({ "cases": cases })))
+}
+
+#[derive(Deserialize)]
+struct CloseCaseReq {
+    /// `no_action` (nothing wrong found) or `confirmed` (the admin acts elsewhere: removes
+    /// the player from prizes, decides the held wager or bans).
+    decision: String,
+    #[serde(default)]
+    note: String,
+    /// `ADMIN_TOKEN`: closing a case can release held money.
+    #[serde(default)]
+    admin_token: String,
+}
+
+/// Closes a case with the admin's decision. Closing releases its hold; a held wager's
+/// money still moves only through its own decision.
+async fn close_fair_play_case(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(req): Json<CloseCaseReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let fail =
+        |status: StatusCode, error: &str| (status, Json(json!({ "ok": false, "error": error })));
+    if !crate::signing::routes::dispute::admin_token_ok(&state, &req.admin_token) {
+        return Err(fail(StatusCode::UNAUTHORIZED, "Wrong admin token"));
+    }
+    if !matches!(req.decision.as_str(), "no_action" | "confirmed") {
+        return Err(fail(
+            StatusCode::BAD_REQUEST,
+            "decision must be no_action or confirmed",
+        ));
+    }
+    let pool = state.store.pool();
+    let closed =
+        crate::signing::fair_play_cases::close(&pool, id, &req.decision, &req.note, "admin")
+            .await
+            .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    if !closed {
+        return Err(fail(StatusCode::CONFLICT, "No open case with this id"));
+    }
+    record_admin_decision(
+        &state,
+        "fair_play_case_closed",
+        &format!("case:{id}"),
+        &format!("{}: {}", req.decision, req.note),
+    )
+    .await;
+    if let (Some(tx), Ok(Some(case))) = (
+        &state.orchestrator_tx,
+        crate::signing::fair_play_cases::get(&pool, id).await,
+    ) {
+        if let Some(tournament_id) = case.tournament_id.and_then(|t| u64::try_from(t).ok()) {
+            let _ = tx
+                .send(crate::signing::orchestrator::OrchestratorEvent::Reconcile { tournament_id })
+                .await;
+        }
+    }
+    Ok(Json(json!({ "ok": true })))
 }
 
 /// Reports players filed against their opponents, newest first.

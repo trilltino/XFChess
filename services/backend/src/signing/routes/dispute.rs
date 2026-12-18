@@ -145,6 +145,17 @@ async fn decide_wager(
     {
         error!("[wager-hold] game {game_id}: decision landed ({sig}) but was not recorded: {e}");
     }
+    if let Err(e) = crate::signing::fair_play_cases::close_on_game(
+        &pool,
+        game_id,
+        &format!("wager_{}", req.decision),
+        &req.note,
+        "admin",
+    )
+    .await
+    {
+        error!("[wager-hold] game {game_id}: decided, but its cases were not closed: {e}");
+    }
     crate::signing::routes::admin::record_admin_decision(
         &state,
         "wager_hold_decided",

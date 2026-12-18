@@ -1943,6 +1943,28 @@
     ]
   },
   {
+    "method": "GET",
+    "path": "/admin/anti-cheat/cases",
+    "success": [
+      "services/backend/tests/swiss_tournament_e2e.rs::fair_play_cases_are_listed_and_closing_one_needs_the_admin_token"
+    ],
+    "failure": [
+      "services/backend/tests/route_auth.rs::admin_routes_require_an_admin_session",
+      "services/backend/tests/swiss_tournament_e2e.rs::fair_play_cases_are_listed_and_closing_one_needs_the_admin_token"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/admin/anti-cheat/cases/{id}/close",
+    "success": [
+      "services/backend/tests/swiss_tournament_e2e.rs::fair_play_cases_are_listed_and_closing_one_needs_the_admin_token"
+    ],
+    "failure": [
+      "services/backend/tests/route_auth.rs::admin_routes_require_an_admin_session",
+      "services/backend/tests/swiss_tournament_e2e.rs::fair_play_cases_are_listed_and_closing_one_needs_the_admin_token"
+    ]
+  },
+  {
     "method": "POST",
     "path": "/fair-play/report",
     "success": [

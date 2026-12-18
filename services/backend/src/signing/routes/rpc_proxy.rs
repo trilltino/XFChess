@@ -86,6 +86,28 @@ where
     }
 }
 
+/// The caller's address, read the way the RPC rate limiter reads it: the proxy's
+/// `X-Real-IP` when the request came through a trusted proxy, else the peer.
+pub struct ClientIp(pub String);
+
+impl<S> axum::extract::FromRequestParts<S> for ClientIp
+where
+    S: Send + Sync,
+{
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        let peer = parts
+            .extensions
+            .get::<axum::extract::ConnectInfo<SocketAddr>>()
+            .map(|ci| ci.0);
+        Ok(ClientIp(client_ip(&parts.headers, peer)))
+    }
+}
+
 fn client_ip(headers: &HeaderMap, peer: Option<SocketAddr>) -> String {
     let peer_ip = peer
         .map(|addr| addr.ip().to_string())

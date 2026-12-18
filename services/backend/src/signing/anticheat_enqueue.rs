@@ -1,3 +1,4 @@
+use crate::signing::fair_play_cases::{self, FinishedResult};
 use crate::signing::AppState;
 use crate::telemetry::worker_metrics;
 use std::sync::atomic::Ordering;
@@ -21,9 +22,6 @@ pub struct FinalizedGame {
 }
 
 pub async fn enqueue_game_analysis(state: &AppState, game: FinalizedGame) {
-    let Some(queue) = state.anticheat_queue.clone() else {
-        return;
-    };
     let pool = state.store.pool();
     let game_id_str = game.game_id.to_string();
 
@@ -50,6 +48,31 @@ pub async fn enqueue_game_analysis(state: &AppState, game: FinalizedGame) {
     .await
     .unwrap_or_default();
 
+    let white_elo = fetch_elo(state, &game.white).await;
+    let black_elo = fetch_elo(state, &game.black).await;
+
+    // The checks that look beyond this game's moves: linked players meeting for money,
+    // and the earlier games of the same two players. Short games too, so a quickly
+    // arranged result cannot pass unseen.
+    let finished = FinishedResult {
+        game_id: game.game_id,
+        white: game.white.clone(),
+        black: game.black.clone(),
+        winner: game.winner.clone(),
+        plies: u32::try_from(raw_moves.len()).unwrap_or(u32::MAX),
+        opening: raw_moves.iter().take(10).map(|m| m.1.clone()).collect(),
+        wager_lamports: game.wager_lamports,
+        tournament_id: game.tournament_id,
+        white_elo,
+        black_elo,
+        ended_at: chrono::Utc::now().timestamp(),
+    };
+    fair_play_cases::check_finished_game(&pool, fair_play_cases::detector().as_ref(), &finished)
+        .await;
+
+    let Some(queue) = state.anticheat_queue.clone() else {
+        return;
+    };
     if raw_moves.len() < MIN_PLIES {
         return;
     }
@@ -75,9 +98,6 @@ pub async fn enqueue_game_analysis(state: &AppState, game: FinalizedGame) {
         warn!("[anticheat] game {game_id_str}: discarded impossible move times from {side}");
         worker_metrics::TELEMETRY_DISCARDED_TOTAL.fetch_add(1, Ordering::Relaxed);
     }
-
-    let white_elo = fetch_elo(state, &game.white).await;
-    let black_elo = fetch_elo(state, &game.black).await;
 
     let (tournament_id, tournament_round) =
         resolve_tournament_context(state, game.tournament_id, game.game_id).await;
@@ -110,8 +130,13 @@ pub async fn enqueue_game_analysis(state: &AppState, game: FinalizedGame) {
     };
 
     // Casual free games use engine analysis only when the quick look finds a reason; staked games
-    // always do.
-    let stakes = game.full_check || game.wager_lamports > 0 || tournament_id.is_some();
+    // always do, and so do the free games of a player still short of the checked games
+    // that open bigger wagers and qualified events. Those wait behind every money game.
+    let stakes = game.full_check
+        || game.wager_lamports > 0
+        || tournament_id.is_some()
+        || building_history(&pool, &game.white).await
+        || building_history(&pool, &game.black).await;
     if !stakes {
         let screen = queue.detector().screen(&record);
         if !screen.suspicious {
@@ -267,6 +292,16 @@ async fn sweep_once(state: &AppState, max_attempts: i64) {
         )
         .await;
     }
+}
+
+/// Whether the wallet has fewer checked games than a known wallet needs. A lookup error
+/// counts as yes: the game is then checked in full.
+async fn building_history(pool: &sqlx::SqlitePool, wallet: &str) -> bool {
+    crate::signing::fair_play::checked_games(pool, wallet)
+        .await
+        .map_or(true, |n| {
+            n < crate::signing::fair_play::KNOWN_WALLET_CHECKED_GAMES
+        })
 }
 
 async fn fetch_elo(state: &AppState, pubkey: &str) -> u32 {

@@ -1223,8 +1223,9 @@ async fn hold_on_chain(
 ) {
     use sha2::{Digest, Sha256};
     let reason = match check {
-        crate::signing::fair_play::GameCheck::Flag { .. } => "flagged",
-        _ => "review",
+        crate::signing::fair_play::GameCheck::Flag { .. } => "flagged".to_string(),
+        crate::signing::fair_play::GameCheck::Case { kind } => format!("case: {kind}"),
+        _ => "review".to_string(),
     };
     let evidence: [u8; 32] = Sha256::digest(format!("{game_id}:{check:?}")).into();
     let ix = solana::hold_game_ix(program_id, game_id, &review.pubkey(), evidence);
@@ -1254,7 +1255,7 @@ async fn hold_on_chain(
                 black: &black,
                 winner: winner.as_deref(),
                 wager_lamports: snap.wager_amount,
-                reason,
+                reason: &reason,
                 sig: &sig,
             };
             if let Err(e) = wager_hold::record_hold(&state.store.pool(), hold).await {

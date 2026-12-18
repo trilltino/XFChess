@@ -388,6 +388,7 @@ pub async fn claim_seat(
     State(state): State<AppState>,
     Path(game_id): Path<u64>,
     caller: crate::signing::auth::RequireWallet,
+    ip: crate::signing::routes::rpc_proxy::ClientIp,
     Json(req): Json<ClaimSeatReq>,
 ) -> Result<Json<crate::signing::storage::seat_lease::SeatLease>, (StatusCode, String)> {
     if !crate::signing::storage::seat_lease::valid_device_id(&req.device_id) {
@@ -401,6 +402,9 @@ pub async fn claim_seat(
         return Err((StatusCode::BAD_REQUEST, "invalid move_signer".to_string()));
     }
     require_game_participant(&state, game_id, &caller.0).await?;
+    let pool = state.store.pool();
+    crate::signing::linkage::record_device(&pool, &caller.0, &req.device_id).await;
+    crate::signing::linkage::record_network(&pool, &caller.0, &ip.0).await;
     let now = chrono::Utc::now().timestamp();
     let lease = state
         .seat_leases
@@ -562,6 +566,7 @@ pub async fn create_session(
 pub async fn activate_session(
     State(state): State<AppState>,
     caller: crate::signing::auth::RequireWallet,
+    ip: crate::signing::routes::rpc_proxy::ClientIp,
     Json(req): Json<ActivateSessionReq>,
 ) -> Result<Json<SigResp>, (StatusCode, String)> {
     let tx_bytes = base64::Engine::decode(
@@ -616,14 +621,11 @@ pub async fn activate_session(
 
     // A new wallet may play for up to 1 SOL per game until it has 20 checked games.
     // Without the session key's signature the setup transaction cannot land.
-    let wager = setup_wager(&state, &peek_tx, req.game_id).await?;
-    match crate::signing::fair_play::may_wager(
-        &state.store.pool(),
-        &activating_wallet.to_string(),
-        wager,
-    )
-    .await
-    {
+    let setup = setup_wager(&state, &peek_tx, req.game_id, &activating_wallet).await?;
+    let wager = setup.lamports;
+    let pool = state.store.pool();
+    crate::signing::linkage::record_network(&pool, &activating_wallet.to_string(), &ip.0).await;
+    match crate::signing::fair_play::may_wager(&pool, &activating_wallet.to_string(), wager).await {
         Ok(true) => {}
         Ok(false) => {
             info!(
@@ -647,6 +649,41 @@ pub async fn activate_session(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "could not read this wallet's game history; try again".to_string(),
             ));
+        }
+    }
+
+    // Wallets that share a device, or where one funded the other, may not play each other
+    // for money. They may still play free games.
+    if let (true, Some(opponent)) = (wager > 0, setup.opponent.as_deref()) {
+        match crate::signing::linkage::strongly_linked(
+            &pool,
+            &activating_wallet.to_string(),
+            opponent,
+        )
+        .await
+        {
+            Ok(false) => {}
+            Ok(true) => {
+                info!(
+                    "[VPS] game {}: {activating_wallet} is linked to {opponent}; no wager between them",
+                    req.game_id
+                );
+                return Err((
+                    StatusCode::FORBIDDEN,
+                    "linked_wallets: these two wallets are linked, so they cannot play each other for money"
+                        .to_string(),
+                ));
+            }
+            Err(e) => {
+                error!(
+                    "[VPS] game {}: could not read wallet links: {e}",
+                    req.game_id
+                );
+                return Err((
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "could not check this game; try again".to_string(),
+                ));
+            }
         }
     }
 
@@ -727,11 +764,19 @@ pub async fn activate_session(
 
 /// The stake per player of the game a setup transaction creates (from the create
 /// instruction) or joins (from the game account on chain).
+/// What a setup transaction stakes per player, and the other player when the game
+/// already has one.
+struct SetupWager {
+    lamports: u64,
+    opponent: Option<String>,
+}
+
 async fn setup_wager(
     state: &AppState,
     tx: &solana_sdk::transaction::Transaction,
     game_id: u64,
-) -> Result<u64, (StatusCode, String)> {
+    wallet: &Pubkey,
+) -> Result<SetupWager, (StatusCode, String)> {
     let creates = [
         solana::instructions::anchor_discriminator("create_game"),
         solana::instructions::anchor_discriminator("global_create_game"),
@@ -755,7 +800,10 @@ async fn setup_wager(
                     "bad create instruction".to_string(),
                 )
             })?;
-            return Ok(u64::from_le_bytes(bytes));
+            return Ok(SetupWager {
+                lamports: u64::from_le_bytes(bytes),
+                opponent: None,
+            });
         }
     }
     let game_pda = Pubkey::find_program_address(
@@ -778,12 +826,19 @@ async fn setup_wager(
             solana::redact_urls_in(&format!("could not read game {game_id}: {e}")),
         )
     })?;
-    solana::game_account::parse(&data)
-        .map(|game| game.wager_amount)
-        .ok_or((
-            StatusCode::BAD_GATEWAY,
-            format!("could not decode game {game_id}"),
-        ))
+    let game = solana::game_account::parse(&data).ok_or((
+        StatusCode::BAD_GATEWAY,
+        format!("could not decode game {game_id}"),
+    ))?;
+    let other = if game.white == *wallet {
+        game.black
+    } else {
+        game.white
+    };
+    Ok(SetupWager {
+        lamports: game.wager_amount,
+        opponent: (other != Pubkey::default() && other != *wallet).then(|| other.to_string()),
+    })
 }
 
 pub async fn abandon_session(

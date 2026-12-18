@@ -1693,6 +1693,8 @@ pub(crate) enum AdmissionRefusal {
     Banned,
     /// The event asks for more checked games than this wallet has ("Who may enter").
     NotQualified,
+    /// A wallet linked to this one (same device, or one funded the other) is already in.
+    LinkedPlayer,
     /// The ban list or the player's history could not be read. Refused rather than
     /// guessed; the player can try again.
     CheckFailed,
@@ -1703,9 +1705,11 @@ impl AdmissionRefusal {
         match self {
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::NotInRegistration | Self::AlreadyRegistered | Self::Full => StatusCode::CONFLICT,
-            Self::PasswordRequired | Self::EloOutOfRange | Self::Banned | Self::NotQualified => {
-                StatusCode::FORBIDDEN
-            }
+            Self::PasswordRequired
+            | Self::EloOutOfRange
+            | Self::Banned
+            | Self::NotQualified
+            | Self::LinkedPlayer => StatusCode::FORBIDDEN,
             Self::CheckFailed => StatusCode::SERVICE_UNAVAILABLE,
         }
     }
@@ -1725,6 +1729,7 @@ impl AdmissionRefusal {
             Self::NotQualified => {
                 "This event is for players with more checked games. Open events and free games count toward it"
             }
+            Self::LinkedPlayer => "A wallet linked to this one is already in this event",
             Self::CheckFailed => "Entry could not be checked right now. Please try again shortly",
         }
     }
@@ -1747,13 +1752,31 @@ pub(crate) async fn entry_checks(
         }
     }
     match crate::signing::fair_play::meets_entry_requirement(pool, tournament, wallet).await {
-        Ok(true) => Ok(()),
-        Ok(false) => Err(AdmissionRefusal::NotQualified),
+        Ok(true) => {}
+        Ok(false) => return Err(AdmissionRefusal::NotQualified),
         Err(e) => {
             warn!("[tournament] history lookup failed for {wallet}: {e}");
-            Err(AdmissionRefusal::CheckFailed)
+            return Err(AdmissionRefusal::CheckFailed);
         }
     }
+    // One person, one place: a wallet linked to a player already in is kept out.
+    for player in tournament.players.iter().filter(|p| p.as_str() != wallet) {
+        match crate::signing::linkage::strongly_linked(pool, wallet, player).await {
+            Ok(false) => {}
+            Ok(true) => {
+                warn!(
+                    "[tournament] {wallet} is linked to {player}, already in event {}",
+                    tournament.tournament_id
+                );
+                return Err(AdmissionRefusal::LinkedPlayer);
+            }
+            Err(e) => {
+                warn!("[tournament] link lookup failed for {wallet}: {e}");
+                return Err(AdmissionRefusal::CheckFailed);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The invite password a join carried, if it could carry one.
@@ -1831,6 +1854,17 @@ pub(crate) async fn admit_registered_player(
         return Err(AdmissionRefusal::NotFound);
     }
     let player_count = admitted?;
+    // Under a rating limit, look at whether the player lost on purpose to get under it.
+    // A finding holds the event's prizes for a person; entry is never refused for it.
+    if tournament.elo_max.is_some() {
+        crate::signing::fair_play_cases::check_form_for_event(
+            store.pool(),
+            crate::signing::fair_play_cases::detector().as_ref(),
+            id,
+            &wallet,
+        )
+        .await;
+    }
     if let Some(signature) = signature {
         store
             .record_registration_transaction(
@@ -2557,6 +2591,18 @@ async fn approve_prize_release(
         req.note.as_deref().unwrap_or(""),
     )
     .await;
+    // Approving is the decision on the event's open cases too.
+    if let Err(e) = crate::signing::fair_play_cases::close_on_event(
+        &state.store.pool(),
+        id,
+        "paid_as_played",
+        req.note.as_deref().unwrap_or(""),
+        "admin",
+    )
+    .await
+    {
+        error!("[fair-play] event {id}: approved, but its cases were not closed: {e}");
+    }
     if let Some(tx) = &state.orchestrator_tx {
         let _ = tx
             .send(crate::signing::orchestrator::OrchestratorEvent::Reconcile { tournament_id: id })
@@ -3012,6 +3058,59 @@ mod tests {
         );
         // Without a signature nothing is recorded as the registration transaction.
         assert!(store.registration_transactions(6).await.is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_wallet_linked_to_a_player_already_in_is_kept_out() -> anyhow::Result<()> {
+        let store = admission_store().await?;
+        store.create(admission_event(9, 8)).await;
+        let (main, alt, friend) = (
+            Pubkey::new_unique(),
+            Pubkey::new_unique(),
+            Pubkey::new_unique(),
+        );
+        let pool = store.pool().clone();
+        crate::signing::linkage::record_device(&pool, &main.to_string(), "laptop").await;
+        crate::signing::linkage::record_device(&pool, &alt.to_string(), "laptop").await;
+        // A shared home network alone keeps nobody out.
+        crate::signing::linkage::record_network(&pool, &main.to_string(), "81.2.69.10").await;
+        crate::signing::linkage::record_network(&pool, &friend.to_string(), "81.2.69.11").await;
+
+        async fn admit(
+            store: &TournamentStore,
+            wallet: &Pubkey,
+        ) -> Result<usize, AdmissionRefusal> {
+            admit_registered_player(store, 9, wallet, 1500, JoinPassword::Unavailable, None).await
+        }
+        assert_eq!(admit(&store, &main).await, Ok(1));
+        assert_eq!(
+            admit(&store, &alt).await,
+            Err(AdmissionRefusal::LinkedPlayer)
+        );
+        assert_eq!(admit(&store, &friend).await, Ok(2));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn joining_an_event_with_a_rating_limit_checks_form() -> anyhow::Result<()> {
+        let store = admission_store().await?;
+        let mut capped = admission_event(10, 8);
+        capped.elo_min = Some(0);
+        capped.elo_max = Some(1600);
+        store.create(capped).await;
+        let wallet = Pubkey::new_unique();
+        assert_eq!(
+            admit_registered_player(&store, 10, &wallet, 1500, JoinPassword::Unavailable, None)
+                .await,
+            Ok(1)
+        );
+        // The placeholder detector finds nothing; the private one is tested in its repository.
+        assert!(
+            crate::signing::fair_play_cases::open_on_event(store.pool(), 10)
+                .await?
+                .is_empty()
+        );
         Ok(())
     }
 

@@ -548,6 +548,67 @@ async fn held_wagers_are_listed_and_deciding_needs_the_admin_token() -> anyhow::
     Ok(())
 }
 
+// Fair play cases are listed for the admin, and closing one needs the admin token.
+#[tokio::test]
+async fn fair_play_cases_are_listed_and_closing_one_needs_the_admin_token() -> anyhow::Result<()> {
+    use backend::signing::fair_play_cases::{open, NewCase};
+    let app = spawn_app().await?;
+    let (status, body) = app.get_admin("/admin/anti-cheat/cases?open=true").await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["cases"], json!([]));
+    let (status, _) = app.get("/admin/anti-cheat/cases").await?;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "no admin session");
+
+    let wallets = ["A".to_string(), "B".to_string()];
+    open(
+        &app.state.store.pool(),
+        NewCase {
+            kind: "linked_players",
+            game_id: Some(42),
+            tournament_id: None,
+            wallets: &wallets,
+            note: "same device",
+            dedupe_key: "linked:42".into(),
+        },
+    )
+    .await?;
+    let (_, body) = app.get_admin("/admin/anti-cheat/cases?open=true").await?;
+    assert_eq!(body["cases"][0]["kind"], "linked_players");
+    assert_eq!(body["cases"][0]["game_id"], "42");
+    assert_eq!(body["cases"][0]["wallets"], json!(["A", "B"]));
+    let id = body["cases"][0]["id"].as_i64().context("case id")?;
+
+    let uri = format!("/admin/anti-cheat/cases/{id}/close");
+    let close = |token: &str, decision: &str| json!({ "decision": decision, "note": "friends", "admin_token": token });
+    let (status, _) = app
+        .post_json(&uri, &close("test-admin-token", "no_action"))
+        .await?;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "no admin session");
+    let (status, _) = app
+        .post_json_admin(&uri, &close("wrong", "no_action"))
+        .await?;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "wrong admin token");
+    let (status, _) = app
+        .post_json_admin(&uri, &close("test-admin-token", "maybe"))
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, body) = app
+        .post_json_admin(&uri, &close("test-admin-token", "no_action"))
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _) = app
+        .post_json_admin(&uri, &close("test-admin-token", "no_action"))
+        .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "already closed");
+
+    let (_, body) = app.get_admin("/admin/anti-cheat/cases?open=true").await?;
+    assert_eq!(body["cases"], json!([]));
+    let (_, body) = app.get_admin("/admin/anti-cheat/cases").await?;
+    assert_eq!(body["cases"][0]["decision"], "no_action");
+    assert_eq!(body["cases"][0]["decision_note"], "friends");
+    Ok(())
+}
+
 // A player reports the opponent of a game they played; nobody else can, and the admin
 // panel lists the report.
 #[tokio::test]
@@ -570,12 +631,22 @@ async fn a_player_reports_the_opponent_and_the_admin_sees_it() -> anyhow::Result
 
     let (status, _) = app.post_json("/fair-play/report", &report).await?;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "no login");
-    let (status, _) = app.post_json_as("/fair-play/report", stranger, &report).await?;
+    let (status, _) = app
+        .post_json_as("/fair-play/report", stranger, &report)
+        .await?;
     assert_eq!(status, StatusCode::FORBIDDEN, "not a player of the game");
-    let (status, body) = app.post_json_as("/fair-play/report", white, &report).await?;
+    let (status, body) = app
+        .post_json_as("/fair-play/report", white, &report)
+        .await?;
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
-    let (status, _) = app.post_json_as("/fair-play/report", white, &report).await?;
-    assert_eq!(status, StatusCode::NO_CONTENT, "a second report of the same game changes nothing");
+    let (status, _) = app
+        .post_json_as("/fair-play/report", white, &report)
+        .await?;
+    assert_eq!(
+        status,
+        StatusCode::NO_CONTENT,
+        "a second report of the same game changes nothing"
+    );
 
     let (status, body) = app.get_admin("/admin/anti-cheat/player-reports").await?;
     assert_eq!(status, StatusCode::OK, "{body}");

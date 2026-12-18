@@ -40,6 +40,62 @@ pub trait Detector: Send + Sync {
     fn running_score_alert(&self, _score: f64) -> bool {
         false
     }
+
+    /// Whether the games two wallets played against each other look arranged rather than
+    /// played: one side always winning, quick agreed results, the same game again. `games`
+    /// holds every finished game between the two, oldest first, the newest just ended.
+    /// `Some` opens a case for a person; it never decides one.
+    fn judge_pair(&self, _games: &[PairGame]) -> Option<Finding> {
+        None
+    }
+
+    /// Whether a player's recent results look like losing on purpose, for instance to get
+    /// under an event's rating limit. `games` is the player's latest finished games,
+    /// oldest first. `Some` opens a case for a person.
+    fn judge_form(&self, _wallet: &str, _games: &[FormGame]) -> Option<Finding> {
+        None
+    }
+}
+
+/// One finished game, for [`Detector::judge_pair`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairGame {
+    pub game_id: String,
+    pub white: String,
+    pub black: String,
+    /// The winner's wallet; `None` is a draw.
+    pub winner: Option<String>,
+    pub plies: u32,
+    /// The first half-moves in UCI, at most ten.
+    pub opening: Vec<String>,
+    pub wager_lamports: u64,
+    pub tournament_id: Option<u64>,
+    /// Ratings when the game was played.
+    pub white_elo: u32,
+    pub black_elo: u32,
+    pub ended_at: i64,
+}
+
+/// One finished game from one player's side, for [`Detector::judge_form`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct FormGame {
+    pub game_id: String,
+    /// 1.0 a win, 0.5 a draw, 0.0 a loss.
+    pub score: f64,
+    pub plies: u32,
+    pub own_elo: u32,
+    pub opponent_elo: u32,
+    /// Average centipawn loss on this player's side, if the game was analysed.
+    pub avg_cpl: Option<f64>,
+    pub ended_at: i64,
+}
+
+/// Why a person should look at some games. `kind` is a short fixed name for the admin
+/// screen; `note` explains it in a sentence for the admin. Neither is shown to players.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Finding {
+    pub kind: &'static str,
+    pub note: String,
 }
 
 #[derive(Debug, Clone, Copy, Default)]

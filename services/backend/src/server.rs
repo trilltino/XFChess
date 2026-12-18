@@ -156,6 +156,10 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     crate::tasks::er_watch::spawn_er_watch(settlement_state.clone());
     crate::tasks::tournament_forfeit::spawn_tournament_forfeit_watcher(settlement_state.clone());
     crate::tasks::tournament_games::spawn_tournament_game_provisioner(settlement_state.clone());
+    crate::signing::linkage::spawn_funder_lookups(
+        settlement_state.store.pool(),
+        settlement_state.config.solana_rpc_url.clone(),
+    );
     crate::signing::anticheat_enqueue::spawn_reingest_sweep(settlement_state);
     // Sweep expired nonces and idle ER locks to bound memory from unauthenticated requests.
     AppState::spawn_state_sweeps(state.clone());

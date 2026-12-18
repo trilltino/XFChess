@@ -91,6 +91,11 @@ pub enum GameCheck {
     Flag {
         wallets: Vec<String>,
     },
+    /// An open fair play case on the game, such as linked players or a pair whose games
+    /// look arranged (`fair_play_cases`). A person decides.
+    Case {
+        kind: String,
+    },
 }
 
 impl GameCheck {
@@ -101,7 +106,11 @@ impl GameCheck {
             // A no-show cannot hide an engine; a game the players cut short can hide a
             // result they agreed between them, so a person looks at it.
             Self::TooShort { plies } => *plies > 0,
-            Self::Pending | Self::NotChecked { .. } | Self::Review | Self::Flag { .. } => true,
+            Self::Pending
+            | Self::NotChecked { .. }
+            | Self::Review
+            | Self::Flag { .. }
+            | Self::Case { .. } => true,
         }
     }
 }
@@ -192,12 +201,18 @@ pub async fn game_checks(
         q = q.bind(id);
     }
     let plies: HashMap<String, i64> = q.fetch_all(pool).await?.into_iter().collect();
+    let cases = crate::signing::fair_play_cases::open_on_games(pool, &ids).await?;
 
     Ok(game_ids
         .iter()
         .zip(&ids)
         .map(|(game_id, id)| {
-            let check = if let Some(check) = verdicts.get(id) {
+            let verdict = verdicts.get(id);
+            let check = if let Some(check @ GameCheck::Flag { .. }) = verdict {
+                check.clone()
+            } else if let Some(kind) = cases.get(id) {
+                GameCheck::Case { kind: kind.clone() }
+            } else if let Some(check) = verdict {
                 check.clone()
             } else if let Some((attempts, error)) = queued.get(id) {
                 if *attempts >= max_attempts {
@@ -245,6 +260,11 @@ pub enum HoldReason {
     EndedEarly {
         games: Vec<u64>,
     },
+    /// Open fair play cases, on games of the event or on the event itself.
+    OpenCases {
+        games: Vec<u64>,
+        cases: Vec<i64>,
+    },
     /// A large event waits this long for player reports.
     ReportWindow {
         until: i64,
@@ -274,14 +294,32 @@ pub async fn release_decision(
     t: &TournamentRecord,
     now: i64,
 ) -> ReleaseDecision {
-    let checks = game_checks(pool, &t.state.game_ids(t.tournament_id)).await;
-    decide(t, checks, now)
+    // Linked players who got in another way than through the server (a sign-up sent
+    // straight to the program) open a case here.
+    let linked = if has_prizes(t) {
+        crate::signing::fair_play_cases::check_event_players(pool, t.tournament_id, &t.players)
+            .await
+    } else {
+        Ok(())
+    };
+    let checks = game_checks(pool, &t.state.game_ids(t.tournament_id))
+        .await
+        .and_then(|c| linked.map(|()| c));
+    let cases = match crate::signing::fair_play_cases::open_on_event(pool, t.tournament_id).await {
+        Ok(cases) => Ok(cases.into_iter().map(|c| c.id).collect()),
+        Err(e) => Err(e),
+    };
+    decide(t, checks.and_then(|c| cases.map(|ids| (c, ids))), now)
 }
+
+/// Each game's result and the ids of open cases on the event itself, or the error that
+/// kept them from being read.
+pub type EventChecks = Result<(Vec<(u64, GameCheck)>, Vec<i64>), sqlx::Error>;
 
 /// The pure part of [`release_decision`].
 pub fn decide(
     t: &TournamentRecord,
-    checks: Result<Vec<(u64, GameCheck)>, sqlx::Error>,
+    checks: EventChecks,
     now: i64,
 ) -> ReleaseDecision {
     let large = is_large_event(t);
@@ -291,18 +329,18 @@ pub fn decide(
             release: true,
             large,
             reasons: Vec::new(),
-            games: checks.unwrap_or_default(),
+            games: checks.map(|(games, _)| games).unwrap_or_default(),
         };
     }
 
     let mut reasons = Vec::new();
-    let games = match checks {
-        Ok(games) => games,
+    let (games, event_cases) = match checks {
+        Ok(found) => found,
         Err(e) => {
             reasons.push(HoldReason::LookupFailed {
                 error: e.to_string(),
             });
-            Vec::new()
+            (Vec::new(), Vec::new())
         }
     };
 
@@ -312,6 +350,7 @@ pub fn decide(
     let mut flagged = Vec::new();
     let mut flagged_wallets: Vec<String> = Vec::new();
     let mut ended_early = Vec::new();
+    let mut case_games = Vec::new();
     for (game_id, check) in &games {
         match check {
             GameCheck::Clean => {}
@@ -320,6 +359,7 @@ pub fn decide(
             GameCheck::Pending => unchecked.push(*game_id),
             GameCheck::NotChecked { .. } => not_checked.push(*game_id),
             GameCheck::Review => review.push(*game_id),
+            GameCheck::Case { .. } => case_games.push(*game_id),
             GameCheck::Flag { wallets } => {
                 flagged.push(*game_id);
                 for w in wallets {
@@ -347,6 +387,12 @@ pub fn decide(
     }
     if !ended_early.is_empty() {
         reasons.push(HoldReason::EndedEarly { games: ended_early });
+    }
+    if !case_games.is_empty() || !event_cases.is_empty() {
+        reasons.push(HoldReason::OpenCases {
+            games: case_games,
+            cases: event_cases,
+        });
     }
 
     if large {
@@ -473,12 +519,15 @@ mod tests {
         t
     }
 
-    fn games(checks: Vec<GameCheck>) -> Result<Vec<(u64, GameCheck)>, sqlx::Error> {
-        Ok(checks
-            .into_iter()
-            .enumerate()
-            .map(|(i, c)| (i as u64 + 1, c))
-            .collect())
+    fn games(checks: Vec<GameCheck>) -> EventChecks {
+        Ok((
+            checks
+                .into_iter()
+                .enumerate()
+                .map(|(i, c)| (i as u64 + 1, c))
+                .collect(),
+            Vec::new(),
+        ))
     }
 
     #[test]
@@ -518,6 +567,9 @@ mod tests {
             GameCheck::Flag {
                 wallets: vec!["w".into()],
             },
+            GameCheck::Case {
+                kind: "linked_players".into(),
+            },
         ] {
             let d = decide(
                 &event(1_000),
@@ -526,6 +578,42 @@ mod tests {
             );
             assert!(!d.release, "{check:?} released the prizes");
         }
+    }
+
+    #[test]
+    fn an_open_case_on_a_game_or_the_event_holds_until_approved() {
+        let d = decide(
+            &event(1_000),
+            games(vec![
+                GameCheck::Clean,
+                GameCheck::Case {
+                    kind: "pair_pattern".into(),
+                },
+            ]),
+            2_000,
+        );
+        assert_eq!(
+            d.reasons,
+            vec![HoldReason::OpenCases {
+                games: vec![2],
+                cases: vec![]
+            }]
+        );
+        let d = decide(
+            &event(1_000),
+            Ok((vec![(1, GameCheck::Clean)], vec![5])),
+            2_000,
+        );
+        assert_eq!(
+            d.reasons,
+            vec![HoldReason::OpenCases {
+                games: vec![],
+                cases: vec![5]
+            }]
+        );
+        let mut approved = event(1_000);
+        approved.prize_release_approved = true;
+        assert!(decide(&approved, Ok((vec![(1, GameCheck::Clean)], vec![5])), 2_000).release);
     }
 
     #[test]
@@ -695,6 +783,32 @@ mod tests {
                 (7, GameCheck::TooShort { plies: 0 }),
             ]
         );
+
+        // An open case outranks every result but a flag; a closed one counts for nothing.
+        for game in [1u64, 2, 6] {
+            let wallets = ["W".to_string(), "B".to_string()];
+            crate::signing::fair_play_cases::open(
+                &pool,
+                crate::signing::fair_play_cases::NewCase {
+                    kind: "pair_pattern",
+                    game_id: Some(game),
+                    tournament_id: None,
+                    wallets: &wallets,
+                    note: "",
+                    dedupe_key: format!("t:{game}"),
+                },
+            )
+            .await?;
+        }
+        let case = GameCheck::Case {
+            kind: "pair_pattern".into(),
+        };
+        let checks = game_checks(&pool, &[1, 2, 6]).await?;
+        assert_eq!(checks[0], (1, case.clone()));
+        assert!(matches!(checks[1].1, GameCheck::Flag { .. }));
+        assert_eq!(checks[2], (6, case));
+        crate::signing::fair_play_cases::close_on_game(&pool, 1, "no_action", "", "admin").await?;
+        assert_eq!(game_checks(&pool, &[1]).await?, vec![(1, GameCheck::Clean)]);
         Ok(())
     }
 

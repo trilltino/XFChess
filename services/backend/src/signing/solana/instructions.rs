@@ -2007,7 +2007,10 @@ mod swiss_instruction_layout_tests {
         assert_eq!(complete.accounts.len(), 7);
         assert!(complete.accounts[5].is_signer && complete.accounts[5].pubkey == authority);
         // Players removed from the prizes, read only.
-        assert_eq!(complete.accounts[6].pubkey, prize_removals_pda(&program_id, 5));
+        assert_eq!(
+            complete.accounts[6].pubkey,
+            prize_removals_pda(&program_id, 5)
+        );
         assert!(!complete.accounts[6].is_signer && !complete.accounts[6].is_writable);
     }
 }
