@@ -212,6 +212,7 @@ impl Live {
             &joiner,
             None,
             &game.fee_payer,
+            None,
         );
         let sig = solana::sign_and_submit(&self.base, &self.session, &[finalize])
             .context("finalize game")?;

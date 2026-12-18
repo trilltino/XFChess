@@ -430,6 +430,37 @@ pub async fn meets_entry_requirement(
     Ok(checked_games(pool, wallet).await? >= t.checked_games_needed)
 }
 
+/// What a new wallet may play for, per player and game: 1 SOL.
+pub const NEW_WALLET_MAX_WAGER_LAMPORTS: u64 = 1_000_000_000;
+/// Checked games after which a wallet may play for the contract's full limit.
+pub const KNOWN_WALLET_CHECKED_GAMES: u32 = 20;
+
+/// Whether `wallet` may play a wager of `wager_lamports` per player. Up to 1 SOL is open
+/// to anyone; more needs 20 checked games, no flagged game and no block from a linked
+/// wallet. `Err` means the history could not be read; the caller refuses.
+pub async fn may_wager(
+    pool: &SqlitePool,
+    wallet: &str,
+    wager_lamports: u64,
+) -> Result<bool, sqlx::Error> {
+    if wager_lamports <= NEW_WALLET_MAX_WAGER_LAMPORTS {
+        return Ok(true);
+    }
+    if has_flag(pool, wallet).await? {
+        return Ok(false);
+    }
+    let (blocked,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM account_linkage WHERE wallet = ? AND hard_blocked != 0",
+    )
+    .bind(wallet)
+    .fetch_one(pool)
+    .await?;
+    if blocked > 0 {
+        return Ok(false);
+    }
+    Ok(checked_games(pool, wallet).await? >= KNOWN_WALLET_CHECKED_GAMES)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -689,6 +720,43 @@ mod tests {
         assert!(
             !meets_entry_requirement(&pool, &t, "W").await?,
             "a flag keeps a wallet out"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn new_wallets_wager_up_to_1_sol_until_20_checked_games() -> anyhow::Result<()> {
+        let pool = pool().await?;
+        let sol = NEW_WALLET_MAX_WAGER_LAMPORTS;
+        assert!(may_wager(&pool, "W", sol).await?, "1 SOL is open to anyone");
+        assert!(!may_wager(&pool, "W", sol + 1).await?, "more needs history");
+        for game in 0..u64::from(KNOWN_WALLET_CHECKED_GAMES) - 1 {
+            verdict(&pool, game, "stockfish-depth18", "Clean", "Clean").await?;
+        }
+        assert!(
+            !may_wager(&pool, "W", 5 * sol).await?,
+            "19 checked games are not enough"
+        );
+        verdict(&pool, 100, "stockfish-depth18", "Clean", "Clean").await?;
+        assert!(
+            may_wager(&pool, "W", 5 * sol).await?,
+            "20 checked games are"
+        );
+
+        sqlx::query("INSERT INTO account_linkage (wallet, hard_blocked) VALUES ('W', 1)")
+            .execute(&pool)
+            .await?;
+        assert!(
+            !may_wager(&pool, "W", 5 * sol).await?,
+            "a block from a linked wallet keeps the limit"
+        );
+        assert!(may_wager(&pool, "W", sol).await?);
+
+        assert!(may_wager(&pool, "B", sol).await?);
+        verdict(&pool, 101, "stockfish-depth18", "Clean", "Flag").await?;
+        assert!(
+            !may_wager(&pool, "B", 5 * sol).await?,
+            "a flagged game keeps the limit"
         );
         Ok(())
     }

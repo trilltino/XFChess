@@ -1881,5 +1881,75 @@
     "success": [],
     "failure": [],
     "legacy_gap": true
+  },
+  {
+    "method": "GET",
+    "path": "/admin/tournament/held",
+    "success": [
+      "services/backend/tests/tournament_live.rs::bracket_swiss_and_cancelled_tournaments_run_to_the_payout"
+    ],
+    "failure": [
+      "services/backend/tests/route_auth.rs::admin_routes_require_an_admin_session"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/admin/tournament/{id}/keep-holding",
+    "success": [
+      "services/backend/tests/tournament_live.rs::bracket_swiss_and_cancelled_tournaments_run_to_the_payout"
+    ],
+    "failure": [
+      "services/backend/tests/route_auth.rs::admin_routes_require_an_admin_session"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/admin/tournament/{id}/remove-from-prizes",
+    "success": [],
+    "failure": [
+      "services/backend/tests/swiss_tournament_e2e.rs::removing_a_player_from_the_prizes_needs_the_admin_token"
+    ],
+    "legacy_gap": true,
+    "note": "success needs devnet: the review key signs on chain; fair_play_live.rs covers the same instructions"
+  },
+  {
+    "method": "GET",
+    "path": "/admin/dispute/wagers/held",
+    "success": [
+      "services/backend/tests/swiss_tournament_e2e.rs::held_wagers_are_listed_and_deciding_needs_the_admin_token"
+    ],
+    "failure": [
+      "services/backend/tests/route_auth.rs::admin_routes_require_an_admin_session"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/admin/dispute/wagers/{game_id}/decide",
+    "success": [],
+    "failure": [
+      "services/backend/tests/swiss_tournament_e2e.rs::held_wagers_are_listed_and_deciding_needs_the_admin_token"
+    ],
+    "legacy_gap": true,
+    "note": "success needs devnet: the review key signs on chain; fair_play_live.rs covers the same instructions"
+  },
+  {
+    "method": "GET",
+    "path": "/admin/anti-cheat/player-reports",
+    "success": [
+      "services/backend/tests/swiss_tournament_e2e.rs::a_player_reports_the_opponent_and_the_admin_sees_it"
+    ],
+    "failure": [
+      "services/backend/tests/route_auth.rs::admin_routes_require_an_admin_session"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/fair-play/report",
+    "success": [
+      "services/backend/tests/swiss_tournament_e2e.rs::a_player_reports_the_opponent_and_the_admin_sees_it"
+    ],
+    "failure": [
+      "services/backend/tests/swiss_tournament_e2e.rs::a_player_reports_the_opponent_and_the_admin_sees_it"
+    ]
   }
 ]

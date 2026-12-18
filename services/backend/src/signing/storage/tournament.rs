@@ -299,6 +299,10 @@ pub struct TournamentRecord {
     /// While the fair play checks hold the event's prizes, since when.
     #[serde(default)]
     pub prize_hold_since: Option<i64>,
+    /// Players an admin removed from the prizes for fair play reasons; the program
+    /// closes up the places over them.
+    #[serde(default)]
+    pub fair_play_removed: Vec<String>,
 }
 
 impl TournamentRecord {
@@ -1157,6 +1161,7 @@ impl Default for TournamentRecord {
             checked_games_needed: 0,
             prize_hold_kept: false,
             prize_hold_since: None,
+            fair_play_removed: Vec::new(),
         }
     }
 }

@@ -33,8 +33,128 @@ pub fn dispute_notify_routes() -> Router<AppState> {
 
 pub fn admin_dispute_routes() -> Router<AppState> {
     Router::new()
+        .route("/wagers/held", get(held_wagers))
+        .route("/wagers/{game_id}/decide", post(decide_wager))
         .route("/resolve", post(resolve_dispute))
         .route("/recover_stuck_delegation", post(recover_stuck_delegation))
+}
+
+/// Wagers held for a fair play decision that nobody has decided yet.
+async fn held_wagers(State(state): State<AppState>) -> Result<Json<serde_json::Value>, StatusCode> {
+    let wagers = crate::signing::wager_hold::undecided(&state.store.pool())
+        .await
+        .map_err(|e| {
+            error!("[wager-hold] list failed: {e}");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
+    Ok(Json(serde_json::json!({ "wagers": wagers })))
+}
+
+#[derive(Deserialize)]
+pub struct DecideWagerReq {
+    /// "as_played", "white", "black" or "draw".
+    pub decision: String,
+    /// Why, in the admin's words; stored with the decision, never on chain.
+    #[serde(default)]
+    pub note: String,
+    /// `ADMIN_TOKEN`, the second factor for actions that move money.
+    #[serde(default)]
+    pub admin_token: String,
+}
+
+/// Whether `given` is this server's `ADMIN_TOKEN`. An unset token refuses everything.
+pub(crate) fn admin_token_ok(state: &AppState, given: &str) -> bool {
+    let expected = state.config.admin_token.as_deref().unwrap_or_default();
+    !expected.is_empty() && constant_time_eq(given, expected)
+}
+
+/// An admin's decision on a held wager: pay it as played, to one player, or as a draw.
+/// The review key records it on chain; the settlement worker then pays it.
+async fn decide_wager(
+    State(state): State<AppState>,
+    Path(game_id): Path<u64>,
+    Json(req): Json<DecideWagerReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    use crate::signing::wager_hold;
+    let fail = |status: StatusCode, error: &str| {
+        (
+            status,
+            Json(serde_json::json!({ "ok": false, "error": error })),
+        )
+    };
+    if !admin_token_ok(&state, &req.admin_token) {
+        return Err(fail(StatusCode::UNAUTHORIZED, "Wrong admin token"));
+    }
+    let pool = state.store.pool();
+    let hold = wager_hold::get(&pool, game_id)
+        .await
+        .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
+        .ok_or_else(|| fail(StatusCode::NOT_FOUND, "No hold on this game"))?;
+    if hold.decided_at.is_some() {
+        return Err(fail(StatusCode::CONFLICT, "This hold is already decided"));
+    }
+    let key = |s: &str| {
+        Pubkey::from_str(s)
+            .map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "bad stored wallet"))
+    };
+    let (white, black) = (key(&hold.white)?, key(&hold.black)?);
+    let winner = match req.decision.as_str() {
+        "as_played" => hold.winner.as_deref().map(key).transpose()?,
+        "white" => Some(white),
+        "black" => Some(black),
+        "draw" => None,
+        _ => {
+            return Err(fail(
+                StatusCode::BAD_REQUEST,
+                "decision must be as_played, white, black or draw",
+            ))
+        }
+    };
+    let review = wager_hold::review_keypair().ok_or_else(|| {
+        fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The review key is not set on this server",
+        )
+    })?;
+    // The on-chain text is public, so it never says why.
+    let ix = crate::signing::solana::resolve_dispute_ix(
+        &state.program_id,
+        game_id,
+        &white,
+        &black,
+        &review.pubkey(),
+        "fair play review decided",
+        winner.as_ref(),
+    );
+    let rpc_url = state.config.solana_rpc_url.clone();
+    let sig = tokio::task::spawn_blocking(move || {
+        let rpc = crate::signing::solana::make_rpc(&rpc_url).map_err(|e| e.to_string())?;
+        crate::signing::solana::sign_and_submit(&rpc, &review, &[ix]).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
+    .map_err(|e| {
+        fail(
+            StatusCode::BAD_GATEWAY,
+            &crate::signing::solana::redact_urls_in(&e),
+        )
+    })?;
+    if let Err(e) =
+        wager_hold::record_decision(&pool, game_id, &req.decision, &req.note, &sig.to_string())
+            .await
+    {
+        error!("[wager-hold] game {game_id}: decision landed ({sig}) but was not recorded: {e}");
+    }
+    crate::signing::routes::admin::record_admin_decision(
+        &state,
+        "wager_hold_decided",
+        &format!("game:{game_id}"),
+        &format!("{}: {}", req.decision, req.note),
+    )
+    .await;
+    Ok(Json(
+        serde_json::json!({ "ok": true, "signature": sig.to_string() }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -286,72 +406,21 @@ async fn submit_resolve_dispute_tx(
     white_wallet: &str,
     black_wallet: &str,
 ) -> anyhow::Result<String> {
-    use solana_sdk::{
-        instruction::{AccountMeta, Instruction},
-        transaction::Transaction,
-    };
+    use solana_sdk::transaction::Transaction;
 
     let rpc = crate::signing::solana::rpc::make_async_rpc(&state.config.solana_rpc_url)?;
     let program_id = Pubkey::from_str(&state.config.program_id)?;
-
-    let game_id_bytes = game_id.to_le_bytes();
-    let (game_pda, _) = Pubkey::find_program_address(&[b"game", &game_id_bytes], &program_id);
-    let (dispute_pda, _) = Pubkey::find_program_address(&[b"dispute", &game_id_bytes], &program_id);
-    let (escrow_pda, _) = Pubkey::find_program_address(&[b"escrow", &game_id_bytes], &program_id);
-    let (treasury_vault, _) = Pubkey::find_program_address(&[b"treasury_vault"], &program_id);
-
     let white = Pubkey::from_str(white_wallet)?;
     let black = Pubkey::from_str(black_wallet)?;
-
-    // Encode the instruction data using Anchor discriminator for resolve_dispute
-    // Discriminator = sha256("global:resolve_dispute")[..8]
-    use sha2::{Digest, Sha256};
-    let mut hasher = Sha256::new();
-    hasher.update(b"global:resolve_dispute");
-    let disc: [u8; 8] = hasher.finalize()[..8].try_into()?;
-
-    // Encode args: resolution (String) + winner (Option<Pubkey>)
-    let mut data = disc.to_vec();
-    data.extend_from_slice(&game_id.to_le_bytes()); // game_id arg
-                                                    // resolution string: 4-byte LE len + bytes
-    let res_bytes = resolution.as_bytes();
-    data.extend_from_slice(&(res_bytes.len() as u32).to_le_bytes());
-    data.extend_from_slice(res_bytes);
-    // winner: Option<Pubkey> — 0 = None, 1 = Some(32 bytes)
-    match winner {
-        None => data.push(0),
-        Some(w) => {
-            data.push(1);
-            data.extend_from_slice(w.as_ref());
-        }
-    }
-
-    // Account order must match `ResolveDispute`: game, dispute, escrow, authority,
-    // white, black, platform_treasury (seeded), system_program.
-    let accounts = vec![
-        AccountMeta::new(game_pda, false),
-        AccountMeta::new(dispute_pda, false),
-        AccountMeta::new(escrow_pda, false),
-        AccountMeta::new_readonly(authority.pubkey(), true),
-        AccountMeta::new(white, false),
-        AccountMeta::new(black, false),
-        AccountMeta::new(treasury_vault, false),
-        AccountMeta::new_readonly(solana_system_interface::program::id(), false),
-        AccountMeta::new(
-            Pubkey::find_program_address(
-                &[b"recovery_identity", &game_id.to_le_bytes()],
-                &program_id,
-            )
-            .0,
-            false,
-        ),
-    ];
-
-    let ix = Instruction {
-        program_id,
-        accounts,
-        data,
-    };
+    let ix = crate::signing::solana::resolve_dispute_ix(
+        &program_id,
+        game_id,
+        &white,
+        &black,
+        &authority.pubkey(),
+        resolution,
+        winner.as_ref(),
+    );
 
     let blockhash = rpc.get_latest_blockhash().await?;
     let tx = Transaction::new_signed_with_payer(

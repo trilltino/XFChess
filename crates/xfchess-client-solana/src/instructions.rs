@@ -324,6 +324,13 @@ pub fn finalize_game_ix(
             AccountMeta::new(treasury_vault, false),
             AccountMeta::new(fee_payer, true),
             AccountMeta::new_readonly(system_program::id(), false),
+            AccountMeta::new_readonly(
+                Pubkey::find_program_address(&[b"config"], &program_id).0,
+                false,
+            ),
+            // No review key: Anchor reads the program's own address as "none". A wager
+            // still inside its fair play wait is refused until the wait is over.
+            AccountMeta::new_readonly(program_id, false),
             AccountMeta::new(
                 Pubkey::find_program_address(
                     &[b"recovery_identity", &game_id.to_le_bytes()],

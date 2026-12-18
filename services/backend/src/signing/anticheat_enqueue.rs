@@ -15,6 +15,9 @@ pub struct FinalizedGame {
     pub tournament_id: Option<u64>,
     pub base_time_seconds: u32,
     pub increment_seconds: u32,
+    /// Check in full even a free game the quick look would let through: a player
+    /// reported its opponent.
+    pub full_check: bool,
 }
 
 pub async fn enqueue_game_analysis(state: &AppState, game: FinalizedGame) {
@@ -108,7 +111,7 @@ pub async fn enqueue_game_analysis(state: &AppState, game: FinalizedGame) {
 
     // Casual free games use engine analysis only when the quick look finds a reason; staked games
     // always do.
-    let stakes = game.wager_lamports > 0 || tournament_id.is_some();
+    let stakes = game.full_check || game.wager_lamports > 0 || tournament_id.is_some();
     if !stakes {
         let screen = queue.detector().screen(&record);
         if !screen.suspicious {
@@ -258,6 +261,8 @@ async fn sweep_once(state: &AppState, max_attempts: i64) {
                 tournament_id: None,
                 base_time_seconds: 0,
                 increment_seconds: 0,
+                // Only games picked for a full check get a queue row.
+                full_check: true,
             },
         )
         .await;

@@ -55,9 +55,11 @@ pub async fn reconcile(
     let tournament_id = t.tournament_id;
     let max_players = t.max_players;
     let off_chain_completed = t.status == TournamentStatus::Completed && release;
+    // Players removed for fair play reasons get no place; the program refuses them.
     let places: Vec<String> = sd
         .standings
         .iter()
+        .filter(|s| !t.fair_play_removed.contains(&s.player_id))
         .take(10)
         .map(|s| s.player_id.clone())
         .collect();

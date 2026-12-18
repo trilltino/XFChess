@@ -86,6 +86,44 @@ impl TestApp {
         })
     }
 
+    async fn get_admin(&self, uri: &str) -> anyhow::Result<(StatusCode, Value)> {
+        Ok({
+            let req = Request::builder()
+                .uri(uri)
+                .method("GET")
+                .header(
+                    "X-Admin-Session",
+                    common::admin_session(self.router()).await?,
+                )
+                .body(Body::empty())
+                .context("test setup failed")?;
+            self.send(req).await?
+        })
+    }
+
+    async fn post_json_as(
+        &self,
+        uri: &str,
+        wallet: &str,
+        body: &Value,
+    ) -> anyhow::Result<(StatusCode, Value)> {
+        Ok({
+            let req = Request::builder()
+                .uri(uri)
+                .method("POST")
+                .header("content-type", "application/json")
+                .header(
+                    "authorization",
+                    format!("Bearer {}", self.state.jwt.issue(wallet)?),
+                )
+                .body(Body::from(
+                    serde_json::to_vec(body).context("test setup failed")?,
+                ))
+                .context("test setup failed")?;
+            self.send(req).await?
+        })
+    }
+
     async fn post_json_admin(
         &self,
         uri: &str,
@@ -367,6 +405,184 @@ async fn approve_prize_release_route_sets_the_flag() -> anyhow::Result<()> {
         .await?;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
+    Ok(())
+}
+
+// Removing a player from the prizes moves money, so it needs the admin token as well as
+// the session, and it changes nothing until the program has done it.
+#[tokio::test]
+async fn removing_a_player_from_the_prizes_needs_the_admin_token() -> anyhow::Result<()> {
+    let app = spawn_app().await?;
+    let id = 9200_u64;
+    let player = "11111111111111111111111111111111";
+    app.state
+        .tournament_store
+        .create(TournamentRecord::new(id, "Held event", 0))
+        .await;
+    app.state
+        .tournament_store
+        .update(id, |t| t.players = vec![player.to_string()])
+        .await;
+    let uri = format!("/admin/tournament/{id}/remove-from-prizes");
+    let ask = |token: &str, wallet: &str| json!({ "wallet": wallet, "note": "test", "admin_token": token });
+
+    let (status, _) = app
+        .post_json(&uri, &ask("test-admin-token", player))
+        .await?;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "no admin session");
+    let (status, _) = app.post_json_admin(&uri, &ask("wrong", player)).await?;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "wrong admin token");
+    let (status, _) = app
+        .post_json_admin(&uri, &json!({ "wallet": player }))
+        .await?;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "no admin token");
+    let (status, _) = app
+        .post_json_admin(
+            "/admin/tournament/999999/remove-from-prizes",
+            &ask("test-admin-token", player),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = app
+        .post_json_admin(
+            &uri,
+            &ask(
+                "test-admin-token",
+                "So11111111111111111111111111111111111111112",
+            ),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "not a player in the event");
+
+    // This server has no review key, so nothing is sent and nothing is recorded.
+    let (status, _) = app
+        .post_json_admin(&uri, &ask("test-admin-token", player))
+        .await?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    let t = app
+        .state
+        .tournament_store
+        .get(id)
+        .await
+        .context("seeded event")?;
+    assert!(t.fair_play_removed.is_empty());
+
+    app.state
+        .tournament_store
+        .update(id, |t| t.prizes_distributed = true)
+        .await;
+    let (status, _) = app
+        .post_json_admin(&uri, &ask("test-admin-token", player))
+        .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "the prizes are already paid");
+    Ok(())
+}
+
+// A held wager is listed for the admin, and deciding it needs the admin token.
+#[tokio::test]
+async fn held_wagers_are_listed_and_deciding_needs_the_admin_token() -> anyhow::Result<()> {
+    use backend::signing::wager_hold::{record_hold, NewHold};
+    let app = spawn_app().await?;
+    let (status, body) = app.get_admin("/admin/dispute/wagers/held").await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["wagers"], json!([]));
+
+    let (white, black) = (
+        "11111111111111111111111111111111",
+        "So11111111111111111111111111111111111111112",
+    );
+    record_hold(
+        &app.state.store.pool(),
+        NewHold {
+            game_id: 77,
+            white,
+            black,
+            winner: Some(black),
+            wager_lamports: 500_000_000,
+            reason: "flagged",
+            sig: "sig",
+        },
+    )
+    .await?;
+    let (status, body) = app.get_admin("/admin/dispute/wagers/held").await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["wagers"][0]["game_id"], "77");
+    assert_eq!(body["wagers"][0]["winner"], black);
+
+    let decide = |token: &str, decision: &str| json!({ "decision": decision, "note": "test", "admin_token": token });
+    let (status, _) = app
+        .post_json(
+            "/admin/dispute/wagers/77/decide",
+            &decide("test-admin-token", "white"),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "no admin session");
+    let (status, _) = app
+        .post_json_admin("/admin/dispute/wagers/77/decide", &decide("wrong", "white"))
+        .await?;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "wrong admin token");
+    let (status, _) = app
+        .post_json_admin(
+            "/admin/dispute/wagers/78/decide",
+            &decide("test-admin-token", "white"),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "no hold on that game");
+    let (status, _) = app
+        .post_json_admin(
+            "/admin/dispute/wagers/77/decide",
+            &decide("test-admin-token", "maybe"),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    // No review key on this server: nothing is decided.
+    let (status, _) = app
+        .post_json_admin(
+            "/admin/dispute/wagers/77/decide",
+            &decide("test-admin-token", "white"),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    let (_, body) = app.get_admin("/admin/dispute/wagers/held").await?;
+    assert_eq!(body["wagers"].as_array().map(Vec::len), Some(1));
+    Ok(())
+}
+
+// A player reports the opponent of a game they played; nobody else can, and the admin
+// panel lists the report.
+#[tokio::test]
+async fn a_player_reports_the_opponent_and_the_admin_sees_it() -> anyhow::Result<()> {
+    let app = spawn_app().await?;
+    let (white, black, stranger) = (
+        "11111111111111111111111111111111",
+        "So11111111111111111111111111111111111111112",
+        "SysvarC1ock11111111111111111111111111111111",
+    );
+    sqlx::query(
+        "INSERT INTO games (id, player_white, player_black, status, end_time)
+         VALUES ('501', ?, ?, 'completed', strftime('%s','now'))",
+    )
+    .bind(white)
+    .bind(black)
+    .execute(&app.state.store.pool())
+    .await?;
+    let report = json!({ "game_id": "501", "reason": "moves too fast" });
+
+    let (status, _) = app.post_json("/fair-play/report", &report).await?;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "no login");
+    let (status, _) = app.post_json_as("/fair-play/report", stranger, &report).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "not a player of the game");
+    let (status, body) = app.post_json_as("/fair-play/report", white, &report).await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, _) = app.post_json_as("/fair-play/report", white, &report).await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "a second report of the same game changes nothing");
+
+    let (status, body) = app.get_admin("/admin/anti-cheat/player-reports").await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let reports = body["reports"].as_array().context("reports list")?;
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0]["reported"], black);
+    assert_eq!(reports[0]["reason"], "moves too fast");
     Ok(())
 }
 

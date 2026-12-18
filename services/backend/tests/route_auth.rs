@@ -150,6 +150,7 @@ fn table() -> Vec<(String, String, Class)> {
         ("POST", "/session/activate", Wallet),
         ("POST", "/session/create", Wallet),
         ("POST", "/telemetry/blur", Wallet),
+        ("POST", "/fair-play/report", Wallet),
         // ── Credential checked inside the handler ───────────────────────────────────
         ("POST", "/api/auth/siws-challenge", Handler),
         ("POST", "/api/auth/siws-verify", Handler),

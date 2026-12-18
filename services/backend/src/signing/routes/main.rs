@@ -261,6 +261,84 @@ pub fn protected_routes() -> Router<AppState> {
         .route("/ratings/update", post(update_free_rated_result))
         .route("/game/{game_id}/seat", get(get_seat))
         .route("/game/{game_id}/seat/claim", post(claim_seat))
+        .route("/fair-play/report", post(report_opponent))
+}
+
+#[derive(Deserialize)]
+pub struct ReportReq {
+    pub game_id: String,
+    /// The player's own words; only admins read it.
+    #[serde(default)]
+    pub reason: String,
+}
+
+/// A player reports the opponent of a finished game. The opponent's recent games are
+/// then checked in full. The reporter learns nothing about the outcome.
+async fn report_opponent(
+    State(state): State<AppState>,
+    caller: crate::signing::auth::RequireWallet,
+    Json(req): Json<ReportReq>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    use crate::signing::anticheat_enqueue::{enqueue_game_analysis, FinalizedGame};
+    use crate::signing::player_reports::{self, ReportError};
+    let pool = state.store.pool();
+    let reported = match player_reports::file(&pool, &caller.0, &req.game_id, &req.reason).await {
+        Ok(reported) => reported,
+        // Reporting the same game twice changes nothing.
+        Err(ReportError::AlreadyReported) => return Ok(StatusCode::NO_CONTENT),
+        Err(ReportError::NotYourGame) => {
+            return Err((
+                StatusCode::FORBIDDEN,
+                "You can only report the opponent of a finished game you played".to_string(),
+            ))
+        }
+        Err(ReportError::TooMany) => {
+            return Err((
+                StatusCode::TOO_MANY_REQUESTS,
+                "You have sent as many reports as you can today".to_string(),
+            ))
+        }
+        Err(ReportError::Db(e)) => {
+            error!("[report] could not save a report: {e}");
+            return Err((
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Could not save the report; try again".to_string(),
+            ));
+        }
+    };
+    info!(
+        "[report] game {}: a player reported the opponent",
+        req.game_id
+    );
+    let games = player_reports::games_to_check(&pool, &reported)
+        .await
+        .unwrap_or_else(|e| {
+            error!("[report] could not list the reported player's games: {e}");
+            Vec::new()
+        });
+    tokio::spawn(async move {
+        for game in games {
+            let Ok(game_id) = game.id.parse::<u64>() else {
+                continue;
+            };
+            enqueue_game_analysis(
+                &state,
+                FinalizedGame {
+                    game_id,
+                    white: game.player_white,
+                    black: game.player_black,
+                    winner: game.winner,
+                    wager_lamports: (game.stake_amount.max(0.0) * 1e9) as u64,
+                    tournament_id: None,
+                    base_time_seconds: 0,
+                    increment_seconds: 0,
+                    full_check: true,
+                },
+            )
+            .await;
+        }
+    });
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn recover_game(
@@ -536,6 +614,42 @@ pub async fn activate_session(
         )
     })?;
 
+    // A new wallet may play for up to 1 SOL per game until it has 20 checked games.
+    // Without the session key's signature the setup transaction cannot land.
+    let wager = setup_wager(&state, &peek_tx, req.game_id).await?;
+    match crate::signing::fair_play::may_wager(
+        &state.store.pool(),
+        &activating_wallet.to_string(),
+        wager,
+    )
+    .await
+    {
+        Ok(true) => {}
+        Ok(false) => {
+            info!(
+                "[VPS] game {}: {activating_wallet} may not play for {wager} lamports yet",
+                req.game_id
+            );
+            return Err((
+                StatusCode::FORBIDDEN,
+                format!(
+                    "new_wallet_limit: a wallet may play for up to 1 SOL per game until it has {} checked games",
+                    crate::signing::fair_play::KNOWN_WALLET_CHECKED_GAMES
+                ),
+            ));
+        }
+        Err(e) => {
+            error!(
+                "[VPS] game {}: could not read wager history: {e}",
+                req.game_id
+            );
+            return Err((
+                StatusCode::SERVICE_UNAVAILABLE,
+                "could not read this wallet's game history; try again".to_string(),
+            ));
+        }
+    }
+
     if state
         .store
         .wallet_activated(req.game_id, &activating_wallet)
@@ -609,6 +723,67 @@ pub async fn activate_session(
         sig: sig.to_string(),
         ..Default::default()
     }))
+}
+
+/// The stake per player of the game a setup transaction creates (from the create
+/// instruction) or joins (from the game account on chain).
+async fn setup_wager(
+    state: &AppState,
+    tx: &solana_sdk::transaction::Transaction,
+    game_id: u64,
+) -> Result<u64, (StatusCode, String)> {
+    let creates = [
+        solana::instructions::anchor_discriminator("create_game"),
+        solana::instructions::anchor_discriminator("global_create_game"),
+    ];
+    for ix in &tx.message.instructions {
+        if tx
+            .message
+            .account_keys
+            .get(usize::from(ix.program_id_index))
+            != Some(&state.program_id)
+        {
+            continue;
+        }
+        let (Some(name), Some(wager)) = (ix.data.get(..8), ix.data.get(16..24)) else {
+            continue;
+        };
+        if creates.iter().any(|d| d.as_slice() == name) {
+            let bytes: [u8; 8] = wager.try_into().map_err(|_| {
+                (
+                    StatusCode::BAD_REQUEST,
+                    "bad create instruction".to_string(),
+                )
+            })?;
+            return Ok(u64::from_le_bytes(bytes));
+        }
+    }
+    let game_pda = Pubkey::find_program_address(
+        &[solana::GAME_SEED, &game_id.to_le_bytes()],
+        &state.program_id,
+    )
+    .0;
+    let rpc_url = state.config.solana_rpc_url.clone();
+    let data = tokio::task::spawn_blocking(move || {
+        solana::make_rpc(&rpc_url)
+            .map_err(|e| e.to_string())?
+            .get_account_data(&game_pda)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            solana::redact_urls_in(&format!("could not read game {game_id}: {e}")),
+        )
+    })?;
+    solana::game_account::parse(&data)
+        .map(|game| game.wager_amount)
+        .ok_or((
+            StatusCode::BAD_GATEWAY,
+            format!("could not decode game {game_id}"),
+        ))
 }
 
 pub async fn abandon_session(
@@ -1663,6 +1838,7 @@ pub async fn finalize_game(
         &snap.black,
         None,
         &snap.fee_payer,
+        None,
     );
     let sig = tokio::task::spawn_blocking(move || {
         solana::sign_and_submit(&solana::make_rpc(&rpc_url)?, &session_kp, &[ix])

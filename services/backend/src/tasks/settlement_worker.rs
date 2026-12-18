@@ -23,9 +23,10 @@ const STALE_UNDELEGATED_SECS: i64 = 5 * 60;
 // GameStatus / GameResult borsh tags now live with the shared decoder, so the
 // worker and every other reader agree on them by construction.
 use crate::signing::solana::game_account::{
-    GameAccount as GameSnapshot, RESULT_NONE, STATUS_ACTIVE, STATUS_CANCELLED, STATUS_EXPIRED,
-    STATUS_FINISHED, STATUS_SETTLED,
+    GameAccount as GameSnapshot, RESULT_NONE, STATUS_ACTIVE, STATUS_CANCELLED, STATUS_DISPUTED,
+    STATUS_EXPIRED, STATUS_FINISHED, STATUS_SETTLED,
 };
+use crate::signing::wager_hold::{self, WagerStep};
 
 fn parse_game_account(data: &[u8]) -> Option<GameSnapshot> {
     crate::signing::solana::game_account::parse(data)
@@ -431,9 +432,24 @@ async fn run_games(
                                 || snap.result_tag != RESULT_NONE) =>
                     {
                         settle_ready.insert(game_id, snap.clone());
+                        let review = if snap.status == STATUS_FINISHED {
+                            match wager_fair_play(state, game_id, &snap, &program_id, now).await {
+                                Some(review) => review,
+                                None => continue,
+                            }
+                        } else {
+                            None
+                        };
                         let _guard =
                             crate::signing::routes::main::er_game_lock(state, game_id).await;
-                        match finalize_on_chain(state, game_id, state.feepayer.next(), &snap).await
+                        match finalize_on_chain(
+                            state,
+                            game_id,
+                            state.feepayer.next(),
+                            &snap,
+                            review.as_ref(),
+                        )
+                        .await
                         {
                             Ok(()) => {
                                 settle_ready.remove(&game_id);
@@ -444,6 +460,9 @@ async fn run_games(
                     }
                     _ if snap.is_delegated || account.owner != program_id => {
                         delegated.push((i, snap))
+                    }
+                    STATUS_DISPUTED => {
+                        end_undecided_hold(state, game_id, &snap, &program_id, now).await
                     }
                     STATUS_ACTIVE if !snap.is_delegated && snap.wager_amount > 0 => {
                         let stale_for = now.saturating_sub(snap.updated_at);
@@ -923,7 +942,7 @@ pub async fn recover_game(
     if matches!(game.status, STATUS_CANCELLED | STATUS_FINISHED) && game.black != Pubkey::default()
     {
         let _guard = crate::signing::routes::main::er_game_lock(state, game_id).await;
-        finalize_on_chain(state, game_id, state.feepayer.next(), &game).await?;
+        finalize_on_chain(state, game_id, state.feepayer.next(), &game, None).await?;
         return Ok("Settlement confirmed on the base layer.".into());
     }
     Err("No terminal settlement is available for this game yet".into())
@@ -1117,6 +1136,183 @@ async fn auto_recover_stuck_delegation(
     }
 }
 
+/// Fair play for a finished game before it is settled (see `signing::wager_hold`).
+/// `Some(review)` settles now, co-signed by the review key when it is `Some`; `None`
+/// leaves the game for a later tick: the wait runs, or the game was just held.
+async fn wager_fair_play(
+    state: &Arc<AppState>,
+    game_id: u64,
+    snap: &GameSnapshot,
+    program_id: &Pubkey,
+    now: i64,
+) -> Option<Option<solana_sdk::signature::Keypair>> {
+    if snap.wager_amount == 0 {
+        return Some(None);
+    }
+    let rpc_url = state.config.solana_rpc_url.clone();
+    let program = *program_id;
+    let Some(wait) =
+        tokio::task::spawn_blocking(move || wager_hold::wager_wait(&rpc_url, &program))
+            .await
+            .ok()
+            .flatten()
+    else {
+        warn!("[settlement] game {game_id}: program settings unreadable; settling later");
+        return None;
+    };
+    if !wait.waits(snap.wager_amount) {
+        return Some(None);
+    }
+    let pool = state.store.pool();
+    let check = crate::signing::fair_play::game_checks(&pool, &[game_id])
+        .await
+        .ok()
+        .and_then(|checks| checks.into_iter().next())
+        .map(|(_, check)| check)
+        .unwrap_or(crate::signing::fair_play::GameCheck::Pending);
+    if matches!(check, crate::signing::fair_play::GameCheck::Pending) {
+        // The analysis has to finish before the money moves, so it starts now.
+        enqueue_game_analysis(state, finalized_game(game_id, snap)).await;
+    }
+    let decided = wager_hold::decided(&pool, game_id).await.unwrap_or(false);
+    let review = wager_hold::review_keypair().filter(|key| wait.review == Some(key.pubkey()));
+    let step = wager_hold::wager_step(
+        &wait,
+        snap.wager_amount,
+        snap.updated_at,
+        now,
+        &check,
+        decided,
+        review.is_some(),
+    );
+    match step {
+        WagerStep::Pay => Some(None),
+        WagerStep::PayChecked => Some(review),
+        WagerStep::Wait => None,
+        WagerStep::Hold => {
+            if let Some(review) = review {
+                hold_on_chain(state, game_id, snap, program_id, &review, &check).await;
+            }
+            None
+        }
+    }
+}
+
+fn finalized_game(game_id: u64, snap: &GameSnapshot) -> FinalizedGame {
+    FinalizedGame {
+        game_id,
+        white: snap.white.to_string(),
+        black: snap.black.to_string(),
+        winner: snap.winner.map(|w| w.to_string()),
+        wager_lamports: snap.wager_amount,
+        tournament_id: snap.tournament_id,
+        base_time_seconds: u32::try_from(snap.base_time_seconds).unwrap_or(u32::MAX),
+        increment_seconds: u32::from(snap.increment_seconds),
+        full_check: false,
+    }
+}
+
+/// Freezes a finished wager the analysis sent for review or flagged, so a person decides.
+async fn hold_on_chain(
+    state: &Arc<AppState>,
+    game_id: u64,
+    snap: &GameSnapshot,
+    program_id: &Pubkey,
+    review: &solana_sdk::signature::Keypair,
+    check: &crate::signing::fair_play::GameCheck,
+) {
+    use sha2::{Digest, Sha256};
+    let reason = match check {
+        crate::signing::fair_play::GameCheck::Flag { .. } => "flagged",
+        _ => "review",
+    };
+    let evidence: [u8; 32] = Sha256::digest(format!("{game_id}:{check:?}")).into();
+    let ix = solana::hold_game_ix(program_id, game_id, &review.pubkey(), evidence);
+    let rpc_url = state.config.solana_rpc_url.clone();
+    let review_bytes = review.to_bytes();
+    let sent = tokio::task::spawn_blocking(move || {
+        let kp = solana_sdk::signature::Keypair::try_from(review_bytes.as_slice())
+            .map_err(|e| e.to_string())?;
+        let rpc = solana::make_rpc(&rpc_url).map_err(|e| e.to_string())?;
+        solana::sign_and_submit(&rpc, &kp, &[ix]).map_err(|e| e.to_string())
+    })
+    .await;
+    match sent {
+        Ok(Ok(sig)) => {
+            warn!(
+                "[settlement] game {game_id}: held for a fair play decision ({reason}), sig {sig}"
+            );
+            let winner = snap.winner.map(|w| w.to_string());
+            let (white, black, sig) = (
+                snap.white.to_string(),
+                snap.black.to_string(),
+                sig.to_string(),
+            );
+            let hold = wager_hold::NewHold {
+                game_id,
+                white: &white,
+                black: &black,
+                winner: winner.as_deref(),
+                wager_lamports: snap.wager_amount,
+                reason,
+                sig: &sig,
+            };
+            if let Err(e) = wager_hold::record_hold(&state.store.pool(), hold).await {
+                error!("[settlement] game {game_id}: hold landed but was not recorded: {e}");
+            }
+        }
+        Ok(Err(e)) => error!("[settlement] game {game_id}: hold failed: {e}"),
+        Err(e) => error!("[settlement] game {game_id}: hold task failed: {e}"),
+    }
+}
+
+/// A hold or dispute nobody decided in time pays its original result: once the record
+/// has expired, anyone may end it, and the game settles on a later tick.
+async fn end_undecided_hold(
+    state: &Arc<AppState>,
+    game_id: u64,
+    snap: &GameSnapshot,
+    program_id: &Pubkey,
+    now: i64,
+) {
+    let rpc_url = state.config.solana_rpc_url.clone();
+    let record = solana::dispute_pda(program_id, game_id);
+    let payer = state.feepayer.next();
+    let ix = solana::claim_stale_dispute_ix(
+        program_id,
+        game_id,
+        &snap.white,
+        &snap.black,
+        &payer.pubkey(),
+    );
+    let payer_bytes = payer.to_bytes();
+    let outcome = tokio::task::spawn_blocking(move || {
+        let rpc = solana::make_rpc(&rpc_url).map_err(|e| e.to_string())?;
+        let account = rpc.get_account(&record).map_err(|e| e.to_string())?;
+        let Some((status, expires_at)) = wager_hold::parse_dispute_record(&account.data) else {
+            return Err("unreadable dispute record".to_string());
+        };
+        // 0 is Pending; anything else is already decided or ended.
+        if status != 0 || now <= expires_at {
+            return Ok(None);
+        }
+        let kp = solana_sdk::signature::Keypair::try_from(payer_bytes.as_slice())
+            .map_err(|e| e.to_string())?;
+        solana::sign_and_submit(&rpc, &kp, &[ix])
+            .map(Some)
+            .map_err(|e| e.to_string())
+    })
+    .await;
+    match outcome {
+        Ok(Ok(Some(sig))) => warn!(
+            "[settlement] game {game_id}: nobody decided its hold in time; the original result stands, sig {sig}"
+        ),
+        Ok(Ok(None)) => {}
+        Ok(Err(e)) => warn!("[settlement] game {game_id}: hold check failed: {e}"),
+        Err(e) => warn!("[settlement] game {game_id}: hold check task failed: {e}"),
+    }
+}
+
 /// Submits `finalize_game` and runs the off-chain bookkeeping once the Game PDA
 /// is settled. A confirmation timeout is not treated as a failure: when the PDA
 /// is gone afterwards the game was settled (by this transaction or by any other
@@ -1126,10 +1322,12 @@ async fn finalize_on_chain(
     game_id: u64,
     session_kp: &solana_sdk::signature::Keypair,
     snap: &GameSnapshot,
+    review: Option<&solana_sdk::signature::Keypair>,
 ) -> Result<(), String> {
     let program_id =
         Pubkey::from_str(&state.config.program_id).map_err(|e| format!("bad program_id: {e}"))?;
     // Pass recorded game.fee_payer for rent reimbursement; session_kp still signs the transaction.
+    let review_key = review.map(|kp| kp.pubkey());
     let ix = solana::finalize_game_ix(
         &program_id,
         game_id,
@@ -1137,7 +1335,9 @@ async fn finalize_on_chain(
         &snap.black,
         None,
         &snap.fee_payer,
+        review_key.as_ref(),
     );
+    let review_bytes = review.map(|kp| kp.to_bytes());
 
     let rpc_url = solana::rpc_url_for(&state.config, solana::RoutedInstr::FinalizeGame);
     let kp_bytes = session_kp.to_bytes();
@@ -1148,8 +1348,13 @@ async fn finalize_on_chain(
     let (signature, result, settled_anyway) = tokio::task::spawn_blocking(move || {
         let kp = solana_sdk::signature::Keypair::try_from(kp_bytes.as_slice())
             .map_err(|e| format!("bad keypair: {e}"))?;
+        let review = review_bytes
+            .map(|bytes| solana_sdk::signature::Keypair::try_from(bytes.as_slice()))
+            .transpose()
+            .map_err(|e| format!("bad review keypair: {e}"))?;
         let rpc = solana::make_rpc(&rpc_url).map_err(|error| error.to_string())?;
-        let (signature, result) = solana::sign_and_submit_tracked(&rpc, &kp, &[ix]);
+        let extra: Vec<&solana_sdk::signature::Keypair> = review.iter().collect();
+        let (signature, result) = solana::sign_and_submit_tracked_with(&rpc, &kp, &extra, &[ix]);
         let result = result.map_err(|e| format!("finalize: {e}"));
         // Only a confirmed-missing account proves settlement; an RPC error does not.
         let settled_anyway = result.is_err()
@@ -1281,6 +1486,7 @@ pub async fn record_settled_game(
             tournament_id: snap.tournament_id,
             base_time_seconds: snap.base_time_seconds.min(u32::MAX as u64) as u32,
             increment_seconds: snap.increment_seconds as u32,
+            full_check: false,
         },
     )
     .await;

@@ -211,6 +211,29 @@ pub fn sign_and_submit_tracked(
     (signature, result)
 }
 
+/// [`sign_and_submit_tracked`] with more signers than the payer.
+pub fn sign_and_submit_tracked_with(
+    rpc: &RpcClient,
+    payer: &Keypair,
+    extra: &[&Keypair],
+    instructions: &[Instruction],
+) -> (Option<Signature>, Result<Signature>) {
+    let blockhash = match rpc.get_latest_blockhash() {
+        Ok(blockhash) => blockhash,
+        Err(e) => return (None, Err(anyhow!(e))),
+    };
+    let msg = Message::new(instructions, Some(&payer.pubkey()));
+    let mut signers: Vec<&Keypair> = vec![payer];
+    signers.extend_from_slice(extra);
+    let mut tx = Transaction::new_unsigned(msg);
+    if let Err(e) = tx.try_sign(&signers, blockhash) {
+        return (None, Err(anyhow!(e)));
+    }
+    let signature = tx.signatures.first().copied();
+    let result = send_and_poll(rpc, &tx, Duration::from_secs(30), "sign_and_submit");
+    (signature, result)
+}
+
 /// Whether `signature` executed successfully at `confirmed` commitment.
 /// `None` means the status is unknown (not found yet, or the RPC failed).
 pub fn signature_landed(rpc: &RpcClient, signature: &Signature) -> Option<bool> {

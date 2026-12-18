@@ -2591,6 +2591,102 @@ async fn keep_prize_hold(
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
+#[derive(Deserialize)]
+struct RemoveFromPrizesReq {
+    wallet: String,
+    /// Why, in the admin's words; stored in the audit log, never on chain.
+    #[serde(default)]
+    note: Option<String>,
+    /// `ADMIN_TOKEN`, the second factor for actions that move money.
+    #[serde(default)]
+    admin_token: String,
+}
+
+/// Removes a player from the event's prizes for fair play reasons, before the event is
+/// finished on chain. Signed by the review key; the program closes up the places, so the
+/// next players move up and the prize money still goes to players.
+async fn remove_from_prizes(
+    Path(id): Path<u64>,
+    State(state): State<AppState>,
+    Json(req): Json<RemoveFromPrizesReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let fail = |status: StatusCode, error: &str| {
+        (
+            status,
+            Json(serde_json::json!({ "ok": false, "error": error })),
+        )
+    };
+    if !crate::signing::routes::dispute::admin_token_ok(&state, &req.admin_token) {
+        return Err(fail(StatusCode::UNAUTHORIZED, "Wrong admin token"));
+    }
+    let t = state
+        .tournament_store
+        .get(id)
+        .await
+        .ok_or_else(|| fail(StatusCode::NOT_FOUND, "Tournament not found"))?;
+    if !t.players.contains(&req.wallet) {
+        return Err(fail(
+            StatusCode::BAD_REQUEST,
+            "That wallet is not in this event",
+        ));
+    }
+    // The program refuses once the event is finished on chain; this only saves a
+    // transaction when the prizes are already paid.
+    if t.prizes_distributed {
+        return Err(fail(StatusCode::CONFLICT, "The prizes are already paid"));
+    }
+    let wallet = Pubkey::from_str(&req.wallet)
+        .map_err(|_| fail(StatusCode::BAD_REQUEST, "Not a wallet address"))?;
+    let review = crate::signing::wager_hold::review_keypair().ok_or_else(|| {
+        fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The review key is not set on this server",
+        )
+    })?;
+    let ix = crate::signing::solana::remove_from_prizes_ix(
+        &state.program_id,
+        id,
+        &wallet,
+        &review.pubkey(),
+    );
+    let rpc_url = state.config.solana_rpc_url.clone();
+    let sig = tokio::task::spawn_blocking(move || {
+        let rpc = crate::signing::solana::make_rpc(&rpc_url).map_err(|e| e.to_string())?;
+        crate::signing::solana::sign_and_submit(&rpc, &review, &[ix]).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
+    .map_err(|e| {
+        fail(
+            StatusCode::BAD_GATEWAY,
+            &crate::signing::solana::redact_urls_in(&e),
+        )
+    })?;
+    state
+        .tournament_store
+        .update(id, |t| {
+            if !t.fair_play_removed.contains(&req.wallet) {
+                t.fair_play_removed.push(req.wallet.clone());
+            }
+        })
+        .await;
+    crate::signing::routes::admin::record_admin_decision(
+        &state,
+        "prize_removal",
+        &format!("tournament:{id}:{}", req.wallet),
+        req.note.as_deref().unwrap_or(""),
+    )
+    .await;
+    if let Some(tx) = &state.orchestrator_tx {
+        let _ = tx
+            .send(crate::signing::orchestrator::OrchestratorEvent::Reconcile { tournament_id: id })
+            .await;
+    }
+    Ok(Json(
+        serde_json::json!({ "ok": true, "signature": sig.to_string() }),
+    ))
+}
+
 /// Finished events whose prizes are not paid out, with what holds each one.
 async fn held_prize_events(State(state): State<AppState>) -> Json<serde_json::Value> {
     use crate::signing::fair_play;
@@ -2626,6 +2722,7 @@ async fn held_prize_events(State(state): State<AppState>) -> Json<serde_json::Va
             "report_window_ends_at": decision.large.then(|| fair_play::report_window_end(&t, now)),
             "approved": t.prize_release_approved,
             "kept": t.prize_hold_kept,
+            "removed": t.fair_play_removed,
             "release": decision.release,
             "reasons": decision.reasons,
             "games": games,
@@ -2655,6 +2752,7 @@ pub fn admin_tournament_routes() -> Router<AppState> {
         .route("/{id}/set-round-deadline", post(set_round_deadline))
         .route("/{id}/approve-prize-release", post(approve_prize_release))
         .route("/{id}/keep-holding", post(keep_prize_hold))
+        .route("/{id}/remove-from-prizes", post(remove_from_prizes))
         .route("/held", get(held_prize_events))
 }
 

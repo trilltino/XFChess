@@ -15,6 +15,7 @@ pub mod move_auth;
 pub mod node_auth;
 pub mod orchestrator;
 pub mod p2p_relay;
+pub mod player_reports;
 pub mod privy;
 pub mod routes;
 pub mod social;
@@ -23,6 +24,7 @@ pub mod storage;
 pub mod swiss;
 pub mod tournament_gossip;
 pub mod tournament_operations;
+pub mod wager_hold;
 pub mod ws_subscriber;
 
 use crate::signing::auth_ws::handle_auth_websocket;

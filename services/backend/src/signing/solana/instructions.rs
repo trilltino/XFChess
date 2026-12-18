@@ -13,6 +13,189 @@ const TOURNAMENT_ESCROW_SEED: &[u8] = b"t_escrow";
 const TOURNAMENT_PLAYERS_SEED: &[u8] = b"tourney_players";
 pub(crate) const TOURNAMENT_MATCH_SEED: &[u8] = b"t_match";
 const TOURNAMENT_USDC_PRIZE_SEED: &[u8] = b"t_usdc_prize";
+pub(crate) const CONFIG_SEED: &[u8] = b"config";
+const PRIZE_REMOVALS_SEED: &[u8] = b"prize_removals";
+const DISPUTE_SEED: &[u8] = b"dispute";
+
+/// The program's settings account.
+pub fn config_pda(program_id: &Pubkey) -> Pubkey {
+    Pubkey::find_program_address(&[CONFIG_SEED], program_id).0
+}
+
+/// An event's list of players removed from its prizes.
+pub fn prize_removals_pda(program_id: &Pubkey, tournament_id: u64) -> Pubkey {
+    Pubkey::find_program_address(
+        &[PRIZE_REMOVALS_SEED, &tournament_id.to_le_bytes()],
+        program_id,
+    )
+    .0
+}
+
+/// A game's dispute or fair play hold record.
+pub fn dispute_pda(program_id: &Pubkey, game_id: u64) -> Pubkey {
+    Pubkey::find_program_address(&[DISPUTE_SEED, &game_id.to_le_bytes()], program_id).0
+}
+
+fn recovery_identity_meta(program_id: &Pubkey, game_id: u64) -> AccountMeta {
+    AccountMeta::new(
+        Pubkey::find_program_address(&[b"recovery_identity", &game_id.to_le_bytes()], program_id).0,
+        false,
+    )
+}
+
+/// Sets the fair play settings: the review key, the wager wait and the stake below which
+/// a wager does not wait. Every other setting is left as it is. Signed by the settings
+/// authority.
+pub fn update_fair_play_settings_ix(
+    program_id: &Pubkey,
+    authority: &Pubkey,
+    review_authority: &Pubkey,
+    wait_secs: i64,
+    min_lamports: u64,
+) -> Instruction {
+    let mut data = anchor_discriminator("update_config").to_vec();
+    // `UpdateConfigArgs`: fourteen settings left unchanged (None), then the three new ones.
+    data.extend_from_slice(&[0u8; 14]);
+    data.push(1);
+    data.extend_from_slice(review_authority.as_ref());
+    data.push(1);
+    data.extend_from_slice(&wait_secs.to_le_bytes());
+    data.push(1);
+    data.extend_from_slice(&min_lamports.to_le_bytes());
+    Instruction {
+        program_id: *program_id,
+        accounts: vec![
+            AccountMeta::new(config_pda(program_id), false),
+            AccountMeta::new_readonly(*authority, true),
+        ],
+        data,
+    }
+}
+
+/// Holds a finished wager during its fair play wait. Signed, and the record's rent paid,
+/// by the review key.
+pub fn hold_game_ix(
+    program_id: &Pubkey,
+    game_id: u64,
+    review_authority: &Pubkey,
+    evidence_hash: [u8; 32],
+) -> Instruction {
+    let game_pda = Pubkey::find_program_address(&[GAME_SEED, &game_id.to_le_bytes()], program_id).0;
+    let mut data = anchor_discriminator("hold_game").to_vec();
+    data.extend_from_slice(&game_id.to_le_bytes());
+    data.extend_from_slice(&evidence_hash);
+    Instruction {
+        program_id: *program_id,
+        accounts: vec![
+            AccountMeta::new(game_pda, false),
+            AccountMeta::new(dispute_pda(program_id, game_id), false),
+            AccountMeta::new_readonly(config_pda(program_id), false),
+            AccountMeta::new(*review_authority, true),
+            AccountMeta::new_readonly(solana_system_interface::program::id(), false),
+        ],
+        data,
+    }
+}
+
+/// Decides a held or disputed game. `winner` None is a draw. Signed by the review key or
+/// the dispute key.
+pub fn resolve_dispute_ix(
+    program_id: &Pubkey,
+    game_id: u64,
+    white: &Pubkey,
+    black: &Pubkey,
+    resolver: &Pubkey,
+    resolution: &str,
+    winner: Option<&Pubkey>,
+) -> Instruction {
+    let game_pda = Pubkey::find_program_address(&[GAME_SEED, &game_id.to_le_bytes()], program_id).0;
+    let escrow_pda =
+        Pubkey::find_program_address(&[WAGER_ESCROW_SEED, &game_id.to_le_bytes()], program_id).0;
+    let treasury_vault = Pubkey::find_program_address(&[b"treasury_vault"], program_id).0;
+    let mut data = anchor_discriminator("resolve_dispute").to_vec();
+    data.extend_from_slice(&game_id.to_le_bytes());
+    data.extend_from_slice(&(resolution.len() as u32).to_le_bytes());
+    data.extend_from_slice(resolution.as_bytes());
+    match winner {
+        Some(key) => {
+            data.push(1);
+            data.extend_from_slice(key.as_ref());
+        }
+        None => data.push(0),
+    }
+    Instruction {
+        program_id: *program_id,
+        accounts: vec![
+            AccountMeta::new(game_pda, false),
+            AccountMeta::new(dispute_pda(program_id, game_id), false),
+            AccountMeta::new(escrow_pda, false),
+            AccountMeta::new_readonly(*resolver, true),
+            AccountMeta::new(*white, false),
+            AccountMeta::new(*black, false),
+            AccountMeta::new(treasury_vault, false),
+            AccountMeta::new_readonly(solana_system_interface::program::id(), false),
+            AccountMeta::new_readonly(config_pda(program_id), false),
+            recovery_identity_meta(program_id, game_id),
+        ],
+        data,
+    }
+}
+
+/// Ends a hold or dispute nobody decided in time. Anyone may sign.
+pub fn claim_stale_dispute_ix(
+    program_id: &Pubkey,
+    game_id: u64,
+    white: &Pubkey,
+    black: &Pubkey,
+    caller: &Pubkey,
+) -> Instruction {
+    let game_pda = Pubkey::find_program_address(&[GAME_SEED, &game_id.to_le_bytes()], program_id).0;
+    let escrow_pda =
+        Pubkey::find_program_address(&[WAGER_ESCROW_SEED, &game_id.to_le_bytes()], program_id).0;
+    let mut data = anchor_discriminator("claim_stale_dispute").to_vec();
+    data.extend_from_slice(&game_id.to_le_bytes());
+    Instruction {
+        program_id: *program_id,
+        accounts: vec![
+            AccountMeta::new(game_pda, false),
+            AccountMeta::new(dispute_pda(program_id, game_id), false),
+            AccountMeta::new(escrow_pda, false),
+            AccountMeta::new_readonly(*caller, true),
+            AccountMeta::new(*white, false),
+            AccountMeta::new(*black, false),
+            AccountMeta::new_readonly(solana_system_interface::program::id(), false),
+            recovery_identity_meta(program_id, game_id),
+        ],
+        data,
+    }
+}
+
+/// Removes a player from an event's prizes before it is finished. Signed, and the
+/// record's rent paid, by the review key.
+pub fn remove_from_prizes_ix(
+    program_id: &Pubkey,
+    tournament_id: u64,
+    player: &Pubkey,
+    review_authority: &Pubkey,
+) -> Instruction {
+    let tournament_pda =
+        Pubkey::find_program_address(&[TOURNAMENT_SEED, &tournament_id.to_le_bytes()], program_id)
+            .0;
+    let mut data = anchor_discriminator("remove_from_prizes").to_vec();
+    data.extend_from_slice(&tournament_id.to_le_bytes());
+    data.extend_from_slice(player.as_ref());
+    Instruction {
+        program_id: *program_id,
+        accounts: vec![
+            AccountMeta::new_readonly(tournament_pda, false),
+            AccountMeta::new(prize_removals_pda(program_id, tournament_id), false),
+            AccountMeta::new_readonly(config_pda(program_id), false),
+            AccountMeta::new(*review_authority, true),
+            AccountMeta::new_readonly(solana_system_interface::program::id(), false),
+        ],
+        data,
+    }
+}
 
 pub struct MoveInput {
     pub game_id: u64,
@@ -479,6 +662,7 @@ pub fn finalize_game_ix(
     black: &Pubkey,
     _winner: Option<&str>,
     fee_payer: &Pubkey,
+    review_authority: Option<&Pubkey>,
 ) -> Instruction {
     let game_pda = Pubkey::find_program_address(&[GAME_SEED, &game_id.to_le_bytes()], program_id).0;
     let white_profile = Pubkey::find_program_address(&[PROFILE_SEED, white.as_ref()], program_id).0;
@@ -502,14 +686,13 @@ pub fn finalize_game_ix(
             AccountMeta::new(treasury_vault, false),
             AccountMeta::new(*fee_payer, false),
             AccountMeta::new_readonly(solana_system_interface::program::id(), false),
-            AccountMeta::new(
-                Pubkey::find_program_address(
-                    &[b"recovery_identity", &game_id.to_le_bytes()],
-                    program_id,
-                )
-                .0,
-                false,
-            ),
+            AccountMeta::new_readonly(config_pda(program_id), false),
+            // Anchor reads the program's own address as "no review key".
+            match review_authority {
+                Some(key) => AccountMeta::new_readonly(*key, true),
+                None => AccountMeta::new_readonly(*program_id, false),
+            },
+            recovery_identity_meta(program_id, game_id),
         ],
         data,
     }
@@ -1209,6 +1392,10 @@ pub fn complete_swiss_tournament_ix(
             .map(|meta| AccountMeta::new_readonly(meta.pubkey, false)),
     );
     accounts.push(AccountMeta::new_readonly(*authority, true));
+    accounts.push(AccountMeta::new_readonly(
+        prize_removals_pda(program_id, tournament_id),
+        false,
+    ));
     Instruction {
         program_id: *program_id,
         accounts,
@@ -1449,11 +1636,13 @@ pub fn record_result_ix(
 
     Instruction {
         program_id: *program_id,
-        // Account order must match `RecordMatchResult`: tournament, match, authority.
+        // Account order must match `RecordMatchResult`: tournament, match, authority,
+        // then the event's prize removals.
         accounts: vec![
             AccountMeta::new(tournament_pda, false),
             AccountMeta::new(match_pda, false),
             AccountMeta::new(*authority, true),
+            AccountMeta::new_readonly(prize_removals_pda(program_id, tournament_id), false),
         ],
         data,
     }
@@ -1815,7 +2004,10 @@ mod swiss_instruction_layout_tests {
         assert_eq!(&complete.data[16..20], &2u32.to_le_bytes());
         assert_eq!(&complete.data[20..52], places[0].as_ref());
         assert_eq!(complete.data.len(), 20 + 64);
-        assert_eq!(complete.accounts.len(), 6);
+        assert_eq!(complete.accounts.len(), 7);
         assert!(complete.accounts[5].is_signer && complete.accounts[5].pubkey == authority);
+        // Players removed from the prizes, read only.
+        assert_eq!(complete.accounts[6].pubkey, prize_removals_pda(&program_id, 5));
+        assert!(!complete.accounts[6].is_signer && !complete.accounts[6].is_writable);
     }
 }

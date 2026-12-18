@@ -94,3 +94,35 @@ CREATE TABLE IF NOT EXISTS account_linkage (
 
 CREATE INDEX IF NOT EXISTS idx_linkage_funder ON account_linkage (funder);
 CREATE INDEX IF NOT EXISTS idx_linkage_device ON account_linkage (device_hash);
+
+-- Wagers held on chain for a person's decision (signing/wager_hold.rs). One row per
+-- held game; the decision is the admin's and is final.
+CREATE TABLE IF NOT EXISTS wager_holds (
+    game_id         TEXT    PRIMARY KEY,
+    white           TEXT    NOT NULL,
+    black           TEXT    NOT NULL,
+    winner          TEXT,
+    wager_lamports  INTEGER NOT NULL,
+    reason          TEXT    NOT NULL,
+    held_at         INTEGER NOT NULL,
+    hold_sig        TEXT,
+    decision        TEXT,
+    decision_note   TEXT,
+    decided_at      INTEGER,
+    decision_sig    TEXT
+);
+
+-- Player reports (signing/player_reports.rs): one per reporter and game. A report
+-- queues the reported player's recent games for a full check; it decides nothing.
+CREATE TABLE IF NOT EXISTS player_reports (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    reporter    TEXT    NOT NULL,
+    reported    TEXT    NOT NULL,
+    game_id     TEXT    NOT NULL,
+    reason      TEXT    NOT NULL DEFAULT '',
+    created_at  INTEGER NOT NULL DEFAULT (strftime('%s','now')),
+    UNIQUE(reporter, game_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_player_reports_reported ON player_reports (reported, created_at);
+CREATE INDEX IF NOT EXISTS idx_player_reports_reporter ON player_reports (reporter, created_at);

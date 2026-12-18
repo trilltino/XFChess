@@ -169,6 +169,13 @@
     "prerequisites": "hits a live RPC endpoint (Triton in prod/staging) — opt in with --ignored"
   },
   {
+    "id": "services/backend/tests/fair_play_live.rs::wager_fair_play_rules_hold_on_devnet",
+    "reason": "live devnet: needs ~0.2 SOL and the review and settings keys; pass --ignored",
+    "owner": "backend maintainers",
+    "disposition": "nightly-live",
+    "prerequisites": "live devnet: needs ~0.2 SOL and the review and settings keys; pass --ignored"
+  },
+  {
     "id": "services/backend/tests/tournament_live.rs::bracket_swiss_and_cancelled_tournaments_run_to_the_payout",
     "reason": "live devnet: needs ~1 SOL and the tournament authority key; see the module doc",
     "owner": "backend maintainers",

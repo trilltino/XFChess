@@ -269,3 +269,10 @@ Runtime Axum inventory, including mounted aliases and explicit methods. `ANY` de
 | PUT | `/game/{game_id}/chat` | gap | gap |
 | PUT | `/game/{game_id}/moves` | gap | gap |
 | PUT | `/presence` | gap | gap |
+| GET | `/admin/tournament/held` | `services/backend/tests/tournament_live.rs::bracket_swiss_and_cancelled_tournaments_run_to_the_payout` | `services/backend/tests/route_auth.rs::admin_routes_require_an_admin_session` |
+| POST | `/admin/tournament/{id}/keep-holding` | `services/backend/tests/tournament_live.rs::bracket_swiss_and_cancelled_tournaments_run_to_the_payout` | `services/backend/tests/route_auth.rs::admin_routes_require_an_admin_session` |
+| POST | `/admin/tournament/{id}/remove-from-prizes` | gap | `services/backend/tests/swiss_tournament_e2e.rs::removing_a_player_from_the_prizes_needs_the_admin_token` |
+| GET | `/admin/dispute/wagers/held` | `services/backend/tests/swiss_tournament_e2e.rs::held_wagers_are_listed_and_deciding_needs_the_admin_token` | `services/backend/tests/route_auth.rs::admin_routes_require_an_admin_session` |
+| POST | `/admin/dispute/wagers/{game_id}/decide` | gap | `services/backend/tests/swiss_tournament_e2e.rs::held_wagers_are_listed_and_deciding_needs_the_admin_token` |
+| GET | `/admin/anti-cheat/player-reports` | `services/backend/tests/swiss_tournament_e2e.rs::a_player_reports_the_opponent_and_the_admin_sees_it` | `services/backend/tests/route_auth.rs::admin_routes_require_an_admin_session` |
+| POST | `/fair-play/report` | `services/backend/tests/swiss_tournament_e2e.rs::a_player_reports_the_opponent_and_the_admin_sees_it` | `services/backend/tests/swiss_tournament_e2e.rs::a_player_reports_the_opponent_and_the_admin_sees_it` |

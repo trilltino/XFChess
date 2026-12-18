@@ -356,6 +356,7 @@ pub fn admin_routes() -> Router<AppState> {
         .route("/admin/feepayer-balance", get(get_feepayer_balance))
         .route("/admin/wallet-balances", get(get_wallet_balances))
         .route("/admin/anti-cheat/reports", get(anti_cheat_reports))
+        .route("/admin/anti-cheat/player-reports", get(player_reports))
         .route("/admin/anti-cheat/game/{game_id}/eval", get(get_game_eval))
         .route(
             "/admin/anti-cheat/player/{pubkey}",
@@ -418,6 +419,16 @@ pub fn admin_routes() -> Router<AppState> {
         .route("/admin/moderation/ip-ban", post(ip_ban))
         .route("/admin/moderation/ip-bans", get(list_ip_bans))
         .route("/admin/disputes/{game_id}/assign", post(assign_dispute))
+}
+
+/// Reports players filed against their opponents, newest first.
+async fn player_reports(
+    State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    let reports = crate::signing::player_reports::recent(&state.store.pool(), 200)
+        .await
+        .map_err(reporting::query_error)?;
+    Ok(Json(json!({ "reports": reports })))
 }
 
 async fn anti_cheat_reports(
