@@ -3,7 +3,7 @@ use cu_benchmark::chain::{
     flows::{run_1v1_game_flow, run_global_session_1v1_game_flow},
     wallets::{fund_children, generate_child_keypairs, reclaim_surplus},
 };
-use cu_benchmark::cost::measurements::MeasurementLog;
+use cu_benchmark::cost::{measurements::MeasurementLog, report::WorkloadScope};
 use solana_sdk::pubkey::Pubkey;
 
 use super::{write_report, Cli};
@@ -42,6 +42,7 @@ pub(super) async fn run_1v1_test(
         &mut logger,
         &base_rpc,
         "1v1_game",
+        WorkloadScope::GameLifecycle,
         cli.export.as_ref().map(|path| format!("{}_1v1.json", path)),
     )?;
 
@@ -88,6 +89,7 @@ pub(super) async fn run_global_session_test(
         &mut logger,
         &base_rpc,
         "global_session_1v1_game",
+        WorkloadScope::GameLifecycle,
         cli.export
             .as_ref()
             .map(|path| format!("{}_global_session.json", path)),

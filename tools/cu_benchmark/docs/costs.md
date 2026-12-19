@@ -37,6 +37,9 @@ lifecycle budget. Use allocated capacity, not serialized used bytes, for rent.
 
 Outputs distinguish nonrefundable fees, retained storage, deposits/refunds, and
 funding before refunds. Funding is cumulative, not peak simultaneous capital.
+Estimate JSON is tagged `kind: "estimate"` and preserves the effective workload
+under `assumptions`, plus rent and priority-quote provenance. Review those inputs
+alongside every total; live reports do not automatically calibrate the model.
 Money uses integer lamports; only amortized per-game presentation uses decimals.
 Normal ER transaction fees are currently zero. More moves change ER load;
 checkpoint frequency changes per-account commit charges. Include validator
@@ -74,6 +77,8 @@ reimbursement constant is contract accounting, not evidence of provider pricing.
 cargo run -p cu_benchmark -- --init
 cargo run -p cu_benchmark -- --live --mode 1v1 --export measured
 cargo run -p cu_benchmark -- --live --mode swiss --size 16
+cargo run -p cu_benchmark -- --live --mode swiss --size 8 --tournament-workload full-games --export measured
+cargo run -p cu_benchmark -- --live --mode single-elim --size 2 --tournament-workload full-games --export measured
 ```
 
 Live modes sign and send transactions with the keypairs in the keys folder (`XFCHESS_KEYS_DIR`, default `~/.xfchess/keys`).
@@ -83,6 +88,33 @@ failed landed transactions retain their fees. Payer balance deltas include wager
 rent and transfers, so they are not a game-fee total. Wallet provisioning,
 reclamation and unrecorded failures are outside report coverage.
 
-Swiss and elimination flows exercise synthetic result reporting, not full ER
-chess games for every pairing. Use workload variants to price those games too.
+Live JSON has `kind: "live_measurement"`, an explicit `scope.workload`, and
+`scope.fee_basis: "recorded_transactions_only"`. The workload is
+`game_lifecycle`, `synthetic_tournament_results` or
+`tournament_game_lifecycles`, selected by the executed flow. The
+`metadata_coverage` object counts recorded transactions and independently counts
+transactions with fee, CU and payer-balance metadata. Complete fee coverage does
+not establish complete CU or cashflow coverage; each missing category produces
+its own warning. These coverage counts concern recorded signatures only.
+
+Swiss and elimination default to `--tournament-workload synthetic`. That mode
+exercises tournament setup, result reporting and payouts using synthetic match
+results. Its reports explicitly exclude per-pairing gameplay from their scope.
+
+Choose `--tournament-workload full-games` to execute each actual pairing through
+game creation, player sessions, delegation, legal ER moves, result verification,
+undelegation and finalization before recording the tournament result. Each game
+uses four-ply Fool's Mate (`f2f3 e7e5 g2g4 d8h4`); the verified black win determines
+the reported result and advancing player. Byes require no game.
+
+Full-game mode runs these short scripted games sequentially. It exercises each
+match's transaction lifecycle; it does not represent typical human game lengths,
+parallel player capacity, backend/client load or automatic clock-crank recovery.
+Auto-session and recovery accounts remain allocated because the flow has no
+close instruction for them; retain their rent when budgeting. Full-game reports
+still cover only recorded transactions and do not turn payer balance changes
+into a complete tournament cost.
+
+Use workload variants to model longer games, retained storage and unrecorded
+funding, or [system workloads](system.md) for backend gameplay throughput.
 See [RPC probes](rpc.md) for infrastructure measurements.

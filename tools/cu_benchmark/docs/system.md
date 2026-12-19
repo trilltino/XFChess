@@ -33,6 +33,8 @@ ssh -i "$env:USERPROFILE/.ssh/xfchess_vps" -N -L 127.0.0.1:28090:127.0.0.1:8090 
 cargo run -p cu_benchmark --example backend_run -- --scenario tools/cu_benchmark/scenarios/hetzner-triton.json --export vps-run.json
 ```
 
+The example registers both actors and signs their node-authentication tokens automatically; no BENCH_* credentials are needed for this command. Credentials stay in memory and are excluded from exported reports. Node tokens expire after one hour, so this helper is intended for short benchmark runs.
+
 This run holds 100 games open for roughly a minute. It exercises the HTTP casual
 path; long games, anti-cheat analysis and paid settlement need separate variants.
 The current VPS lacks the new RPC/process meters. Provider-reported Triton

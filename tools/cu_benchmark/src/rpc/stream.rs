@@ -80,6 +80,6 @@ pub async fn run(ws_url: &str, max_messages: usize, window_secs: u64) -> anyhow:
     if count == 0 {
         anyhow::bail!("no slot notifications — check the WS endpoint/token");
     }
-    println!("\n   Push streaming works → settlement_worker can go poll → subscribe.");
+    println!("\n   Slot notification delivery verified; game-account subscriptions need separate testing.");
     Ok(())
 }

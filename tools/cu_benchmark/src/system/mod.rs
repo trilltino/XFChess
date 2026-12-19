@@ -1,3 +1,4 @@
+pub mod actors;
 pub mod collectors;
 pub mod pricing;
 pub mod report;

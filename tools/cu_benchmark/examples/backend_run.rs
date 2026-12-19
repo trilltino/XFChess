@@ -1,12 +1,7 @@
-use anyhow::{ensure, Context, Result};
+use anyhow::{ensure, Result};
 use clap::Parser;
-use cu_benchmark::system::{report, runner, scenario::Scenario};
-use serde_json::{json, Value};
-use solana_sdk::signature::{Keypair, Signer};
-use std::{
-    path::PathBuf,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use cu_benchmark::system::{actors::register_casual_actors, report, runner, scenario::Scenario};
+use std::{path::PathBuf, time::Duration};
 
 #[derive(Parser)]
 struct Args {
@@ -29,39 +24,7 @@ async fn main() -> Result<()> {
         .timeout(Duration::from_millis(scenario.timeout_ms))
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
-    let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-    for side in ["white", "black"] {
-        let key = Keypair::new();
-        let wallet = key.pubkey().to_string();
-        let message = format!("xfchess:register:{timestamp}");
-        let response = client.post(format!("{}/api/auth/register", scenario.backend_url.trim_end_matches('/')))
-            .json(&json!({"wallet":wallet,"signature":key.sign_message(message.as_bytes()).to_string(),
-                "timestamp":timestamp,"username":format!("bench_{}", &wallet[..12])}))
-            .send().await.context("registration request failed")?;
-        ensure!(
-            response.status().is_success(),
-            "test actor registration returned {}",
-            response.status()
-        );
-        let body: Value = response
-            .json()
-            .await
-            .context("invalid registration response")?;
-        let token = body
-            .get("token")
-            .and_then(Value::as_str)
-            .context("registration token missing")?;
-        std::env::set_var(format!("BENCH_{}_WALLET", side.to_uppercase()), &wallet);
-        std::env::set_var(format!("BENCH_{}_TOKEN", side.to_uppercase()), token);
-        scenario.variables.insert(
-            format!("{side}_wallet"),
-            json!(format!("${{env:BENCH_{}_WALLET}}", side.to_uppercase())),
-        );
-        scenario.variables.insert(
-            format!("{side}_token"),
-            json!(format!("${{env:BENCH_{}_TOKEN}}", side.to_uppercase())),
-        );
-    }
+    register_casual_actors(&client, &mut scenario).await?;
     let observed = runner::execute(&scenario, false).await?;
     let report = report::build(&scenario, observed)?;
     std::fs::write(&args.export, serde_json::to_vec_pretty(&report)?)?;

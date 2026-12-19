@@ -97,6 +97,6 @@ pub async fn run(
     if total_msgs == 0 {
         anyhow::bail!("no messages received — Geyser may not be enabled on this tier");
     }
-    println!("\n   Push streaming works → settlement_worker can go poll → subscribe.");
+    println!("\n   gRPC connectivity verified; game-account subscriptions need separate testing.");
     Ok(())
 }

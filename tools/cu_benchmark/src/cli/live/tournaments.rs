@@ -5,12 +5,13 @@ use cu_benchmark::chain::{
         fund_children, generate_child_keypairs, load_tournament_authority_keypair, reclaim_surplus,
     },
 };
-use cu_benchmark::cost::measurements::MeasurementLog;
+use cu_benchmark::cost::{measurements::MeasurementLog, report::WorkloadScope};
 use solana_sdk::{pubkey::Pubkey, signature::Signer};
 use std::time::Duration;
 use tokio::time::sleep;
 
 use super::{write_report, Cli};
+use crate::cli::args::TournamentWorkloadMode;
 
 pub(super) async fn run_swiss_test(
     master: &solana_sdk::signature::Keypair,
@@ -20,6 +21,7 @@ pub(super) async fn run_swiss_test(
 ) -> anyhow::Result<()> {
     println!("  SWISS TOURNAMENT TEST ({} players)", size);
 
+    println!("   Tournament workload: {:?}", cli.tournament_workload);
     let base_rpc = base_client();
     let er_rpc = er_client();
     let valid_sizes = [8u16, 16, 32, 64, 128, 256];
@@ -48,6 +50,7 @@ pub(super) async fn run_swiss_test(
         &children,
         size,
         &mut logger,
+        cli.tournament_workload.into(),
     )
     .await?;
 
@@ -55,6 +58,7 @@ pub(super) async fn run_swiss_test(
         &mut logger,
         &base_rpc,
         &format!("swiss_{}_players", size),
+        report_scope(cli.tournament_workload),
         cli.export
             .as_ref()
             .map(|path| format!("{}_swiss_{}.json", path, size)),
@@ -81,7 +85,9 @@ pub(super) async fn run_single_elim_test(
 ) -> anyhow::Result<()> {
     println!("  SINGLE-ELIMINATION TOURNAMENT TEST ({} players)", size);
 
+    println!("   Tournament workload: {:?}", cli.tournament_workload);
     let base_rpc = base_client();
+    let er_rpc = er_client();
     // Bound single-elimination size because match completion requires sequential
     // transactions rather than parallel player-signed rounds.
     let valid_sizes = [2u16, 4, 8, 16];
@@ -104,11 +110,13 @@ pub(super) async fn run_single_elim_test(
     let mut logger = MeasurementLog::new();
     run_single_elimination_tournament_flow(
         &base_rpc,
+        &er_rpc,
         program_id,
         &authority,
         &children,
         size,
         &mut logger,
+        cli.tournament_workload.into(),
     )
     .await?;
 
@@ -116,6 +124,7 @@ pub(super) async fn run_single_elim_test(
         &mut logger,
         &base_rpc,
         &format!("single_elim_{}_players", size),
+        report_scope(cli.tournament_workload),
         cli.export
             .as_ref()
             .map(|path| format!("{}_single_elim_{}.json", path, size)),
@@ -142,10 +151,12 @@ pub(super) async fn run_all_single_elim_sizes(
     let sizes = [2u16, 4, 8, 16];
     println!("  RUNNING ALL SINGLE-ELIMINATION TOURNAMENT SIZES");
 
+    let mut failures = Vec::new();
     for size in sizes {
         match run_single_elim_test(master, program_id, size, cli.clone()).await {
             Ok(_) => println!("      Size {} complete\n", size),
             Err(e) => {
+                failures.push(format!("{size} players: {e}"));
                 eprintln!("      Size {} failed: {}", size, e);
                 println!("      Continuing...\n");
             }
@@ -153,6 +164,11 @@ pub(super) async fn run_all_single_elim_sizes(
         sleep(Duration::from_secs(2)).await;
     }
 
+    anyhow::ensure!(
+        failures.is_empty(),
+        "Tournament benchmarks failed: {}",
+        failures.join("; ")
+    );
     println!("\n   All single-elimination tournament sizes tested!");
     Ok(())
 }
@@ -165,10 +181,12 @@ pub(super) async fn run_all_swiss_sizes(
     let sizes = [8u16, 16, 32, 64, 128];
     println!("  RUNNING ALL SWISS TOURNAMENT SIZES");
 
+    let mut failures = Vec::new();
     for size in sizes {
         match run_swiss_test(master, program_id, size, cli.clone()).await {
             Ok(_) => println!("      Size {} complete\n", size),
             Err(e) => {
+                failures.push(format!("{size} players: {e}"));
                 eprintln!("      Size {} failed: {}", size, e);
                 println!("      Continuing...\n");
             }
@@ -176,6 +194,11 @@ pub(super) async fn run_all_swiss_sizes(
         sleep(Duration::from_secs(2)).await;
     }
 
+    anyhow::ensure!(
+        failures.is_empty(),
+        "Tournament benchmarks failed: {}",
+        failures.join("; ")
+    );
     println!("\n   All Swiss tournament sizes tested!");
     Ok(())
 }
@@ -200,4 +223,11 @@ fn funded_authority(
     }
 
     Ok(authority)
+}
+
+fn report_scope(workload: TournamentWorkloadMode) -> WorkloadScope {
+    match workload {
+        TournamentWorkloadMode::Synthetic => WorkloadScope::SyntheticTournamentResults,
+        TournamentWorkloadMode::FullGames => WorkloadScope::TournamentGameLifecycles,
+    }
 }

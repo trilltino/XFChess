@@ -12,20 +12,29 @@ use crate::chain::{
 use crate::cost::measurements::{ExecutionLayer, MeasurementLog};
 
 use super::common::*;
+use super::tournament_game::{
+    create_tournament_game, play_tournament_game, TournamentGame, TournamentWorkload,
+};
 use swiss_pairing::{
     calculate_standings, generate_pairings, Color, MatchResult, PairingConfig, SwissPlayer,
     SwissRound,
 };
 
+#[allow(clippy::too_many_arguments)]
 pub async fn run_swiss_tournament_flow(
     base_rpc: &RpcClient,
-    _er_rpc: &RpcClient,
+    er_rpc: &RpcClient,
     program_id: Pubkey,
     master: &Keypair,
     players: &[Keypair],
     size: u16,
     logger: &mut MeasurementLog,
+    workload: TournamentWorkload,
 ) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        players.len() == usize::from(size),
+        "expected {size} tournament players"
+    );
     let tournament_id = unique_id()?;
     println!(
         "\n   Setting up Swiss tournament #{} ({} players)",
@@ -258,31 +267,38 @@ pub async fn run_swiss_tournament_flow(
         for p in &paired.pairings {
             let (white, black) = (pk(&p.white)?, pk(&p.black)?);
             let game_id = (tournament_id << 16) | (u64::from(round) << 8) | u64::from(p.board);
-            let session_key = Keypair::new().pubkey();
-
-            let mut create_ixs = vec![ix::create_tournament_game_ix(
-                program_id,
-                master.pubkey(),
+            let game = TournamentGame {
                 tournament_id,
                 size,
                 game_id,
                 white,
                 black,
-                session_key,
-            )?];
-            apply_compute_budget(&mut create_ixs, 250_000, 10_000, 262_144);
-            send_as_master(
-                base_rpc,
-                master,
-                create_ixs,
-                logger,
-                "tournament_game",
-                "create_tournament_game",
-            )
-            .await?;
-            verify_game_seated(base_rpc, program_id, game_id, white, black)?;
+            };
+            let (result, result_tag) = match workload {
+                TournamentWorkload::SyntheticResults => {
+                    create_tournament_game(
+                        base_rpc,
+                        program_id,
+                        master,
+                        game,
+                        Keypair::new().pubkey(),
+                        logger,
+                    )
+                    .await?;
+                    (MatchResult::WhiteWin, ix::SWISS_WHITE_WIN)
+                }
+                TournamentWorkload::FullGames => {
+                    let winner =
+                        play_tournament_game(base_rpc, er_rpc, program_id, master, game, logger)
+                            .await?;
+                    anyhow::ensure!(
+                        winner == black,
+                        "scripted game {game_id} returned an unexpected winner"
+                    );
+                    (MatchResult::BlackWin, ix::SWISS_BLACK_WIN)
+                }
+            };
 
-            // Synthetic result: white wins every board.
             let mut result_ixs = vec![ix::record_swiss_result_ix(
                 program_id,
                 master.pubkey(),
@@ -290,7 +306,7 @@ pub async fn run_swiss_tournament_flow(
                 size,
                 round - 1,
                 p.board - 1,
-                ix::SWISS_WHITE_WIN,
+                result_tag,
                 white,
                 black,
             )?];
@@ -304,7 +320,7 @@ pub async fn run_swiss_tournament_flow(
                 "record_swiss_result",
             )
             .await?;
-            results.push((round, p.board, MatchResult::WhiteWin));
+            results.push((round, p.board, result));
         }
 
         // Byes are board slots after the real boards.
@@ -351,7 +367,7 @@ pub async fn run_swiss_tournament_flow(
         )
         .await?;
 
-        apply_round(&mut field, &paired);
+        apply_round(&mut field, &paired, &results)?;
         played.push(paired);
     }
 
@@ -451,50 +467,42 @@ async fn send_as_master(
     Ok(())
 }
 
-/// The Game exists, is program-owned, seats the pairing and is Active — i.e. a
-/// client could delegate it and start playing.
-fn verify_game_seated(
-    rpc: &RpcClient,
-    program_id: Pubkey,
-    game_id: u64,
-    white: Pubkey,
-    black: Pubkey,
+/// Feed the recorded board results back into pairing scores and color history.
+/// Byes remain a full point without a Game lifecycle.
+fn apply_round(
+    field: &mut [SwissPlayer],
+    round: &SwissRound,
+    results: &[(u8, u16, MatchResult)],
 ) -> anyhow::Result<()> {
-    const GAME_STATUS_ACTIVE: u8 = 2;
-    let game_pda = Pubkey::find_program_address(&[b"game", &game_id.to_le_bytes()], &program_id).0;
-    let account = rpc.get_account(&game_pda)?;
-    anyhow::ensure!(
-        account.owner == program_id,
-        "game {game_id} has the wrong owner"
-    );
-    let d = &account.data;
-    anyhow::ensure!(d.len() > 80, "game {game_id} account too short");
-    anyhow::ensure!(
-        d[16..48] == white.to_bytes() && d[48..80] == black.to_bytes(),
-        "game {game_id} seats the wrong players"
-    );
-    anyhow::ensure!(
-        d[80] == GAME_STATUS_ACTIVE,
-        "game {game_id} status {} is not Active",
-        d[80]
-    );
-    Ok(())
-}
-
-/// Feeds one round's outcome back into the field the way the backend rebuilds
-/// it from stored results: every board is a white win, byes are a full point.
-fn apply_round(field: &mut [SwissPlayer], round: &SwissRound) {
+    let board_results = round
+        .pairings
+        .iter()
+        .map(|pairing| {
+            results
+                .iter()
+                .find(|(r, board, _)| *r == round.round && *board == pairing.board)
+                .map(|(_, _, result)| *result)
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "missing result for round {} board {}",
+                        round.round,
+                        pairing.board
+                    )
+                })
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
     for player in field.iter_mut() {
         if round.byes.contains(&player.id) {
             player.score += 1.0;
             player.bye_rounds.push(round.round);
         }
-        for p in &round.pairings {
+        for (p, result) in round.pairings.iter().zip(&board_results) {
             if p.white == player.id {
-                player.score += 1.0;
+                player.score += result.white_score();
                 player.opponents.push(p.black.clone());
                 player.color_history.push(Color::White);
             } else if p.black == player.id {
+                player.score += result.black_score();
                 player.opponents.push(p.white.clone());
                 player.color_history.push(Color::Black);
             }
@@ -507,5 +515,48 @@ fn apply_round(field: &mut [SwissPlayer], round: &SwissRound) {
             swiss_pairing::FloatStatus::None
         };
         player.float_history.push(float);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn swiss_scores_follow_recorded_black_wins_draws_and_byes() -> anyhow::Result<()> {
+        let mut field: Vec<_> = ["A", "B", "C", "D", "E"]
+            .into_iter()
+            .map(|id| SwissPlayer::new(id.to_string(), 1200))
+            .collect();
+        let round = SwissRound {
+            round: 1,
+            pairings: vec![
+                swiss_pairing::Pairing {
+                    white: "A".into(),
+                    black: "B".into(),
+                    board: 1,
+                },
+                swiss_pairing::Pairing {
+                    white: "C".into(),
+                    black: "D".into(),
+                    board: 2,
+                },
+            ],
+            byes: vec!["E".into()],
+            float_downs: vec![],
+            float_ups: vec![],
+        };
+        let results = [(1, 1, MatchResult::BlackWin), (1, 2, MatchResult::Draw)];
+        apply_round(&mut field, &round, &results)?;
+        assert_eq!(
+            field.iter().map(|p| p.score).collect::<Vec<_>>(),
+            vec![0.0, 1.0, 0.5, 0.5, 1.0]
+        );
+        assert_eq!(field[0].opponents, vec!["B"]);
+        assert_eq!(field[1].color_history, vec![Color::Black]);
+        assert_eq!(field[4].bye_rounds, vec![1]);
+        assert!(apply_round(&mut field, &round, &[]).is_err());
+        Ok(())
     }
 }

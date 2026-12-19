@@ -12,14 +12,18 @@ use crate::chain::{
 use crate::cost::measurements::{ExecutionLayer, MeasurementLog};
 
 use super::common::*;
+use super::tournament_game::{play_tournament_game, TournamentGame, TournamentWorkload};
 
+#[allow(clippy::too_many_arguments)]
 pub async fn run_single_elimination_tournament_flow(
     base_rpc: &RpcClient,
+    er_rpc: &RpcClient,
     program_id: Pubkey,
     master: &Keypair,
     players: &[Keypair],
     size: u16,
     logger: &mut MeasurementLog,
+    workload: TournamentWorkload,
 ) -> anyhow::Result<()> {
     anyhow::ensure!(
         size.is_power_of_two() && (2..=64).contains(&size),
@@ -271,7 +275,8 @@ pub async fn run_single_elimination_tournament_flow(
         );
     }
 
-    // The higher seed wins. The final match automatically completes the tournament.
+    // Synthetic mode picks the higher seed; full mode records the played winner.
+    // The final match automatically completes the tournament.
     println!("   Step 5: Playing the bracket...");
     let mut slots: Vec<(Option<Pubkey>, Option<Pubkey>)> = (0..total_matches)
         .map(|i| {
@@ -290,12 +295,34 @@ pub async fn run_single_elimination_tournament_flow(
         let (Some(white), Some(black)) = slots[i as usize] else {
             anyhow::bail!("match {i} has an unfilled slot — bracket advancement failed");
         };
-        let (winner, loser) =
-            if seeded.iter().position(|p| *p == white) < seeded.iter().position(|p| *p == black) {
-                (white, black)
-            } else {
-                (black, white)
-            };
+        let (winner, loser) = match workload {
+            TournamentWorkload::SyntheticResults => {
+                if seeded.iter().position(|p| *p == white) < seeded.iter().position(|p| *p == black)
+                {
+                    (white, black)
+                } else {
+                    (black, white)
+                }
+            }
+            TournamentWorkload::FullGames => {
+                let game_id = (tournament_id << 16) | u64::from(i);
+                let game = TournamentGame {
+                    tournament_id,
+                    size,
+                    game_id,
+                    white,
+                    black,
+                };
+                let winner =
+                    play_tournament_game(base_rpc, er_rpc, program_id, master, game, logger)
+                        .await?;
+                anyhow::ensure!(
+                    winner == black,
+                    "scripted game {game_id} returned an unexpected winner"
+                );
+                (winner, white)
+            }
+        };
 
         let mut result_ixs = vec![ix::record_match_result_ix(
             program_id,

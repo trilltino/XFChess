@@ -36,6 +36,10 @@ pub(super) struct Cli {
     #[arg(short, long, value_enum, default_value = "1v1")]
     pub(super) mode: TestMode,
 
+    /// Synthetic results exercise accounting; full-games plays every paired match.
+    #[arg(long, value_enum, default_value = "synthetic", requires = "live")]
+    pub(super) tournament_workload: TournamentWorkloadMode,
+
     #[arg(short, long, default_value = "16")]
     pub(super) size: u16,
 
@@ -65,4 +69,73 @@ pub(super) enum TestMode {
     All,
     CrankDrill,
     RecoveryDrill,
+}
+
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TournamentWorkloadMode {
+    Synthetic,
+    FullGames,
+}
+
+impl From<TournamentWorkloadMode> for cu_benchmark::chain::flows::TournamentWorkload {
+    fn from(mode: TournamentWorkloadMode) -> Self {
+        match mode {
+            TournamentWorkloadMode::Synthetic => Self::SyntheticResults,
+            TournamentWorkloadMode::FullGames => Self::FullGames,
+        }
+    }
+}
+
+impl Cli {
+    pub(super) fn validate_workload(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.tournament_workload != TournamentWorkloadMode::FullGames
+                || matches!(
+                    self.mode,
+                    TestMode::Swiss | TestMode::SingleElim | TestMode::All
+                ),
+            "--tournament-workload full-games requires --mode swiss, single-elim, or all"
+        );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tournament_gameplay_requires_an_explicit_live_tournament() -> anyhow::Result<()> {
+        assert!(
+            Cli::try_parse_from(["cu_benchmark", "--tournament-workload", "full-games"]).is_err()
+        );
+        let invalid = Cli::try_parse_from([
+            "cu_benchmark",
+            "--live",
+            "--mode",
+            "1v1",
+            "--tournament-workload",
+            "full-games",
+        ])?;
+        assert!(invalid.validate_workload().is_err());
+        for mode in ["swiss", "single-elim", "all"] {
+            let cli = Cli::try_parse_from([
+                "cu_benchmark",
+                "--live",
+                "--mode",
+                mode,
+                "--tournament-workload",
+                "full-games",
+            ])?;
+            cli.validate_workload()?;
+            assert_eq!(cli.tournament_workload, TournamentWorkloadMode::FullGames);
+        }
+        let offline = Cli::try_parse_from(["cu_benchmark", "--estimate", "games.json"])?;
+        offline.validate_workload()?;
+        assert_eq!(
+            offline.tournament_workload,
+            TournamentWorkloadMode::Synthetic
+        );
+        Ok(())
+    }
 }

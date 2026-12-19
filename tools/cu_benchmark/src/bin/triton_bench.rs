@@ -8,7 +8,7 @@ const PUBLIC_DEVNET: &str = "https://api.devnet.solana.com";
 
 #[derive(Parser, Debug)]
 #[command(name = "triton-bench")]
-#[command(about = "Triton vs public-devnet RPC benchmark suite")]
+#[command(about = "RPC infrastructure probes; reported rates do not measure gameplay throughput")]
 struct Cli {
     #[arg(long, env = "SOLANA_RPC_URL")]
     triton_url: Option<String>,
@@ -60,6 +60,16 @@ async fn main() -> anyhow::Result<()> {
         .triton_url
         .clone()
         .ok_or_else(|| anyhow::anyhow!("set --triton-url or $SOLANA_RPC_URL"))?;
+
+    let workload = match &cli.command {
+        Command::ReadLoad { .. } => "generic RPC reads",
+        Command::TxLand { .. } => "signed Memo transactions",
+        Command::Stream { .. } => "WebSocket slot notifications",
+        Command::Geyser { .. } => "gRPC slot notifications",
+        Command::All => "generic reads, Memo transactions and slot notifications",
+    };
+    println!("Measurement scope: RPC infrastructure probe ({workload}).");
+    println!("Reported rates measure probe traffic, not XFChess games or moves per second.");
 
     if matches!(
         cli.command,

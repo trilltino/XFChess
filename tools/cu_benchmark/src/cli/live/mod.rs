@@ -7,7 +7,7 @@ use cu_benchmark::chain::{
 };
 use cu_benchmark::cost::{
     measurements::MeasurementLog,
-    report::{export_json, generate_cost_report, print_cost_report},
+    report::{export_json, generate_cost_report, print_cost_report, WorkloadScope},
 };
 use solana_sdk::{pubkey::Pubkey, signature::Signer};
 
@@ -102,11 +102,12 @@ fn write_report(
     logger: &mut MeasurementLog,
     rpc: &solana_client::rpc_client::RpcClient,
     scenario: &str,
+    workload: WorkloadScope,
     export: Option<String>,
 ) -> anyhow::Result<()> {
     let warnings = logger.measure(rpc, &er_client());
     logger.print_summary();
-    let mut report = generate_cost_report(logger, scenario);
+    let mut report = generate_cost_report(logger, scenario, workload);
     report.warnings.extend(warnings);
     print_cost_report(&report);
     if let Some(path) = export {

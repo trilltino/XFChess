@@ -6,6 +6,7 @@ use clap::Parser;
 
 pub async fn run() -> anyhow::Result<()> {
     let cli = args::Cli::parse();
+    cli.validate_workload()?;
     if let Some(path) = &cli.scenario {
         return cu_benchmark::system::run(
             path,
