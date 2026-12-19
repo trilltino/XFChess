@@ -187,7 +187,7 @@ fn view(
             // clearing never changes the dialog's height (the modal re-centres on every change).
             ui.scope(|ui| {
                 ui.set_min_height(ui.text_style_height(&egui::TextStyle::Body));
-                if let Some(error) = &friends.error {
+                if let Some(error) = friends.error.as_ref().or(friends.sync_error.as_ref()) {
                     status(ui, error, true);
                 } else if let Some(notice) = &friends.notice {
                     status(ui, notice, false);

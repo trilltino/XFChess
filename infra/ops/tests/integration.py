@@ -206,6 +206,25 @@ http {{
                 self.assertEqual(response.getheader("Content-Type"), "application/json")
             connection.close()
 
+    def test_lobby_polling_is_not_throttled_and_leaves_moves_their_allowance(self):
+        def status(path):
+            connection = http.client.HTTPConnection("127.0.0.1", 8088, timeout=3)
+            connection.request("GET", path)
+            response = connection.getresponse()
+            response.read()
+            connection.close()
+            return response.status
+
+        # Two players behind one address opening the lobby together.
+        polled = ["/p2p/games", "/p2p/poll", "/friends", "/friends/requests", "/friends/blocks", "/presence", "/social/poll"]
+        self.assertEqual({status(path) for path in polled * 6}, {200})
+        self.assertEqual(status("/game/1/moves"), 200)
+        # Password attempts stay rationed, and a refusal says so instead of claiming an outage.
+        attempts = [status("/p2p/join") for _ in range(40)]
+        self.assertIn(429, attempts)
+        self.assertNotIn(503, attempts)
+        time.sleep(11)  # give the strict zone's burst back to the other tests
+
     def test_private_routes_never_fall_back_to_spa(self):
         for path in ["/admin", "/admin/metrics/summary", "/metrics"]:
             connection = http.client.HTTPConnection("127.0.0.1", 8088, timeout=3)

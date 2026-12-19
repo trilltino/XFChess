@@ -48,7 +48,11 @@ pub struct FriendsState {
     pub profile: Option<ProfileIdentity>,
     pub loading: bool,
     pub busy: bool,
+    /// Why the player's last action failed.
     pub error: Option<String>,
+    /// Why the last background refresh failed. It retries by itself and the lists keep their
+    /// last contents, so only the friends window shows it.
+    pub sync_error: Option<String>,
     pub notice: Option<String>,
     pub last_sync: Option<Instant>,
     actions: VecDeque<FriendAction>,
@@ -147,7 +151,7 @@ pub(super) fn sync_identity(
             friends.mutation = None;
             friends.busy = false;
             friends.loading = false;
-            friends.error = Some(error);
+            friends.sync_error = Some(error);
         }
     }
 }
@@ -200,10 +204,10 @@ pub(super) fn update_friends(mut state: ResMut<FriendsState>) {
                         state.outgoing_requests = snapshot.outgoing;
                         state.pending_invites = snapshot.invites;
                         state.blocked = snapshot.blocked;
-                        state.error = None;
+                        state.sync_error = None;
                     }
-                    Poll::Ready(Err(error)) => state.error = Some(error),
-                    _ => state.error = Some("Friends sync stopped. Please refresh.".into()),
+                    Poll::Ready(Err(error)) => state.sync_error = Some(error),
+                    _ => state.sync_error = Some("Friends sync stopped. Please refresh.".into()),
                 }
             }
         }
@@ -286,9 +290,55 @@ pub(super) fn update_friends(mut state: ResMut<FriendsState>) {
                 state.fetch = Some(Pending::spawn("friends-sync", move || fetch(client)));
             }
             Err(error) => {
-                state.error = Some(error);
+                state.sync_error = Some(error);
                 state.last_sync = Some(Instant::now());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn finish(state: FriendsState) -> App {
+        let mut app = App::new();
+        app.insert_resource(state);
+        app.add_systems(Update, update_friends);
+        for _ in 0..200 {
+            app.update();
+            let state = app.world().resource::<FriendsState>();
+            if state.fetch.is_none() && state.mutation.is_none() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        app
+    }
+
+    #[test]
+    fn a_failed_refresh_is_not_reported_as_a_failed_action() {
+        let app = finish(FriendsState {
+            fetch: Some(Pending::spawn("test-friends-sync", || Err("busy".into()))),
+            ..default()
+        });
+        let state = app.world().resource::<FriendsState>();
+        assert_eq!(state.sync_error.as_deref(), Some("busy"));
+        assert_eq!(state.error, None, "the host waiting screen shows this one");
+    }
+
+    #[test]
+    fn a_good_refresh_keeps_the_reason_an_action_failed() {
+        let app = finish(FriendsState {
+            error: Some("This lobby has closed".into()),
+            sync_error: Some("busy".into()),
+            fetch: Some(Pending::spawn("test-friends-sync", || {
+                Ok(Snapshot::default())
+            })),
+            ..default()
+        });
+        let state = app.world().resource::<FriendsState>();
+        assert_eq!(state.sync_error, None);
+        assert_eq!(state.error.as_deref(), Some("This lobby has closed"));
     }
 }

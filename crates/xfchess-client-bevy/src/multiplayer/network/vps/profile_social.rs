@@ -19,6 +19,32 @@ pub struct ProfileSocialClient {
     wallet: Option<String>,
 }
 
+fn failure(response: reqwest::blocking::Response) -> String {
+    let status = response.status();
+    let detail = response
+        .json::<serde_json::Value>()
+        .ok()
+        .and_then(|v| v["error"].as_str().map(str::to_string));
+    failure_text(status, detail.as_deref())
+}
+
+/// The server explains its refusals; a 429 or 503 without an explanation comes from the proxy
+/// in front of it, and the status line means nothing to a player.
+fn failure_text(status: reqwest::StatusCode, detail: Option<&str>) -> String {
+    use reqwest::StatusCode;
+    match detail {
+        Some(detail) => format!("Friends: {status} {detail}"),
+        None if matches!(
+            status,
+            StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE
+        ) =>
+        {
+            "The server is busy. Try again in a moment.".into()
+        }
+        None => format!("Friends: {status}"),
+    }
+}
+
 impl ProfileSocialClient {
     pub fn new(profile: ProfileIdentity) -> Result<Self, String> {
         let transport_auth = super::auth_headers()
@@ -62,13 +88,7 @@ impl ProfileSocialClient {
     fn json<T: serde::de::DeserializeOwned>(&self, request: RequestBuilder) -> Result<T, String> {
         let response = request.send().map_err(|e| e.to_string())?;
         if !response.status().is_success() {
-            let status = response.status();
-            let detail = response
-                .json::<serde_json::Value>()
-                .ok()
-                .and_then(|v| v["error"].as_str().map(str::to_string))
-                .unwrap_or_default();
-            return Err(format!("Friends: {status} {detail}"));
+            return Err(failure(response));
         }
         response.json().map_err(|e| e.to_string())
     }
@@ -78,13 +98,7 @@ impl ProfileSocialClient {
         if response.status().is_success() {
             return Ok(());
         }
-        let status = response.status();
-        let detail = response
-            .json::<serde_json::Value>()
-            .ok()
-            .and_then(|v| v["error"].as_str().map(str::to_string))
-            .unwrap_or_default();
-        Err(format!("Friends: {status} {detail}"))
+        Err(failure(response))
     }
 
     pub fn contacts(&self) -> Result<Vec<Contact>, String> {
@@ -223,5 +237,28 @@ impl ProfileSocialClient {
         self.empty(self.request(Method::POST, "/friends/invite").header("X-Transport-Auth", transport).json(&serde_json::json!({
             "game_id": game, "from_node_id": self.profile.id, "from_display": self.profile.display, "to_node_id": target, "direct": direct,
         })))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reqwest::StatusCode;
+
+    #[test]
+    fn the_proxys_rate_limit_reads_as_a_busy_server() {
+        for status in [
+            StatusCode::TOO_MANY_REQUESTS,
+            StatusCode::SERVICE_UNAVAILABLE,
+        ] {
+            assert_eq!(
+                failure_text(status, None),
+                "The server is busy. Try again in a moment."
+            );
+        }
+        assert_eq!(
+            failure_text(StatusCode::BAD_REQUEST, Some("This lobby has closed")),
+            "Friends: 400 Bad Request This lobby has closed"
+        );
     }
 }
