@@ -366,6 +366,7 @@ impl SessionStore {
         sqlx::query_scalar::<_, i64>(
             "SELECT COUNT(*) FROM sessions s
                          WHERE s.wallet = ? AND s.active = 0
+                             AND s.abandoned_at IS NULL
                              AND s.created_at >= strftime('%s', 'now') - 1800
                              AND NOT EXISTS (
                                      SELECT 1 FROM session_wallet_activations a
@@ -378,10 +379,12 @@ impl SessionStore {
         .unwrap_or(0)
     }
 
+    /// Frees the wallet's pending slot. The row stays: it holds the only copy of a key the
+    /// server funded, and `tasks::session_reclaim` sends that balance back.
     pub async fn abandon_unactivated(&self, game_id: u64, wallet: &str) -> bool {
         sqlx::query(
-            "DELETE FROM sessions
-             WHERE game_id = ? AND wallet = ? AND active = 0
+            "UPDATE sessions SET abandoned_at = strftime('%s', 'now')
+             WHERE game_id = ? AND wallet = ? AND active = 0 AND abandoned_at IS NULL
                AND NOT EXISTS (
                    SELECT 1 FROM session_wallet_activations a
                    WHERE a.game_id = sessions.game_id
@@ -393,6 +396,51 @@ impl SessionStore {
         .await
         .map(|result| result.rows_affected() == 1)
         .unwrap_or(false)
+    }
+
+    /// Per-game sessions whose key may hold lamports nobody will spend: not global (those
+    /// keys are the player's), not active, not yet reclaimed, and either abandoned or older
+    /// than `unactivated_grace_secs`, so a wallet prompt still open is left alone. The caller
+    /// checks on chain that the game can no longer use the key.
+    pub async fn reclaim_candidates(
+        &self,
+        now: i64,
+        unactivated_grace_secs: i64,
+        limit: i64,
+    ) -> Result<Vec<u64>, sqlx::Error> {
+        let rows = sqlx::query_as::<_, (i64,)>(
+            "SELECT game_id FROM sessions
+             WHERE is_global = 0 AND active = 0 AND reclaimed_at IS NULL
+               AND (abandoned_at IS NOT NULL OR created_at < ?)
+             ORDER BY created_at
+             LIMIT ?",
+        )
+        .bind(now.saturating_sub(unactivated_grace_secs))
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(|(id,)| id as u64).collect())
+    }
+
+    /// Marks the session's key as emptied, unless it became active again meanwhile.
+    pub async fn mark_reclaimed(&self, game_id: u64) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE sessions SET reclaimed_at = strftime('%s', 'now')
+             WHERE game_id = ? AND active = 0",
+        )
+        .bind(game_id as i64)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// The server funded the key again, so it may need reclaiming again.
+    pub async fn mark_funded(&self, game_id: u64) -> Result<(), sqlx::Error> {
+        sqlx::query("UPDATE sessions SET reclaimed_at = NULL WHERE game_id = ?")
+            .bind(game_id as i64)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
     }
 
     pub async fn create_with_keypair(
@@ -665,6 +713,65 @@ mod tests {
         // this is the round-trip the game's record_move flow depends on.
         let entry = store.get(1).await?.context("get session")?;
         assert_eq!(entry.session_pubkey(), session_pubkey);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn abandoning_keeps_the_funded_key_but_frees_the_pending_slot() -> anyhow::Result<()> {
+        let store = test_store().await?;
+        let wallet = Keypair::new().pubkey();
+        let key = store.create(7, wallet).await?;
+        assert_eq!(store.count_pending_for_wallet(&wallet.to_string()).await, 1);
+
+        assert!(store.abandon_unactivated(7, &wallet.to_string()).await);
+        assert!(!store.abandon_unactivated(7, &wallet.to_string()).await);
+        assert_eq!(store.count_pending_for_wallet(&wallet.to_string()).await, 0);
+        let entry = store.get(7).await?.context("abandoned row is kept")?;
+        assert_eq!(entry.session_pubkey(), key);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn reclaim_candidates_skip_live_global_and_recent_sessions() -> anyhow::Result<()> {
+        let store = test_store().await?;
+        let wallet = Keypair::new().pubkey();
+        for game_id in 1..=5 {
+            store.create(game_id, wallet).await?;
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_secs() as i64;
+        sqlx::query("UPDATE sessions SET created_at = ? WHERE game_id <> 5")
+            .bind(now - 7_200)
+            .execute(&store.pool)
+            .await?;
+        store.activate(2).await;
+        sqlx::query("UPDATE sessions SET is_global = 1 WHERE game_id = 3")
+            .execute(&store.pool)
+            .await?;
+        store.mark_reclaimed(4).await?;
+
+        // 1: old and finished. 2: active. 3: the player's own key. 4: done. 5: prompt still open.
+        assert_eq!(store.reclaim_candidates(now, 3_600, 100).await?, vec![1]);
+
+        // A recent session the wallet abandoned does not wait out the grace period.
+        assert!(store.abandon_unactivated(5, &wallet.to_string()).await);
+        let mut candidates = store.reclaim_candidates(now, 3_600, 100).await?;
+        candidates.sort_unstable();
+        assert_eq!(candidates, vec![1, 5]);
+
+        // Funding the key again puts it back in line.
+        store.mark_funded(4).await?;
+        let mut candidates = store.reclaim_candidates(now, 3_600, 100).await?;
+        candidates.sort_unstable();
+        assert_eq!(candidates, vec![1, 4, 5]);
+
+        // An active session is never marked, even if a reclaim pass raced its activation.
+        store.mark_reclaimed(2).await?;
+        store.deactivate(2).await;
+        let mut candidates = store.reclaim_candidates(now, 3_600, 100).await?;
+        candidates.sort_unstable();
+        assert_eq!(candidates, vec![1, 2, 4, 5]);
         Ok(())
     }
 

@@ -323,7 +323,13 @@ mod tests {
                 .fetch_all(&pool)
                 .await
                 .context("test setup failed")?;
-        assert!(columns.ends_with(&["move_count".into(), "is_global".into(), "created_at".into()]));
+        assert!(columns.ends_with(&[
+            "move_count".into(),
+            "is_global".into(),
+            "created_at".into(),
+            "abandoned_at".into(),
+            "reclaimed_at".into(),
+        ]));
         let retired: Option<String> = sqlx::query_scalar(
             "SELECT name FROM sqlite_master WHERE name = 'idx_game_event_log_game'",
         )

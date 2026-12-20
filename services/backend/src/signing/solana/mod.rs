@@ -37,8 +37,9 @@ pub use transaction_fetch::{
     FetchedSolanaTransaction, TransactionBuildPolicy, MAX_SUPPORTED_TX_VERSION,
 };
 pub use transactions::{
-    cosign_and_submit_tx, fund_account, sign_and_submit, sign_and_submit_async, sign_and_submit_er,
-    sign_and_submit_tracked, sign_and_submit_tracked_with, signature_landed, submit_signed_tx,
+    cosign_and_submit_tx, empty_account, fund_account, sign_and_submit, sign_and_submit_async,
+    sign_and_submit_er, sign_and_submit_tracked, sign_and_submit_tracked_with, signature_landed,
+    submit_signed_tx,
 };
 pub use tx_guard::validate_cosignable_tx;
 

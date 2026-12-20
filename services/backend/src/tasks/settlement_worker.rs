@@ -1560,6 +1560,7 @@ mod tests {
     use anyhow::Context as _;
     // Not imported at module scope: only the tests assert on the winner tag,
     // so importing it above would warn as unused in non-test builds.
+    use crate::signing::solana::game_account::test_data::game_data as build_game_data;
     use crate::signing::solana::game_account::RESULT_WINNER;
 
     fn escrow_with(lamports: u64) -> Fetched {
@@ -1614,65 +1615,6 @@ mod tests {
             resolve_missing_game(&Fetched::Missing, Some(now - 30), now),
             MissingGameResolution::Grace
         );
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn build_game_data(
-        white: Pubkey,
-        black: Pubkey,
-        status: u8,
-        winner: Option<Pubkey>,
-        result_tag: u8,
-        wager_token: Option<Pubkey>,
-        is_delegated: bool,
-        tournament_id: Option<u64>,
-        updated_at: i64,
-    ) -> Vec<u8> {
-        let mut d = vec![0u8; 8]; // discriminator
-        d.extend_from_slice(&42u64.to_le_bytes()); // game_id
-        d.extend_from_slice(white.as_ref());
-        d.extend_from_slice(black.as_ref());
-        d.push(status);
-        d.extend_from_slice(&0i64.to_le_bytes()); // last_move_timestamp
-        d.extend_from_slice(&0u64.to_le_bytes()); // fees_advanced
-        d.extend_from_slice(Pubkey::new_unique().as_ref()); // fee_payer
-        d.push(result_tag);
-        if let Some(w) = winner {
-            d.extend_from_slice(w.as_ref());
-        }
-        d.extend_from_slice(&[0u8; 68]); // board_state
-        d.extend_from_slice(&10u16.to_le_bytes()); // move_count
-
-        // Include halfmove_clock to keep the fixture aligned with the on-chain layout.
-        d.extend_from_slice(&0u16.to_le_bytes());
-        d.extend_from_slice(&1u16.to_le_bytes()); // turn (u16)
-        d.extend_from_slice(&0i64.to_le_bytes()); // created_at
-        d.extend_from_slice(&updated_at.to_le_bytes());
-        d.extend_from_slice(&1_000u64.to_le_bytes()); // wager_amount
-        match wager_token {
-            Some(m) => {
-                d.push(1);
-                d.extend_from_slice(m.as_ref());
-            }
-            None => d.push(0),
-        }
-        d.push(0); // game_type
-        d.push(1); // match_type
-        d.extend_from_slice(&0u64.to_le_bytes()); // country_fee
-        d.extend_from_slice(&300u64.to_le_bytes()); // base_time_seconds
-        d.extend_from_slice(&2u16.to_le_bytes()); // increment_seconds
-        d.push(254); // bump
-        d.push(if is_delegated { 1 } else { 0 });
-        match tournament_id {
-            Some(tid) => {
-                d.push(1);
-                d.extend_from_slice(&tid.to_le_bytes());
-            }
-            None => d.push(0),
-        }
-        d.extend_from_slice(&7u64.to_le_bytes()); // nonce
-        d.push(0); // draw_offered_by = None
-        d
     }
 
     #[test]

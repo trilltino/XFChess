@@ -165,6 +165,31 @@ pub fn fund_account(
     Ok(sig)
 }
 
+/// The fee for a transaction with one signature and no priority fee.
+const ONE_SIGNATURE_FEE_LAMPORTS: u64 = 5_000;
+
+/// Sends everything `from` holds to `to`, paying the fee out of it, so the account closes.
+/// Returns the signature and the lamports sent, or `None` when the balance does not cover
+/// the fee. `from` must be a plain system account (no data).
+pub fn empty_account(
+    rpc: &RpcClient,
+    from: &Keypair,
+    to: &Pubkey,
+) -> Result<Option<(Signature, u64)>> {
+    let balance = rpc.get_balance(&from.pubkey())?;
+    let Some(amount) = balance
+        .checked_sub(ONE_SIGNATURE_FEE_LAMPORTS)
+        .filter(|amount| *amount > 0)
+    else {
+        return Ok(None);
+    };
+    let ix = system_instruction::transfer(&from.pubkey(), to, amount);
+    let blockhash = rpc.get_latest_blockhash()?;
+    let tx = Transaction::new_signed_with_payer(&[ix], Some(&from.pubkey()), &[from], blockhash);
+    let sig = send_and_poll(rpc, &tx, Duration::from_secs(30), "empty_account")?;
+    Ok(Some((sig, amount)))
+}
+
 pub fn sign_and_submit(
     rpc: &RpcClient,
     signer: &Keypair,

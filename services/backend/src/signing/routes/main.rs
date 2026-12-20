@@ -18,7 +18,43 @@ use crate::db::repository::GameRepository;
 use crate::signing::{solana, AppState};
 use crate::telemetry::worker_metrics;
 
-const SESSION_FUND_LAMPORTS: u64 = 10_000_000;
+/// Left in a session key after create_game's rent, for the game's later transaction fees
+/// (finalize is paid by the session key).
+const SESSION_FEE_HEADROOM_LAMPORTS: u64 = 5_000_000;
+
+/// Bytes a per-game session key pays rent for at create_game: the Game account (with the
+/// move-validation FIDE extension the deployed program is built with) and its
+/// RecoveryIdentity. A test pins both to the program crate.
+const SESSION_RENT_ACCOUNT_SPACES: [usize; 2] = [5_565, 90];
+
+/// What a per-game session key must hold before create/join. Rent is read from the cluster
+/// because it changes: a flat 0.01 SOL stopped covering the 5.5 KB Game account. A join
+/// (the Game account already exists) needs only the fee headroom. Whatever the key still
+/// holds after its game goes back to the fee payer (`tasks::session_reclaim`).
+fn session_fund_lamports(
+    rpc: &solana_client::rpc_client::RpcClient,
+    game_pda: &Pubkey,
+) -> Result<u64, String> {
+    match rpc.get_account_with_commitment(game_pda, rpc.commitment()) {
+        Ok(response) if response.value.is_some() => return Ok(SESSION_FEE_HEADROOM_LAMPORTS),
+        Ok(_) => {}
+        // Fund for a create: any excess comes back when the session is reclaimed.
+        Err(e) => warn!(
+            "[VPS] could not tell whether game account {game_pda} exists; funding its rent: {}",
+            solana::redact_urls_in(&e.to_string())
+        ),
+    }
+    let mut total = SESSION_FEE_HEADROOM_LAMPORTS;
+    for space in SESSION_RENT_ACCOUNT_SPACES {
+        let rent = rpc
+            .get_minimum_balance_for_rent_exemption(space)
+            .map_err(|e| {
+                solana::redact_urls_in(&format!("Could not read rent for session funding: {e}"))
+            })?;
+        total = total.saturating_add(rent);
+    }
+    Ok(total)
+}
 
 const SESSION_RATE_MAX_PER_WALLET: usize = 12;
 const SESSION_RATE_WINDOW: std::time::Duration = std::time::Duration::from_secs(600);
@@ -89,6 +125,19 @@ async fn active_game_for_wallet(
     .await
     .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??;
     Ok(Json(ActiveGameForWalletResp { game_id: found }))
+}
+
+/// Call before the server funds a session key (holding the game's `er_game_lock`), so the
+/// reclaim task does not treat the key as already emptied. Funding without this would
+/// strand the lamports, so a database error refuses the request.
+async fn mark_session_funded(state: &AppState, game_id: u64) -> Result<(), (StatusCode, String)> {
+    state.store.mark_funded(game_id).await.map_err(|e| {
+        error!("[VPS] game {game_id}: could not record session funding: {e}");
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "could not record session funding; try again".to_string(),
+        )
+    })
 }
 
 fn session_create_tracker() -> &'static tokio::sync::Mutex<HashMap<String, Vec<std::time::Instant>>>
@@ -620,29 +669,33 @@ pub async fn create_session(
         req.game_id, platform_fee_lamports, treasury_vault
     );
 
-    // The client simulates create/join before opening its wallet. Both use this
+    // The client simulates create/join before opening its wallet. Create uses this
     // key as the account-rent payer, so returning an unfunded key races that
     // simulation (System Program Custom(1)), even for a zero-stake game.
+    mark_session_funded(&state, req.game_id).await?;
     let fee_payer = state.feepayer.clone();
     let rpc_url = state.config.solana_rpc_url.clone();
+    let game_pda = Pubkey::find_program_address(
+        &[solana::GAME_SEED, &req.game_id.to_le_bytes()],
+        &state.program_id,
+    )
+    .0;
     tokio::task::spawn_blocking(move || {
         let rpc = solana::make_rpc(&rpc_url).map_err(|error| error.to_string())?;
-        solana::fund_account(
-            &rpc,
-            fee_payer.next(),
-            &session_pubkey,
-            SESSION_FUND_LAMPORTS,
-        )
-        .map_err(|e| {
-            let message =
-                solana::redact_urls_in(&format!("Session rent funding failed; retry hosting: {e}"));
-            warn!("[VPS] {message}");
-            message
-        })?;
+        let fund_lamports = session_fund_lamports(&rpc, &game_pda)?;
+        solana::fund_account(&rpc, fee_payer.next(), &session_pubkey, fund_lamports).map_err(
+            |e| {
+                let message = solana::redact_urls_in(&format!(
+                    "Session rent funding failed; retry hosting: {e}"
+                ));
+                warn!("[VPS] {message}");
+                message
+            },
+        )?;
         let balance = rpc.get_balance(&session_pubkey).map_err(|e| {
             solana::redact_urls_in(&format!("Could not confirm session rent funding: {e}"))
         })?;
-        if balance < SESSION_FUND_LAMPORTS {
+        if balance < fund_lamports {
             return Err("Session rent funding is not yet confirmed; retry hosting".to_string());
         }
         Ok::<_, String>(())
@@ -819,19 +872,16 @@ pub async fn activate_session(
 
     // Fund the session key before setup because it pays account rent. Funding and
     // submission use synchronous confirmation polling, so run both on the blocking pool.
+    mark_session_funded(&state, req.game_id).await?;
     let feepayer = state.feepayer.clone();
     let session_pubkey = entry.session_pubkey();
     let game_id = req.game_id;
     let rpc_url = state.config.solana_rpc_url.clone();
     let submit = tokio::task::spawn_blocking(move || {
         let rpc = solana::make_rpc(&rpc_url).map_err(|error| error.to_string())?;
-        solana::fund_account(
-            &rpc,
-            feepayer.next(),
-            &session_pubkey,
-            SESSION_FUND_LAMPORTS,
-        )
-        .map_err(|e| format!("Could not fund session key for game {game_id}: {e}"))?;
+        let fund_lamports = session_fund_lamports(&rpc, &expected_game_pda)?;
+        solana::fund_account(&rpc, feepayer.next(), &session_pubkey, fund_lamports)
+            .map_err(|e| format!("Could not fund session key for game {game_id}: {e}"))?;
         // Submit the wallet-signed TX, adding the session key co-signature.
         solana::cosign_and_submit_tx(&rpc, &session_keypair, &tx_bytes)
             .map_err(|e| format!("Failed to submit setup TX for game {game_id}: {e}"))
@@ -2308,6 +2358,20 @@ mod tests {
     use super::*;
     use anyhow::Context as _;
     use std::time::SystemTime;
+
+    #[test]
+    fn session_funding_covers_the_deployed_game_account() {
+        // The session key is create_game's rent payer for both accounts. The backend's
+        // build of the program crate leaves move-validation off, so pin the FIDE size,
+        // not GAME_ACCOUNT_SPACE.
+        assert_eq!(
+            SESSION_RENT_ACCOUNT_SPACES,
+            [
+                xfchess_game::fide::FIDE_GAME_SPACE,
+                8 + <xfchess_game::state::RecoveryIdentity as anchor_lang::Space>::INIT_SPACE,
+            ]
+        );
+    }
 
     #[test]
     fn test_create_session_req_serialization() {

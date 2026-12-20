@@ -156,6 +156,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     crate::tasks::er_watch::spawn_er_watch(settlement_state.clone());
     crate::tasks::tournament_forfeit::spawn_tournament_forfeit_watcher(settlement_state.clone());
     crate::tasks::tournament_games::spawn_tournament_game_provisioner(settlement_state.clone());
+    crate::tasks::session_reclaim::spawn_session_reclaim(settlement_state.clone());
     crate::signing::linkage::spawn_funder_lookups(
         settlement_state.store.pool(),
         settlement_state.config.solana_rpc_url.clone(),
@@ -166,7 +167,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Pin the uptime clock to process start so `/stats` reports real uptime
     // rather than the elapsed time since whichever request first touched it.
     crate::signing::routes::main::init_uptime_clock();
-    info!("[signing-server] Settlement worker + anti-cheat re-ingest sweep + ER watch + tournament auto-forfeit watcher + state sweeps spawned");
+    info!("[signing-server] Settlement worker + anti-cheat re-ingest sweep + ER watch + tournament auto-forfeit watcher + session key reclaim + state sweeps spawned");
 
     let bind_address = std::env::var("SIGNING_BIND_ADDRESS")
         .unwrap_or_else(|_| "0.0.0.0".into())
