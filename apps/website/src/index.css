@@ -342,6 +342,37 @@ body {
     border-radius: 12px;
 }
 
+/* Home page screenshot sections: text on one side, a wide screenshot on the other. */
+.fullscreen-section.home-showcase {
+    height: auto;
+    min-height: 60vh;
+}
+
+.home-showcase-row {
+    display: flex;
+    align-items: center;
+    gap: 64px;
+}
+
+.home-showcase-row.reverse {
+    flex-direction: row-reverse;
+}
+
+.home-showcase-text {
+    flex: 2 1 0;
+    min-width: 0;
+}
+
+.home-showcase-media {
+    flex: 3 1 0;
+    min-width: 0;
+}
+
+.home-showcase .home-feature-image {
+    max-width: 100%;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
 @media (max-width: 768px) {
     .home-hero {
         padding: 110px 20px 60px;
