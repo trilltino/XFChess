@@ -10,10 +10,13 @@ export function deserializeTransaction(bytes: Uint8Array): Transaction | Version
 
 // A wallet may be the first signer of a bundle that the server co-signs later.
 // Validate its approval below before accepting these partially signed bytes.
+// Extensions return transactions built with their own copy of web3.js, so
+// `instanceof` cannot tell the kinds apart: only a versioned one has `version`.
+// A legacy one serialized with the defaults throws over the missing server signature.
 export function serializeWalletTransaction(transaction: Transaction | VersionedTransaction): Uint8Array {
-  return transaction instanceof Transaction
-    ? transaction.serialize({ requireAllSignatures: false, verifySignatures: false })
-    : transaction.serialize();
+  return "version" in transaction
+    ? transaction.serialize()
+    : transaction.serialize({ requireAllSignatures: false, verifySignatures: false });
 }
 
 export function assertWalletAddress(actual: string | undefined, expected: string): void {

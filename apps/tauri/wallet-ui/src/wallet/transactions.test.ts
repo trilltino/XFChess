@@ -32,6 +32,13 @@ function fixture(versioned: boolean, deferredServer = false) {
   return { tx, original, wallet, local };
 }
 
+// What a real extension returns: the same transaction, but built with the
+// extension's own copy of web3.js, so `instanceof` this page's classes is false.
+function fromAnotherWeb3<T extends object>(tx: T): T {
+  const ownCopy = Object.create(Object.prototype, Object.getOwnPropertyDescriptors(Object.getPrototypeOf(tx)));
+  return Object.setPrototypeOf(tx, ownCopy);
+}
+
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe.each([false, true])("transaction signing (versioned=%s)", versioned => {
@@ -70,7 +77,9 @@ describe.each([false, true])("transaction signing (versioned=%s)", versioned => 
       signTransaction: async (tx: Transaction | VersionedTransaction) => {
         if (tx instanceof Transaction) tx.partialSign(wallet);
         else tx.sign([wallet]);
-        return tx;
+        const returned = fromAnotherWeb3(tx);
+        expect(returned instanceof Transaction || returned instanceof VersionedTransaction).toBe(false);
+        return returned;
       },
     } } });
     const source = await connectExtension("phantom");

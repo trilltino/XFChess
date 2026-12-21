@@ -349,6 +349,57 @@ pub struct WalletBridgePoller {
     pub data: std::sync::Arc<parking_lot::Mutex<WalletBridgeData>>,
     pub enabled: bool,
     pub show_connect_overlay: bool,
+    /// The quick email check's answer: the wallet asked about, and whether the
+    /// bridge has seen an email saved for it.
+    pub email_rx: Option<crossbeam_channel::Receiver<(Option<String>, Option<bool>)>>,
+    pub email_timer: f32,
+}
+
+/// How often the game asks the bridge about an email while it believes there is none.
+const SAVED_EMAIL_CHECK_SECS: f32 = 1.0;
+
+/// The wager gates trust `has_email`, and the full status poll runs only every 5 s
+/// (it also refetches the balance). While the game believes the account has no
+/// email, ask the bridge every second, so an address saved in the popup counts
+/// before the player clicks again instead of opening the email step a second time.
+fn poll_saved_email(
+    poller: &mut WalletBridgePoller,
+    player_identity: &mut PlayerIdentity,
+    delta_secs: f32,
+) {
+    if player_identity.has_email != Some(false) {
+        poller.email_timer = 0.0;
+        poller.email_rx = None;
+        return;
+    }
+    if let Some(ref rx) = poller.email_rx {
+        match rx.try_recv() {
+            Ok((pubkey, saved)) => {
+                poller.email_rx = None;
+                // A wallet switch resets the flag; ignore an answer about the old wallet.
+                if saved == Some(true) && pubkey.is_some() && pubkey == poller.known_pubkey {
+                    info!("[WalletBridge] Email saved through the wallet popup");
+                    player_identity.has_email = Some(true);
+                    return;
+                }
+            }
+            Err(crossbeam_channel::TryRecvError::Empty) => return,
+            Err(_) => poller.email_rx = None,
+        }
+    }
+    poller.email_timer += delta_secs;
+    if poller.email_timer < SAVED_EMAIL_CHECK_SECS {
+        return;
+    }
+    poller.email_timer = 0.0;
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    poller.email_rx = Some(rx);
+    crate::core::net_task::spawn_detached("main_menu", move || {
+        let answer = fetch_bridge_status()
+            .map(|status| (status.pubkey, status.has_email))
+            .unwrap_or((None, None));
+        let _ = tx.send(answer);
+    });
 }
 
 pub(super) fn poll_wallet_bridge(
@@ -577,6 +628,8 @@ pub(super) fn poll_wallet_bridge(
             d.sol_gbp_rate = gbp_per_sol;
         }
     }
+
+    poll_saved_email(&mut poller, &mut player_identity, time.delta_secs());
 
     poller.timer += time.delta_secs();
     if poller.timer >= 5.0 && poller.status_rx.is_none() {
