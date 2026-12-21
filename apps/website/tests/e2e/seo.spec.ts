@@ -1,10 +1,10 @@
 import { test, expect } from '@playwright/test';
 
 
-const PUBLIC_PAGES = ['/home', '/play', '/features', '/fair-play'];
+const PUBLIC_PAGES = ['/home', '/play', '/features', '/how-to-play'];
 
 // Check raw prerendered HTML so metadata works for bots that do not execute JavaScript.
-const PRERENDERED_PAGES = ['/home', '/play', '/features', '/fair-play'];
+const PRERENDERED_PAGES = ['/home', '/play', '/features', '/how-to-play'];
 
 test.describe('Public page SEO (client-rendered, real browser)', () => {
   for (const path of PUBLIC_PAGES) {

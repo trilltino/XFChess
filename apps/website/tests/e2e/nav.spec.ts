@@ -9,11 +9,11 @@ test.describe('Top nav', () => {
     await expect(page).toHaveURL(/\/play$/);
   });
 
-  test('Fair play link navigates to /fair-play', async ({ page }) => {
+  test('How to play link navigates to /how-to-play', async ({ page }) => {
     await page.goto('/home');
-    await page.locator('nav.navbar').getByRole('link', { name: 'Fair play', exact: true }).click();
-    await expect(page).toHaveURL(/\/fair-play$/);
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Fair games for everyone');
+    await page.locator('nav.navbar').getByRole('link', { name: 'How to play', exact: true }).click();
+    await expect(page).toHaveURL(/\/how-to-play$/);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('From download to your first game');
   });
 
   test('logo navigates back to home', async ({ page }) => {

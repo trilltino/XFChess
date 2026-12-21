@@ -20,7 +20,7 @@ const WEBSITE_PAGES: &[&str] = &[
     "/home",
     "/play",
     "/features",
-    "/fair-play",
+    "/how-to-play",
     "/tournaments",
 ];
 
