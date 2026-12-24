@@ -2,7 +2,8 @@
 # Installs the debug APK on the running emulator, starts the game and waits for its main
 # menu. Fails when a system is skipped or fails (the game logs those as [RECOVERED] and
 # carries on, which is how a blank menu once went unnoticed), when the app dies, or when
-# the menu does not appear in time, or when the emulator itself stops.
+# the menu does not appear in time, when Android destroys the game's activity (the game
+# cannot recover from that and would hang), or when the emulator itself stops.
 #
 # Usage: android_menu_smoke.sh <apk> [seconds]
 set -euo pipefail
@@ -15,8 +16,19 @@ log="$(mktemp)"
 # adb waits forever for a device that has gone, so every call has a time limit.
 a() { timeout 60 adb "$@"; }
 
+# The rest of Android is busy after a boot, so show only what concerns the game.
+about_the_game() {
+  grep -E "$package|configuration_changed|lowmemorykiller|AndroidRuntime|F/libc|F/DEBUG|xfchess" "$log" \
+    | grep -v "after GameActivity was destroyed" | tail -100
+}
+
 a install -r "$apk"
 a logcat -c
+# Followed from the start: once the activity is gone the game logs so much that Android
+# drops the lines that say why. The events buffer names the change that caused it.
+adb logcat -b main,system,crash,events -v time > "$log" 2>/dev/null &
+follower=$!
+trap 'kill "$follower" 2>/dev/null || true' EXIT
 a shell am start -n "$package/.MainActivity"
 
 deadline=$((SECONDS + limit))
@@ -27,7 +39,11 @@ while (( SECONDS < deadline )); do
     tail -80 "$log"
     exit 1
   fi
-  a logcat -d -v time > "$log" || true
+  if grep -q "after GameActivity was destroyed" "$log"; then
+    echo "Android destroyed the game's activity while it was starting:"
+    about_the_game
+    exit 1
+  fi
   if grep -q "\[RECOVERED\]" "$log"; then
     echo "A system failed or was skipped:"
     grep "\[RECOVERED\]" "$log" | head -20
@@ -37,7 +53,6 @@ while (( SECONDS < deadline )); do
     echo "The main menu appeared."
     # Run a little longer: a skipped menu system shows up in the frames after this.
     sleep 15
-    a logcat -d -v time > "$log" || true
     if grep -q "\[RECOVERED\]" "$log"; then
       grep "\[RECOVERED\]" "$log" | head -20
       exit 1
@@ -45,12 +60,12 @@ while (( SECONDS < deadline )); do
     exit 0
   fi
   if ! a shell pidof "$package" > /dev/null; then
-    echo "The app is not running any more. Last lines of the log:"
-    tail -80 "$log"
+    echo "The app is not running any more. What the log says about it:"
+    about_the_game
     exit 1
   fi
 done
 
-echo "The main menu did not appear within ${limit} seconds. Last lines of the log:"
-tail -80 "$log"
+echo "The main menu did not appear within ${limit} seconds. What the log says about the app:"
+about_the_game
 exit 1
