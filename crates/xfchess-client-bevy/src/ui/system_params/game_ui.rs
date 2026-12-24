@@ -64,7 +64,7 @@ pub struct GameUIParams<'w, 's> {
     >,
     #[cfg(feature = "solana")]
     pub solana_session: Option<Res<'w, crate::solana::session::SessionState>>,
-    pub spectator_mode: Res<'w, crate::ui::spectator_mode::SpectatorMode>,
+    pub spectator_match: Option<Res<'w, crate::multiplayer::spectator::SpectatorMatchInfo>>,
     pub active_time_control:
         Res<'w, crate::game::resources::active_time_control::ActiveTimeControl>,
     pub current_turn: Res<'w, CurrentTurn>,
@@ -72,7 +72,6 @@ pub struct GameUIParams<'w, 's> {
     pub board_2d_layout: Res<'w, crate::ui::game::game_2d::Board2DLayout>,
     pub p2p_conn: Option<Res<'w, crate::multiplayer::network::p2p::P2PConnectionState>>,
     pub hourglass: Res<'w, crate::ui::game::game_ui::TimeoutHourglassState>,
-    pub avatar_cache: ResMut<'w, crate::ui::game::game_ui::AvatarCache>,
     pub increment_flash: Res<'w, crate::ui::game::game_ui::IncrementFlash>,
     pub pending_draw: Res<'w, crate::game::systems::network_move::PendingDrawOffer>,
     pub turn_ctx: Res<'w, crate::game::resources::TurnStateContext>,

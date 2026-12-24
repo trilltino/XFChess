@@ -63,7 +63,6 @@ impl Plugin for GamePlugin {
             .init_resource::<crate::ui::game::ChatState>()
             .init_resource::<super::replay::PgnReplayState>()
             .init_resource::<crate::ui::game::game_ui::TimeoutHourglassState>()
-            .init_resource::<crate::ui::game::game_ui::AvatarCache>()
             .init_resource::<crate::ui::game::player_bar::PlayerBarsCache>()
             .init_resource::<crate::ui::game::player_bar::PlayerBarLayoutCache>();
 
@@ -327,7 +326,6 @@ impl Plugin for GamePlugin {
                 crate::ui::game::game_ui::timeout_hourglass_system,
                 crate::ui::game::game_ui::increment_flash_system,
                 crate::ui::game::game_ui::play_check_sound_system,
-                crate::ui::game::game_ui::avatar_fetch_system,
                 // Keep the board fill light on the camera so pieces stay evenly lit
                 // from the viewer's side as the camera orbits and zooms.
                 super::systems::visual::update_board_fill_light.run_if(not_templeos),

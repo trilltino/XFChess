@@ -8,7 +8,6 @@ pub mod menus;
 pub mod modal;
 pub mod performance;
 pub mod responsive;
-pub mod spectator_mode;
 pub mod styles;
 pub mod system_params;
 
@@ -26,7 +25,6 @@ pub use menus::stats;
 // pub use menus::inspector;
 
 use bevy::prelude::*;
-use spectator_mode::SpectatorModePlugin;
 
 pub struct UiPlugin;
 
@@ -39,7 +37,6 @@ impl Plugin for UiPlugin {
         app.add_plugins(popup::PopupPlugin);
         app.add_plugins(stats::StatsPlugin);
         app.add_plugins(menus::fair_play::FairPlayPlugin);
-        app.add_plugins(SpectatorModePlugin);
     }
 }
 

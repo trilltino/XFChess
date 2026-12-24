@@ -16,12 +16,9 @@ pub fn game_over_popup_system(
     cached_pgn: Res<CachedGamePgn>,
     mut next_state: ResMut<NextState<GameState>>,
     mut game_mode: ResMut<crate::core::GameMode>,
-    mut commands: Commands,
     mut popup_queue: ResMut<crate::ui::menus::popup::GamePopupQueue>,
-    tokio_runtime: Option<Res<crate::multiplayer::TokioRuntime>>,
     player_identity: Res<crate::states::main_menu::PlayerIdentity>,
-    // The game this player reported, so the button shows it was sent.
-    mut reported: Local<Option<u64>>,
+    mut report: Local<ReportStatus>,
     #[cfg(feature = "solana")] sol_usd_rate: Option<
         Res<crate::multiplayer::solana::wager_rate::SolUsdRate>,
     >,
@@ -59,11 +56,9 @@ pub fn game_over_popup_system(
 
     let termination = game_over.termination_text();
 
-    let mut trigger_dispute = false;
     let mut save_pgn = false;
     let mut play_again_bot = false;
     let mut go_to_bracket = false;
-    let mut trigger_rematch = false;
     let mut trigger_report = false;
 
     let is_single_player = matches!(*game_mode, crate::core::GameMode::SinglePlayer);
@@ -377,31 +372,6 @@ pub fn game_over_popup_system(
                                 });
                             }
                         }
-
-                        // Dispute button — loser only, within 48 h
-                        let is_loser = matches!(
-                            (game_over.winner(), player_color),
-                            (Some(PieceColor::White), Some(PieceColor::Black))
-                                | (Some(PieceColor::Black), Some(PieceColor::White))
-                        );
-                        if is_loser && info.payout_confirmed && info.dispute_window_open() {
-                            ui.add_space(4.0);
-                            if let Some(sig) = &info.dispute_sig {
-                                ui.label(
-                                    egui::RichText::new(format!(
-                                        "Dispute submitted ({}...)",
-                                        &sig[..8.min(sig.len())]
-                                    ))
-                                    .size(11.0)
-                                    .color(text_secondary),
-                                );
-                            } else if ui
-                                .button(egui::RichText::new("Dispute Result").size(12.0))
-                                .clicked()
-                            {
-                                trigger_dispute = true;
-                            }
-                        }
                     } else {
                         // With no wager pot, the backend bears ER and undelegation costs.
                         ui.add_space(6.0);
@@ -419,15 +389,14 @@ pub fn game_over_popup_system(
                 ui.add_space(4.0);
 
                 {
-                    let has_rematch = payout_info.as_ref().map(|i| i.game_id > 0).unwrap_or(false);
-                    let can_report = has_rematch
+                    let can_report = payout_info.as_ref().is_some_and(|i| i.game_id > 0)
                         && !is_single_player
                         && !player_identity.is_guest
                         && player_identity.jwt_token.is_some();
                     let dark_btn = egui::Color32::from_rgba_unmultiplied(40, 40, 44, 200);
                     let spacing = 6.0_f32;
                     let btn_w = 80.0_f32;
-                    let n = 1 + usize::from(has_rematch) + usize::from(can_report);
+                    let n = 1 + usize::from(can_report);
                     let total = n as f32 * btn_w + (n - 1) as f32 * spacing;
                     let pad = ((ui.available_width() - total) / 2.0).max(0.0);
                     ui.horizontal(|ui| {
@@ -450,37 +419,19 @@ pub fn game_over_popup_system(
                         } else if resp_save.clicked() {
                             save_pgn = true;
                         }
-                        if has_rematch
-                            && ui
-                                .add_sized(
-                                    [btn_w, 26.0],
-                                    egui::Button::new(egui::RichText::new("Rematch").size(11.0))
-                                        .fill(dark_btn),
-                                )
-                                .clicked()
-                        {
-                            trigger_rematch = true;
-                        }
                         if can_report {
                             let game_id = payout_info.as_ref().map(|i| i.game_id).unwrap_or(0);
-                            let sent = *reported == Some(game_id);
+                            report.update(game_id);
+                            let (label, hover, enabled) = report.button();
                             let resp = ui.add_enabled(
-                                !sent,
-                                egui::Button::new(
-                                    egui::RichText::new(if sent { "Reported" } else { "Report" })
-                                        .size(11.0),
-                                )
-                                .fill(dark_btn)
-                                .min_size(egui::vec2(btn_w, 26.0)),
+                                enabled,
+                                egui::Button::new(egui::RichText::new(label).size(11.0))
+                                    .fill(dark_btn)
+                                    .min_size(egui::vec2(btn_w, 26.0)),
                             );
-                            if sent {
-                                resp.on_disabled_hover_text(
-                                    "Thanks. XFChess will check this opponent's recent games.",
-                                );
-                            } else if resp
-                                .on_hover_text(
-                                    "Ask XFChess to check this opponent's recent games for engine use",
-                                )
+                            if resp
+                                .on_hover_text(hover)
+                                .on_disabled_hover_text(hover)
                                 .clicked()
                             {
                                 trigger_report = true;
@@ -548,13 +499,6 @@ pub fn game_over_popup_system(
             });
         });
 
-    if trigger_dispute {
-        commands.insert_resource(PendingDispute {
-            game_id: 0,
-            sig_rx: None,
-        });
-    }
-
     if save_pgn {
         let pgn_text = cached_pgn.pgn_string.clone();
         // Save PGNs using this instance's in-memory profile, not the shared disk
@@ -606,33 +550,30 @@ pub fn game_over_popup_system(
         if let (Some(info), Some(token)) = (payout_info.as_ref(), player_identity.jwt_token.clone())
         {
             let game_id = info.game_id;
-            *reported = Some(game_id);
             let base = crate::multiplayer::network::vps::vps_base();
-            crate::core::net_task::spawn_detached("report", move || {
+            let request = crate::core::net_task::Pending::spawn("report", move || {
                 let sent = reqwest::blocking::Client::new()
                     .post(format!("{base}/fair-play/report"))
                     .bearer_auth(token)
+                    .timeout(std::time::Duration::from_secs(15))
                     .json(&serde_json::json!({ "game_id": game_id.to_string(), "reason": "" }))
                     .send();
                 match sent {
                     Ok(r) if r.status().is_success() => {
-                        info!("[report] game {game_id}: report sent")
+                        info!("[report] game {game_id}: report sent");
+                        true
                     }
-                    Ok(r) => warn!("[report] game {game_id}: refused with {}", r.status()),
-                    Err(e) => warn!("[report] game {game_id}: could not send: {e}"),
+                    Ok(r) => {
+                        warn!("[report] game {game_id}: refused with {}", r.status());
+                        false
+                    }
+                    Err(e) => {
+                        warn!("[report] game {game_id}: could not send: {e}");
+                        false
+                    }
                 }
             });
-        }
-    }
-
-    if trigger_rematch {
-        if let (Some(info), Some(rt)) = (payout_info.as_ref(), tokio_runtime.as_ref()) {
-            let game_id = info.game_id;
-            let base = crate::multiplayer::network::vps::vps_base();
-            rt.0.spawn(async move {
-                let url = format!("{}/api/games/rematch/{}", base, game_id);
-                let _ = reqwest::Client::new().post(&url).send().await;
-            });
+            *report = ReportStatus::Sending(game_id, request);
         }
     }
 }

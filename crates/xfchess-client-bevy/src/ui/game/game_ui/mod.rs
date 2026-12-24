@@ -1,4 +1,4 @@
-//! In-game HUD panels: player cards and avatars ([`players`]), the move list
+//! In-game HUD panels: player cards ([`players`]), the move list
 //! ([`moves`]), clocks ([`clock`]), banners and offers ([`banners`]), and the
 //! tournament sidebar (Solana builds).
 
@@ -11,8 +11,6 @@ use crate::ui::styles::*;
 use crate::ui::system_params::GameUIParams;
 use bevy::prelude::*;
 use bevy_egui::egui;
-use crossbeam_channel::{unbounded, Receiver, Sender};
-use std::collections::{HashMap, VecDeque};
 
 mod banners;
 mod claims;
@@ -67,9 +65,6 @@ pub fn game_status_ui(mut params: GameUIParams) {
         };
         ctx_ref.clone()
     };
-
-    // Decode any pending avatar bytes into egui textures.
-    params.avatar_cache.flush_pending(&ctx);
 
     // Declare the full-width top bar before side panels consume the remaining egui rect.
     crate::ui::game::top_bar::render_game_top_bar(&ctx, &mut params);

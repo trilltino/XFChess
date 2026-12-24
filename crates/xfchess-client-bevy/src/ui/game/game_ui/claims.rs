@@ -17,7 +17,7 @@ pub(crate) fn render_claim_controls(
     is_online: bool,
     is_waiting: bool,
 ) {
-    if params.spectator_mode.active
+    if *params.game_mode == GameMode::Spectator
         || !is_waiting
         || params.game_state.game_over.is_game_over()
         || !params.game_state.engine.history_proven()

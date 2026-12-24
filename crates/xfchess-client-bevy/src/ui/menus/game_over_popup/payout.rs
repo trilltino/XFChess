@@ -22,10 +22,7 @@ pub struct GameOverPayoutInfo {
     pub settlement_pending_reason: Option<String>,
     pub fee_breakdown_confirmed: bool,
     pub finalize_sig: Option<String>,
-    pub game_ended_at: Option<std::time::Instant>,
     pub settlement_started_at: Option<std::time::Instant>,
-    pub dispute_pending: bool,
-    pub dispute_sig: Option<String>,
 
     // ELO / rating
     pub is_rated: bool,
@@ -72,13 +69,6 @@ impl GameOverPayoutInfo {
         }
     }
 
-    pub fn dispute_window_open(&self) -> bool {
-        match self.game_ended_at {
-            Some(t) => t.elapsed().as_secs() < 48 * 3600,
-            None => false,
-        }
-    }
-
     pub fn settlement_elapsed(&self) -> u64 {
         self.settlement_started_at
             .map(|t| t.elapsed().as_secs())
@@ -93,71 +83,56 @@ impl GameOverPayoutInfo {
     }
 }
 
-#[derive(Resource)]
-pub struct PendingDispute {
-    pub game_id: u64,
-    pub sig_rx: Option<crossbeam_channel::Receiver<String>>,
+/// Where this player's report on the finished game stands.
+#[derive(Default)]
+pub enum ReportStatus {
+    #[default]
+    NotSent,
+    Sending(u64, crate::core::net_task::Pending<bool>),
+    Sent(u64),
+    Failed(u64),
 }
 
-pub fn apply_dispute_trigger(
-    mut commands: Commands,
-    mut dispute: Option<ResMut<PendingDispute>>,
-    #[cfg(feature = "solana")] rollup: Option<
-        Res<crate::multiplayer::rollup::manager::EphemeralRollupManager>,
-    >,
-    mut payout_info: Option<ResMut<GameOverPayoutInfo>>,
-) {
-    let Some(ref mut dispute) = dispute else {
-        return;
-    };
-
-    if let Some(ref rx) = dispute.sig_rx {
-        if let Ok(sig) = rx.try_recv() {
-            if let Some(ref mut info) = payout_info {
-                info.dispute_sig = Some(sig);
-                info.dispute_pending = false;
+impl ReportStatus {
+    /// Moves on when the request finishes, and forgets a report on another game.
+    pub(super) fn update(&mut self, game_id: u64) {
+        use crate::core::net_task::Poll;
+        let next = match self {
+            Self::NotSent => return,
+            Self::Sending(id, _) | Self::Sent(id) | Self::Failed(id) if *id != game_id => {
+                Self::NotSent
             }
-            commands.remove_resource::<PendingDispute>();
-            return;
-        }
-        return;
+            Self::Sending(id, request) => match request.poll() {
+                Poll::Running => return,
+                Poll::Ready(true) => Self::Sent(*id),
+                Poll::Ready(false) | Poll::Lost => Self::Failed(*id),
+            },
+            Self::Sent(_) | Self::Failed(_) => return,
+        };
+        *self = next;
     }
 
-    #[cfg(feature = "solana")]
-    let game_id = if let Some(mgr) = rollup {
-        if mgr.game_id != 0 {
-            mgr.game_id
-        } else {
-            dispute.game_id
+    /// The button's text, hover text and whether it can be pressed.
+    pub(super) fn button(&self) -> (&'static str, &'static str, bool) {
+        match self {
+            Self::NotSent => (
+                "Report",
+                "Ask XFChess to check this opponent's recent games for engine use",
+                true,
+            ),
+            Self::Sending(..) => ("Reporting", "Sending your report.", false),
+            Self::Sent(_) => (
+                "Reported",
+                "Thanks. XFChess will check this opponent's recent games.",
+                false,
+            ),
+            Self::Failed(_) => (
+                "Report",
+                "Your report was not sent. Press to try again.",
+                true,
+            ),
         }
-    } else {
-        dispute.game_id
-    };
-    #[cfg(not(feature = "solana"))]
-    let game_id = dispute.game_id;
-
-    let Some(ref mut info) = payout_info else {
-        commands.remove_resource::<PendingDispute>();
-        return;
-    };
-    if info.dispute_pending {
-        return;
     }
-    info.dispute_pending = true;
-    let player = info.local_player_pubkey.clone().unwrap_or_default();
-
-    let (sig_tx, sig_rx) = crossbeam_channel::bounded::<String>(1);
-    dispute.sig_rx = Some(sig_rx);
-
-    crate::core::net_task::spawn_detached("game_over_popup", move || {
-        use crate::multiplayer::vps_client;
-        match vps_client::vps_submit_dispute(game_id, &player) {
-            Ok(sig) => {
-                let _ = sig_tx.send(sig);
-            }
-            Err(e) => error!("[DISPUTE] Failed for game {}: {e}", game_id),
-        }
-    });
 }
 
 #[cfg(feature = "solana")]
@@ -166,15 +141,22 @@ pub fn fetch_game_payout_info(
     solana_sync: Option<Res<crate::multiplayer::solana::addon::SolanaGameSync>>,
     competitive: Option<Res<crate::multiplayer::solana::addon::CompetitiveMatchState>>,
     mut payout_info: ResMut<GameOverPayoutInfo>,
-    current_turn: Option<Res<crate::game::resources::CurrentTurn>>,
+    p2p: Option<Res<crate::multiplayer::network::p2p::P2PConnectionState>>,
+    game_mode: Res<crate::core::GameMode>,
 ) {
     if !game_over.is_game_over() {
         return;
     }
 
     *payout_info = GameOverPayoutInfo::default();
+    if !crate::multiplayer::types::is_online_game_mode(*game_mode) {
+        return;
+    }
+    payout_info.player_color = p2p.and_then(|p2p| p2p.player_color);
 
     if let Some(sync) = solana_sync {
+        // Only games on chain have one; a free lobby game cannot be reported by wallet.
+        payout_info.game_id = sync.game_id.unwrap_or(0);
         if sync.wager_amount > 0 {
             payout_info.wager_amount = sync.wager_amount;
             // Settlement moves ratings only for stakes of at least MIN_RATED_WAGER_LAMPORTS.
@@ -200,11 +182,6 @@ pub fn fetch_game_payout_info(
 
             payout_info.is_draw = game_over.winner().is_none();
             payout_info.settlement_started_at = Some(std::time::Instant::now());
-            payout_info.game_ended_at = Some(std::time::Instant::now());
-
-            if let Some(turn) = current_turn {
-                payout_info.player_color = Some(turn.color);
-            }
         }
     }
 }

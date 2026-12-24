@@ -1,100 +1,5 @@
 use super::*;
 
-pub enum AvatarEntry {
-    Loading,
-    PendingBytes(Vec<u8>),
-    Loaded(egui::TextureHandle),
-    Failed,
-}
-
-pub(super) const MAX_AVATAR_CACHE_ENTRIES: usize = 200;
-
-#[derive(Resource)]
-pub struct AvatarCache {
-    pub entries: HashMap<String, AvatarEntry>,
-    pub(super) insertion_order: VecDeque<String>,
-    pub(super) rx: Receiver<(String, Vec<u8>)>,
-    pub tx: Sender<(String, Vec<u8>)>,
-}
-
-impl Default for AvatarCache {
-    fn default() -> Self {
-        let (tx, rx) = unbounded();
-        Self {
-            entries: HashMap::new(),
-            insertion_order: VecDeque::new(),
-            rx,
-            tx,
-        }
-    }
-}
-
-impl AvatarCache {
-    pub fn fetch_if_absent(&mut self, name: &str) {
-        if self.entries.contains_key(name) {
-            return;
-        }
-        if self.entries.len() >= MAX_AVATAR_CACHE_ENTRIES {
-            if let Some(oldest) = self.insertion_order.pop_front() {
-                self.entries.remove(&oldest);
-            }
-        }
-        self.entries.insert(name.to_string(), AvatarEntry::Loading);
-        self.insertion_order.push_back(name.to_string());
-        let tx = self.tx.clone();
-        let key = name.to_string();
-        let base = crate::multiplayer::network::vps::vps_base();
-        crate::core::net_task::spawn_detached("game_ui", move || {
-            let url = format!("{}/api/players/{}/avatar", base, key);
-            let result = reqwest::blocking::get(&url).and_then(|r| r.bytes().map(|b| b.to_vec()));
-            match result {
-                Ok(bytes) if !bytes.is_empty() => {
-                    let _ = tx.send((key, bytes));
-                }
-                _ => {
-                    let _ = tx.send((key, Vec::new()));
-                }
-            }
-        });
-    }
-
-    pub fn drain_channel(&mut self) {
-        while let Ok((name, bytes)) = self.rx.try_recv() {
-            if bytes.is_empty() {
-                self.entries.insert(name, AvatarEntry::Failed);
-            } else {
-                self.entries.insert(name, AvatarEntry::PendingBytes(bytes));
-            }
-        }
-    }
-
-    pub fn flush_pending(&mut self, ctx: &egui::Context) {
-        for entry in self.entries.values_mut() {
-            if let AvatarEntry::PendingBytes(bytes) = entry {
-                match image::load_from_memory(bytes) {
-                    Ok(dyn_img) => {
-                        let rgba = dyn_img.to_rgba8();
-                        let (w, h) = rgba.dimensions();
-                        let color_img = egui::ColorImage::from_rgba_unmultiplied(
-                            [w as usize, h as usize],
-                            &rgba,
-                        );
-                        let tex = ctx.load_texture(
-                            "player_avatar",
-                            color_img,
-                            egui::TextureOptions::LINEAR,
-                        );
-                        *entry = AvatarEntry::Loaded(tex);
-                    }
-                    Err(_) => {
-                        *entry = AvatarEntry::Failed;
-                    }
-                }
-            }
-        }
-    }
-}
-
 #[cfg(feature = "solana")]
 pub(super) fn resolve_online_player_name(
     player_identity: Option<&crate::states::main_menu::PlayerIdentity>,
@@ -119,6 +24,22 @@ pub(super) fn resolve_opponent_display_name(
         .to_string()
 }
 
+/// The players' names in a watched game, or the colours when the link named nobody.
+fn spectated_names(
+    details: Option<&crate::multiplayer::spectator::SpectatorMatchDetails>,
+) -> (String, String) {
+    let name = |known: Option<&String>, colour: &str| {
+        known
+            .filter(|name| !name.trim().is_empty())
+            .cloned()
+            .unwrap_or_else(|| colour.to_string())
+    };
+    (
+        name(details.and_then(|d| d.white.as_ref()), "White"),
+        name(details.and_then(|d| d.black.as_ref()), "Black"),
+    )
+}
+
 pub(crate) fn resolve_player_names(
     params: &crate::ui::system_params::game_ui::GameUIParams,
     #[cfg_attr(not(feature = "solana"), allow(unused_variables))] local_color: PieceColor,
@@ -130,16 +51,11 @@ pub(crate) fn resolve_player_names(
     let black_elo: String;
 
     if is_spectating {
-        let w = params.spectator_mode.white_player.as_ref();
-        let b = params.spectator_mode.black_player.as_ref();
-        white_name = w
-            .map(|p| p.username.clone())
-            .unwrap_or_else(|| "White".to_string());
-        white_elo = w.map(|p| format!("{}", p.rating)).unwrap_or_default();
-        black_name = b
-            .map(|p| p.username.clone())
-            .unwrap_or_else(|| "Black".to_string());
-        black_elo = b.map(|p| format!("{}", p.rating)).unwrap_or_default();
+        (white_name, black_name) =
+            spectated_names(params.spectator_match.as_ref().map(|info| &info.0));
+        // Spectator links carry names but no ratings.
+        white_elo = String::new();
+        black_elo = String::new();
     } else if *params.game_mode == crate::core::GameMode::SinglePlayer {
         let ai_color = params.ai_params.ai_config.mode.ai_color();
         let human_color = match ai_color {
@@ -363,19 +279,26 @@ pub(crate) fn render_captured_pieces_tray(
     });
 }
 
-pub fn avatar_fetch_system(
-    players: Res<crate::game::resources::Players>,
-    mut avatar_cache: ResMut<AvatarCache>,
-) {
-    avatar_cache.fetch_if_absent(&players.player_1.name);
-    avatar_cache.fetch_if_absent(&players.player_2.name);
-    avatar_cache.drain_channel();
-}
-
 #[cfg(all(test, feature = "solana"))]
 mod tests {
     use super::*;
     use crate::states::main_menu::PlayerIdentity;
+
+    #[test]
+    fn a_watched_game_shows_its_players_or_the_colours() {
+        let details = crate::multiplayer::spectator::SpectatorMatchDetails {
+            white: Some("Ada".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            spectated_names(Some(&details)),
+            ("Ada".to_string(), "Black".to_string())
+        );
+        assert_eq!(
+            spectated_names(None),
+            ("White".to_string(), "Black".to_string())
+        );
+    }
 
     #[test]
     fn prefers_signed_in_username_for_local_hud_name() {

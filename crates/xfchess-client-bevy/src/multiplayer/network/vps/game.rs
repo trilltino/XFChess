@@ -108,12 +108,6 @@ struct FreeRatedResultReq<'a> {
 }
 
 #[derive(Serialize)]
-struct DisputeReq<'a> {
-    game_id: u64,
-    disputing_player: &'a str,
-}
-
-#[derive(Serialize)]
 struct BlurTelemetryReq<'a> {
     game_id: u64,
     move_number: u32,
@@ -508,24 +502,4 @@ pub fn fetch_move_log(game_id: u64) -> Result<Vec<braid_chess::MovePayload>, Str
             _ => None,
         })
         .collect())
-}
-
-pub fn vps_submit_dispute(game_id: u64, disputing_player: &str) -> Result<String, String> {
-    let response = client()?
-        .post(format!("{}/dispute/submit", vps_base()))
-        .json(&DisputeReq {
-            game_id,
-            disputing_player,
-        })
-        .send()
-        .map_err(|e| format!("dispute/submit: {e}"))?;
-    if !response.status().is_success() {
-        let status = response.status();
-        let body = response.text().unwrap_or_default();
-        return Err(format!("dispute/submit: HTTP {status} — {body}"));
-    }
-    let resp = response
-        .json::<SigResp>()
-        .map_err(|e| format!("dispute/submit parse: {e}"))?;
-    Ok(resp.sig)
 }

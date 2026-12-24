@@ -475,7 +475,6 @@ pub(super) fn apply_finalization_result(
                 info.elo_fee = result.elo_fee;
                 info.operating_cost = result.operating_cost_lamports;
                 info.fee_breakdown_confirmed = true;
-                info.game_ended_at = Some(std::time::Instant::now());
             }
         }
         Err(oneshot::error::TryRecvError::Empty) => {}
