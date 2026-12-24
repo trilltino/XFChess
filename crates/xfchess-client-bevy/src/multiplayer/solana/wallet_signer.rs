@@ -194,6 +194,35 @@ fn wallet_signable_blockhash(rpc: &RpcClient) -> Result<solana_sdk::hash::Hash, 
         .map_err(|e| format!("get_latest_blockhash: {}", e))
 }
 
+const COMPUTE_BUDGET_PROGRAM: Pubkey =
+    Pubkey::from_str_const("ComputeBudget111111111111111111111111111111");
+/// `ComputeBudgetInstruction::SetComputeUnitPrice`.
+const SET_COMPUTE_UNIT_PRICE: u8 = 3;
+/// About 0.000004 SOL on a two-instruction transaction.
+const PRIORITY_FEE_MICRO_LAMPORTS: u64 = 10_000;
+
+/// Phantom puts its own priority fee into a transaction that has no signature and no
+/// compute unit price, which changes the message, so the wallet page, this module and
+/// the server's co-signing all refuse it. It leaves a transaction that already sets a
+/// price alone, so every transaction the game builds for a wallet carries one.
+fn with_priority_fee(instructions: &[Instruction]) -> Vec<Instruction> {
+    let priced = instructions.iter().any(|ix| {
+        ix.program_id == COMPUTE_BUDGET_PROGRAM && ix.data.first() == Some(&SET_COMPUTE_UNIT_PRICE)
+    });
+    let mut all = Vec::with_capacity(instructions.len() + 1);
+    if !priced {
+        let mut data = vec![SET_COMPUTE_UNIT_PRICE];
+        data.extend_from_slice(&PRIORITY_FEE_MICRO_LAMPORTS.to_le_bytes());
+        all.push(Instruction {
+            program_id: COMPUTE_BUDGET_PROGRAM,
+            accounts: Vec::new(),
+            data,
+        });
+    }
+    all.extend_from_slice(instructions);
+    all
+}
+
 pub fn sign_only(
     rpc_url: &str,
     wallet_pubkey: Pubkey,
@@ -214,7 +243,8 @@ pub fn sign_only(
     );
 
     // Use legacy Transaction to match wallet UI
-    let mut tx = Transaction::new_with_payer(instructions, Some(&wallet_pubkey));
+    let mut tx =
+        Transaction::new_with_payer(&with_priority_fee(instructions), Some(&wallet_pubkey));
 
     for keypair in local_signers {
         tx.try_partial_sign(&[*keypair], blockhash)
@@ -252,8 +282,13 @@ pub fn sign_and_send(
         step_start.elapsed()
     );
 
-    let message = v0::Message::try_compile(&wallet_pubkey, instructions, &[], blockhash)
-        .map_err(|e| format!("compile_message: {}", e))?;
+    let message = v0::Message::try_compile(
+        &wallet_pubkey,
+        &with_priority_fee(instructions),
+        &[],
+        blockhash,
+    )
+    .map_err(|e| format!("compile_message: {}", e))?;
 
     // NullSigner produces a zero-signature placeholder for the wallet (fee-payer).
     // Phantom replaces it with the real signature via the Tauri signing bridge.
@@ -385,6 +420,26 @@ fn validate_signed_transaction(
 
 #[cfg(not(target_os = "android"))]
 const MAX_RESP_LEN: u32 = 64 * 1024;
+
+/// The bridge's longest refusal reason (`MAX_REFUSAL_LEN` in the Tauri bridge).
+#[cfg(not(target_os = "android"))]
+const MAX_REFUSAL_LEN: u32 = 512;
+
+/// Why the bridge refused a request: it sends the reason, length-prefixed, after the
+/// refusal marker. An older bridge closes the connection instead, which gives `None`.
+#[cfg(not(target_os = "android"))]
+fn refusal_reason(stream: &mut impl std::io::Read) -> Option<String> {
+    let mut len_buf = [0u8; 4];
+    stream.read_exact(&mut len_buf).ok()?;
+    let len = u32::from_le_bytes(len_buf);
+    if len == 0 || len > MAX_REFUSAL_LEN {
+        return None;
+    }
+    let mut reason = vec![0u8; len as usize];
+    stream.read_exact(&mut reason).ok()?;
+    let reason = String::from_utf8_lossy(&reason).trim().to_string();
+    (!reason.is_empty()).then_some(reason)
+}
 
 fn send_to_wallet_with_deferred_signers(
     tx_bytes: &[u8],
@@ -600,7 +655,9 @@ fn send_request_blocking(tx_bytes: &[u8], label: &str, message: bool) -> Result<
         }
         let resp_len = u32::from_le_bytes(len_buf);
         if resp_len == 0xFFFF_FFFF {
-            return Err("Signing server rejected the transaction (user cancelled?)".to_string());
+            return Err(refusal_reason(&mut stream).unwrap_or_else(|| {
+                "The wallet did not sign the transaction (cancelled or closed?)".to_string()
+            }));
         }
         if resp_len > MAX_RESP_LEN {
             last_err = Some(format!(
@@ -678,6 +735,40 @@ mod tests {
         let signed =
             VersionedTransaction::try_new(VersionedMessage::V0(message), &[&wallet, &local])?;
         Ok((bincode::serialize(&original)?, bincode::serialize(&signed)?))
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn reads_the_bridges_refusal_reason() {
+        let reason = "The wallet changed the requested transaction";
+        let mut framed = (reason.len() as u32).to_le_bytes().to_vec();
+        framed.extend_from_slice(reason.as_bytes());
+        assert_eq!(
+            refusal_reason(&mut framed.as_slice()).as_deref(),
+            Some(reason)
+        );
+        // An older bridge sends nothing after the marker.
+        assert_eq!(refusal_reason(&mut [].as_slice()), None);
+    }
+
+    #[test]
+    fn every_wallet_transaction_sets_a_compute_unit_price_once() {
+        let game = Instruction {
+            program_id: Pubkey::new_unique(),
+            accounts: Vec::new(),
+            data: vec![1, 2, 3],
+        };
+        let priced = with_priority_fee(std::slice::from_ref(&game));
+        assert_eq!(priced.len(), 2);
+        assert_eq!(priced[0].program_id, COMPUTE_BUDGET_PROGRAM);
+        assert_eq!(priced[0].data[0], SET_COMPUTE_UNIT_PRICE);
+        assert_eq!(
+            priced[0].data[1..],
+            PRIORITY_FEE_MICRO_LAMPORTS.to_le_bytes()
+        );
+        assert_eq!(priced[1], game);
+        // A transaction that already sets a price keeps the one it has.
+        assert_eq!(with_priority_fee(&priced), priced);
     }
 
     #[test]

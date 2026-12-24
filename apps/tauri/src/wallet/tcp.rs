@@ -101,6 +101,23 @@ async fn read_frame(
   Ok((String::from_utf8_lossy(&label).into_owned(), payload, kind))
 }
 
+/// The game's longest accepted refusal reason.
+const MAX_REFUSAL_LEN: usize = 512;
+
+/// Refuses a signing request: `u32::MAX`, then the reason, length-prefixed, so the
+/// game can show the player why. A game too old to read the reason stops after the
+/// marker and shows its own text.
+async fn refuse(stream: &mut TcpStream, reason: &str) -> std::io::Result<()> {
+  let mut end = reason.len().min(MAX_REFUSAL_LEN);
+  while !reason.is_char_boundary(end) {
+    end -= 1;
+  }
+  let reason = &reason.as_bytes()[..end];
+  stream.write_u32_le(u32::MAX).await?;
+  stream.write_u32_le(reason.len() as u32).await?;
+  stream.write_all(reason).await
+}
+
 async fn handle(mut stream: TcpStream, bridge: Bridge) -> std::io::Result<()> {
   let mut prefix = [0; 4];
   tokio::time::timeout(
@@ -146,7 +163,11 @@ async fn handle(mut stream: TcpStream, bridge: Bridge) -> std::io::Result<()> {
     }
   };
   if busy {
-    return stream.write_u32_le(u32::MAX).await;
+    return refuse(
+      &mut stream,
+      "Another wallet request is still open. Finish or close it, then try again.",
+    )
+    .await;
   }
   tracing::info!(request_id = %id, event = "SIGN_QUEUED", "Signing request accepted");
   bridge.notify.send_replace(());
@@ -170,8 +191,8 @@ async fn handle(mut stream: TcpStream, bridge: Bridge) -> std::io::Result<()> {
     }
     Err(error) => {
       tracing::info!(request_id = %id, event = "SIGN_FAILED", %error, "Signing ended");
-      super::requests::finish(&bridge.pending, &bridge.notify, &id, Err(error));
-      stream.write_u32_le(u32::MAX).await
+      super::requests::finish(&bridge.pending, &bridge.notify, &id, Err(error.clone()));
+      refuse(&mut stream, &error).await
     }
   }
 }

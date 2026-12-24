@@ -26,9 +26,25 @@ export const SESSION_ID =
   new URLSearchParams(typeof window !== "undefined" ? window.location.search : "").get("sid") ||
   `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
+// The bridge logs REACT_READY itself when the page reports it.
+const BRIDGE_LOGS_ITSELF = new Set(["REACT_READY"]);
+
+// Also written to the bridge log, so a signing that stalls or fails in this
+// page shows there how far it got; the browser console is gone with the popup.
 export function logLifecycle(event: string, detail?: unknown) {
   // eslint-disable-next-line no-console
   console.log(`[Lifecycle sid=${SESSION_ID}] ${event}`, detail ?? "");
+  if (BRIDGE_LOGS_ITSELF.has(event)) return;
+  let suffix = "";
+  try {
+    suffix = detail === undefined ? "" : ` ${JSON.stringify(detail).slice(0, 300)}`;
+  } catch { /* an unserializable detail is left out */ }
+  fetch(`${API_BASE}/api/debug-log`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Session-Id": SESSION_ID },
+    body: JSON.stringify({ msg: `[Lifecycle sid=${SESSION_ID.slice(0, 8)}] ${event}${suffix}` }),
+    signal: AbortSignal.timeout(5000),
+  }).catch(() => {});
 }
 
 export async function apiGet<T = unknown>(path: string): Promise<T> {
