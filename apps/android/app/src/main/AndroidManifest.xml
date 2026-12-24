@@ -27,9 +27,12 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/ActivityTheme">
+        <!-- The game cannot survive Android recreating its activity, so it takes every change
+             itself. assetsPaths is the one sent when theme colours change (a new wallpaper, or
+             soon after the phone starts). -->
         <activity
             android:name=".MainActivity"
-            android:configChanges="layoutDirection|locale|orientation|keyboardHidden|screenSize|smallestScreenSize|density|keyboard|navigation|screenLayout|uiMode|mcc|mnc|touchscreen|fontScale|fontWeightAdjustment|colorMode"
+            android:configChanges="layoutDirection|locale|orientation|keyboardHidden|screenSize|smallestScreenSize|density|keyboard|navigation|screenLayout|uiMode|mcc|mnc|touchscreen|fontScale|fontWeightAdjustment|colorMode|assetsPaths"
             android:exported="true"
             android:screenOrientation="landscape">
             <intent-filter>

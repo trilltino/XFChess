@@ -32,6 +32,7 @@ trap 'kill "$follower" 2>/dev/null || true' EXIT
 a shell am start -n "$package/.MainActivity"
 
 deadline=$((SECONDS + limit))
+missing=0
 while (( SECONDS < deadline )); do
   sleep 5
   if [[ "$(timeout 15 adb get-state 2>/dev/null)" != "device" ]]; then
@@ -59,7 +60,10 @@ while (( SECONDS < deadline )); do
     fi
     exit 0
   fi
-  if ! a shell pidof "$package" > /dev/null; then
+  # One failed lookup is not proof: a busy emulator sometimes does not answer.
+  if a shell pidof "$package" > /dev/null; then
+    missing=0
+  elif (( ++missing >= 3 )); then
     echo "The app is not running any more. What the log says about it:"
     about_the_game
     exit 1
