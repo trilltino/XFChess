@@ -663,6 +663,8 @@ pub(super) fn render_direct_connection_panel(ui: &mut egui::Ui, cx: &mut MainMen
     }
 }
 
+/// Parked: no button opens this panel until puzzles are finished, so players cannot
+/// reach it. The server has no puzzles loaded and bounties are not safe to pay yet.
 pub(super) fn render_puzzles_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext) {
     const W: f32 = 280.0;
 

@@ -28,13 +28,17 @@ describe('collapsible groups', () => {
   });
 });
 
+// Pages kept in the code but deliberately out of reach; navigation.ts says why.
+const PARKED: Page[] = ['puzzles'];
+
 describe('sidebar', () => {
   it('lists every page once, in six groups', () => {
     const ids = NAV_GROUPS.flatMap((group) => group.items.map((item) => item.id));
     expect(NAV_GROUPS.map((group) => group.title)).toEqual(['OVERVIEW', 'EVENTS', 'GAMES', 'PLAYERS', 'MONEY', 'SYSTEM']);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(ids).toHaveLength(12);
+    expect(ids).toHaveLength(11);
     expect(ids).toContain('offline');
+    for (const page of PARKED) expect(ids).not.toContain(page);
   });
 
   it('reaches every page App can show, from the menu or from another page', async () => {
@@ -44,7 +48,7 @@ describe('sidebar', () => {
     const shown = [...app.matchAll(/case "([a-z-]+)":/g)].map((match) => match[1] as Page);
     const inMenu = NAV_GROUPS.flatMap((group) => group.items.map((item) => item.id));
     expect(shown.length).toBeGreaterThan(10);
-    for (const page of shown) expect(inMenu, page).toContain(navEntryFor(page));
+    for (const page of shown.filter((page) => !PARKED.includes(page))) expect(inMenu, page).toContain(navEntryFor(page));
     for (const page of inMenu) expect(shown, page).toContain(page);
   });
 

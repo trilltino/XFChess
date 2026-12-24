@@ -41,7 +41,8 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: "live-games", label: "Live Games" },
       { id: "explorer", label: "Game Explorer" },
-      { id: "puzzles", label: "Puzzles" },
+      // No "puzzles" entry: parked until rewards are locked on chain. Today a funded
+      // bounty pays from the server's own wallet, without checking who owns the solver's.
     ],
   },
   {
