@@ -131,7 +131,7 @@ You need:
 | `just` | `cargo install just` |
 
 ```sh
-sdkmanager --install "ndk;27.2.12479018" "platforms;android-35"
+sdkmanager --install "ndk;27.2.12479018" "platforms;android-36"
 ```
 
 From the repo root on Windows:

@@ -23,7 +23,8 @@ android {
     namespace = "com.trilltino.xfchess"
     // Match the NDK r27c toolchain cargo-ndk builds with.
     ndkVersion = "27.2.12479018"
-    compileSdk = 35
+    // 36 for the manifest's assetsPaths; behaviour follows targetSdk.
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.trilltino.xfchess"
