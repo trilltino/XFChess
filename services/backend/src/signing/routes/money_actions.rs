@@ -11,7 +11,7 @@ use solana_sdk::{pubkey::Pubkey, signature::Signature, transaction::VersionedTra
 use std::str::FromStr;
 
 use crate::signing::{
-    storage::money_action::{MoneyActionRecord, NewMoneyAction},
+    storage::money_action::{MoneyActionRecord, Mover, NewMoneyAction},
     AppState,
 };
 
@@ -170,7 +170,7 @@ async fn admin_retry_reconcile(
     Path(id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<MoneyActionRecord>, StatusCode> {
-    reconcile_money_action_once(state.clone(), id.clone()).await;
+    reconcile_money_action(state.clone(), id.clone(), Mover::Admin).await;
     get_money_action(Path(id), State(state)).await
 }
 
@@ -182,6 +182,7 @@ async fn admin_mark_review(
         .money_actions
         .transition(
             &id,
+            Mover::Admin,
             "needs_admin_review",
             Some("Marked for review by admin"),
             None,
@@ -192,9 +193,8 @@ async fn admin_mark_review(
         .map_err(|e| {
             tracing::error!("[money-actions] mark-review failed id={}: {}", id, e);
             StatusCode::INTERNAL_SERVER_ERROR
-        })?
-        .ok_or(StatusCode::NOT_FOUND)
-        .map(Json)
+        })?;
+    get_money_action(Path(id), State(state)).await
 }
 
 fn instruction_discriminator(name: &str) -> Vec<u8> {
@@ -370,6 +370,10 @@ fn resolved_status_for(action_type: &str) -> (&'static str, &'static str) {
 }
 
 pub async fn reconcile_money_action_once(state: AppState, id: String) {
+    reconcile_money_action(state, id, Mover::Checker).await;
+}
+
+async fn reconcile_money_action(state: AppState, id: String, by: Mover) {
     let Some(record) = (match state.money_actions.get(&id).await {
         Ok(r) => r,
         Err(e) => {
@@ -385,6 +389,7 @@ pub async fn reconcile_money_action_once(state: AppState, id: String) {
             .money_actions
             .transition(
                 &id,
+                by,
                 "signing",
                 Some("Waiting for wallet signature"),
                 None,
@@ -402,6 +407,7 @@ pub async fn reconcile_money_action_once(state: AppState, id: String) {
                 .money_actions
                 .transition(
                     &id,
+                    by,
                     "failed",
                     Some("Malformed transaction signature"),
                     Some(&e.to_string()),
@@ -424,6 +430,7 @@ pub async fn reconcile_money_action_once(state: AppState, id: String) {
                 .money_actions
                 .transition(
                     &id,
+                    by,
                     "pending_reconciliation",
                     Some("Transaction is not visible on-chain yet"),
                     None,
@@ -453,7 +460,7 @@ pub async fn reconcile_money_action_once(state: AppState, id: String) {
                     let (status, reason) = resolved_status_for(&record.action_type);
                     let _ = state
                         .money_actions
-                        .transition(&id, status, Some(reason), None, None, true)
+                        .transition(&id, by, status, Some(reason), None, None, true)
                         .await;
                     tracing::info!(
                         target: "money_actions",
@@ -468,7 +475,7 @@ pub async fn reconcile_money_action_once(state: AppState, id: String) {
                     let _ = state
                     .money_actions
                     .transition(
-                        &id,
+                        &id, by,
                         "needs_admin_review",
                         Some("Landed transaction does not contain the expected instruction/signers"),
                         None,
@@ -482,6 +489,7 @@ pub async fn reconcile_money_action_once(state: AppState, id: String) {
                         .money_actions
                         .transition(
                             &id,
+                            by,
                             "needs_admin_review",
                             Some("Could not validate expected instruction"),
                             Some(&e),
@@ -509,6 +517,7 @@ pub async fn reconcile_money_action_once(state: AppState, id: String) {
                 .money_actions
                 .transition(
                     &id,
+                    by,
                     status,
                     Some("Reconciliation could not prove the money action yet"),
                     Some(&e),

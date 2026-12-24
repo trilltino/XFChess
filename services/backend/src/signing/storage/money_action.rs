@@ -91,27 +91,17 @@ impl MoneyActionStore {
         &self,
         input: NewMoneyAction,
     ) -> Result<MoneyActionRecord, sqlx::Error> {
-        if let Some(signature) = input.signature.as_deref().filter(|s| !s.is_empty()) {
-            if let Some(existing) = sqlx::query_as::<_, MoneyActionRecord>(
-                "SELECT * FROM money_actions WHERE action_type = ? AND signature = ? LIMIT 1",
-            )
-            .bind(&input.action_type)
-            .bind(signature)
-            .fetch_optional(&self.pool)
-            .await?
-            {
-                return Ok(existing);
-            }
-        }
-
         let now = Utc::now().timestamp();
         let id = format!("ma_{}", uuid::Uuid::new_v4());
-        sqlx::query(
+        // One statement, so two callers with the same signature cannot both insert.
+        let inserted = sqlx::query(
             r#"
             INSERT INTO money_actions (
                 id, action_type, scope_type, game_id, tournament_id, wallet, signature,
                 status, reason, attempt_count, last_error, next_retry_at, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?, ?)
+            ) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, NULL, NULL, ?10, ?10
+            WHERE COALESCE(?7, '') = ''
+               OR NOT EXISTS (SELECT 1 FROM money_actions WHERE action_type = ?2 AND signature = ?7)
             "#,
         )
         .bind(&id)
@@ -120,13 +110,21 @@ impl MoneyActionStore {
         .bind(input.game_id)
         .bind(input.tournament_id)
         .bind(input.wallet)
-        .bind(input.signature)
+        .bind(&input.signature)
         .bind(input.status)
         .bind(input.reason)
         .bind(now)
-        .bind(now)
         .execute(&self.pool)
         .await?;
+        if inserted.rows_affected() == 0 {
+            return sqlx::query_as::<_, MoneyActionRecord>(
+                "SELECT * FROM money_actions WHERE action_type = ? AND signature = ? LIMIT 1",
+            )
+            .bind(&input.action_type)
+            .bind(&input.signature)
+            .fetch_one(&self.pool)
+            .await;
+        }
 
         self.get(&id).await?.ok_or(sqlx::Error::RowNotFound)
     }
@@ -181,37 +179,145 @@ impl MoneyActionStore {
         .await
     }
 
+    /// Moves an action to `status`, and says whether it did. The checker may only move an
+    /// action that is still open, so a check that finishes late cannot undo a result
+    /// another one already wrote; an admin may move any action.
     pub async fn transition(
         &self,
         id: &str,
+        by: Mover,
         status: &str,
         reason: Option<&str>,
         last_error: Option<&str>,
         next_retry_at: Option<i64>,
         increment_attempt: bool,
-    ) -> Result<Option<MoneyActionRecord>, sqlx::Error> {
-        let now = Utc::now().timestamp();
-        sqlx::query(
+    ) -> Result<bool, sqlx::Error> {
+        let from = match (by, status) {
+            (Mover::Admin, _) => "",
+            (Mover::Checker, "signing") => "signing",
+            (Mover::Checker, "pending_reconciliation") => {
+                "signing,submitted,pending_reconciliation"
+            }
+            (Mover::Checker, _) => "signing,submitted,pending_reconciliation,confirmed",
+        };
+        let updated = sqlx::query(
             r#"
             UPDATE money_actions
-            SET status = ?,
-                reason = ?,
-                last_error = ?,
-                next_retry_at = ?,
-                attempt_count = attempt_count + ?,
-                updated_at = ?
-            WHERE id = ?
+            SET status = ?1,
+                reason = ?2,
+                last_error = ?3,
+                next_retry_at = ?4,
+                attempt_count = attempt_count + ?5,
+                updated_at = ?6
+            WHERE id = ?7 AND (?8 = '' OR instr(',' || ?8 || ',', ',' || status || ',') > 0)
             "#,
         )
         .bind(status)
         .bind(reason)
         .bind(last_error)
         .bind(next_retry_at)
-        .bind(if increment_attempt { 1_i64 } else { 0_i64 })
-        .bind(now)
+        .bind(i64::from(increment_attempt))
+        .bind(Utc::now().timestamp())
         .bind(id)
+        .bind(from)
         .execute(&self.pool)
         .await?;
-        self.get(id).await
+        Ok(updated.rows_affected() > 0)
+    }
+}
+
+/// Who changes an action's status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mover {
+    /// The background check against the chain.
+    Checker,
+    Admin,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn store() -> anyhow::Result<MoneyActionStore> {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await?;
+        let store = MoneyActionStore::new(pool);
+        store.init().await?;
+        Ok(store)
+    }
+
+    fn payout(signature: &str) -> NewMoneyAction {
+        NewMoneyAction {
+            action_type: "finalize_game".into(),
+            scope_type: "game".into(),
+            game_id: Some(1),
+            tournament_id: None,
+            wallet: None,
+            signature: Some(signature.into()),
+            status: "submitted".into(),
+            reason: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn eight_checks_at_once_resolve_an_action_once() -> anyhow::Result<()> {
+        let store = store().await?;
+        let id = store.create_or_get(payout("sig")).await?.id;
+        let checks = (0..8).map(|_| {
+            let (store, id) = (store.clone(), id.clone());
+            tokio::spawn(async move {
+                store
+                    .transition(&id, Mover::Checker, "resolved", None, None, None, true)
+                    .await
+            })
+        });
+        let mut applied = 0;
+        for check in futures::future::join_all(checks).await {
+            applied += u32::from(check??);
+        }
+        assert_eq!(applied, 1);
+        let action = store.get(&id).await?.ok_or(sqlx::Error::RowNotFound)?;
+        assert_eq!(
+            (action.status.as_str(), action.attempt_count),
+            ("resolved", 1)
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_late_check_cannot_reopen_a_finished_action_but_an_admin_can() -> anyhow::Result<()> {
+        let store = store().await?;
+        let id = store.create_or_get(payout("sig")).await?.id;
+        for (by, to, applies) in [
+            (Mover::Checker, "confirmed", true),
+            (Mover::Checker, "pending_reconciliation", false),
+            (Mover::Checker, "resolved", true),
+            (Mover::Checker, "failed", false),
+            (Mover::Admin, "needs_admin_review", true),
+            (Mover::Checker, "resolved", false),
+        ] {
+            let moved = store
+                .transition(&id, by, to, None, None, None, false)
+                .await?;
+            assert_eq!(moved, applies, "{by:?} to {to}");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn one_signature_is_recorded_once_however_many_ask() -> anyhow::Result<()> {
+        let store = store().await?;
+        let asks = (0..8).map(|_| {
+            let store = store.clone();
+            tokio::spawn(async move { store.create_or_get(payout("same")).await })
+        });
+        let mut ids = std::collections::HashSet::new();
+        for ask in futures::future::join_all(asks).await {
+            ids.insert(ask??.id);
+        }
+        assert_eq!(ids.len(), 1);
+        Ok(())
     }
 }
