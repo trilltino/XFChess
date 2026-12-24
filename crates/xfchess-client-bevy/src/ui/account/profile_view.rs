@@ -69,7 +69,7 @@ fn fetch_history_blocking(wallet: String) -> Result<Vec<GameHistoryEntry>, Strin
 
 fn fetch_pgn_blocking(game_id: String) -> Result<String, String> {
     use crate::multiplayer::network::vps::{client, vps_base};
-    let url = format!("{}/games/{}.pgn", vps_base(), game_id);
+    let url = format!("{}/games/{}/pgn", vps_base(), game_id);
     let resp = client()
         .map_err(|e| e.clone())?
         .get(url)
@@ -78,7 +78,11 @@ fn fetch_pgn_blocking(game_id: String) -> Result<String, String> {
     if !resp.status().is_success() {
         return Err(format!("fetch_pgn: HTTP {}", resp.status()));
     }
-    resp.text().map_err(|e| format!("parse pgn: {e}"))
+    let body: serde_json::Value = resp.json().map_err(|e| format!("parse pgn: {e}"))?;
+    body["pgn"]
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| "fetch_pgn: no PGN in the answer".to_string())
 }
 
 pub fn fetch_profile_history(
