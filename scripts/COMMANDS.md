@@ -9,7 +9,7 @@ The RPC load test requires PowerShell 7 (`pwsh`) for parallel requests.
 
 | Task | Command |
 | --- | --- |
-| Play-test on the devnet server / desktop admin | `just dev` (`just dev2` for two players) / `just admin` |
+| Play-test on the devnet server / desktop admin | `just dev` (`just dev2` for two players, `just dev3` for three) / `just admin` |
 | Same stack with a server on this PC (server work) | `just dev-local` / `just dev2-local` |
 | Debug Rust builds / full local release build | `just build` / `just build-all` |
 | Android release APK / Linux game folder | `just build-android` / `just build-linux` |

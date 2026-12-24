@@ -42,7 +42,7 @@ pub struct WindowConfig {
 impl Default for WindowConfig {
     fn default() -> Self {
         Self {
-            title: "XFChess - Modern 3D Chess".to_string(),
+            title: "XFChess".to_string(),
             width: 1366,
             height: 768,
             resizable: true,

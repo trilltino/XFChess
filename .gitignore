@@ -127,3 +127,6 @@ __pycache__/
 # Coverage reports are CI artifacts; only baselines and matrices are committed.
 **/coverage/
 !scripts/coverage/
+
+# TypeScript incremental build output.
+*.tsbuildinfo

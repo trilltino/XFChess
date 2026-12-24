@@ -355,6 +355,56 @@ dev2: kill build-game build-tauri-admin build-wallet-ui build-admin-ui build-web
     @Write-Host "  Web Frontend: http://localhost:5173 (its /api goes to the server)" -ForegroundColor White
     @Write-Host "  Tournament Admin: opens from P1; sign in to LIVE SERVER with your admin account" -ForegroundColor Green
 
+# P1 and P2 are dev2's players. P3's wallet page is the built wallet UI served by its own bridge
+# (:7494), because a bridge accepts only the 5174 and 5175 dev servers besides itself.
+# Three players (P1, P2, P3) and the admin panel against the devnet server, for 3-player events.
+dev3: kill build-game build-tauri-admin build-wallet-ui build-admin-ui build-web-ui
+    @$root = (Get-Location).Path; \
+     $bin = ("{{bin}}" -replace '/', '\'); \
+     $tmp = Join-Path $env:TEMP 'XFChess-dev'; \
+     New-Item -ItemType Directory -Force -Path $tmp | Out-Null; \
+     $env_live = "Remove-Item Env:SOLANA_RPC_URL, Env:HELIUS_API_KEY -ErrorAction SilentlyContinue; `$env:SIGNING_SERVICE_URL='{{devnet_server}}'; `$env:BACKEND_URL='{{devnet_server}}'; `$env:RUST_LOG='{{RUST_LOG}}'; `$env:XFCHESS_WEB_URL='http://localhost:5173'"; \
+     Set-Content -Path "$tmp\dev3-wallet-p1.ps1" -Value "Set-Location '$root\apps\tauri\wallet-ui'; npm run dev" -Encoding utf8; \
+     Set-Content -Path "$tmp\dev3-tauri-p1.ps1"  -Value "$env_live; `$env:XFCHESS_OPEN_ADMIN='1'; Set-Location '$root'; & '$root\$bin\xfchess-tauri.exe'" -Encoding utf8; \
+     Set-Content -Path "$tmp\dev3-game-p1.ps1"   -Value "$env_live; `$env:XFCHESS_NODE_KEY_PATH='$tmp\node_key_p1'; Set-Location '$root'; & '$root\$bin\xfchess.exe'" -Encoding utf8; \
+     Set-Content -Path "$tmp\dev3-web.ps1"        -Value "`$env:XFCHESS_DEV_BACKEND='{{devnet_server}}'; Set-Location '$root\apps\website'; npm run dev" -Encoding utf8; \
+     Set-Content -Path "$tmp\dev3-wallet-p2.ps1" -Value "`$env:VITE_BRIDGE_PORT='7474'; Set-Location '$root\apps\tauri\wallet-ui'; npx vite --port 5175" -Encoding utf8; \
+     Set-Content -Path "$tmp\dev3-tauri-p2.ps1"  -Value "$env_live; `$env:XFCHESS_WALLET_PORT='7474'; `$env:XFCHESS_WALLET_URL='http://localhost:5175'; Set-Location '$root'; & '$root\$bin\xfchess-tauri.exe'" -Encoding utf8; \
+     Set-Content -Path "$tmp\dev3-game-p2.ps1"   -Value "$env_live; `$env:XFCHESS_WALLET_PORT='7474'; `$env:XFCHESS_NODE_KEY_PATH='$tmp\node_key_p2'; Set-Location '$root'; & '$root\$bin\xfchess.exe'" -Encoding utf8; \
+     Set-Content -Path "$tmp\dev3-tauri-p3.ps1"  -Value "$env_live; `$env:XFCHESS_WALLET_PORT='7494'; Set-Location '$root'; & '$root\$bin\xfchess-tauri.exe'" -Encoding utf8; \
+     Set-Content -Path "$tmp\dev3-game-p3.ps1"   -Value "$env_live; `$env:XFCHESS_WALLET_PORT='7494'; `$env:XFCHESS_NODE_KEY_PATH='$tmp\node_key_p3'; Set-Location '$root'; & '$root\$bin\xfchess.exe'" -Encoding utf8; \
+     $wt = (Get-Command wt -ErrorAction SilentlyContinue).Source; \
+     if (-not $wt) { $cand = "$env:LOCALAPPDATA\Microsoft\WindowsApps\wt.exe"; if (Test-Path $cand) { $wt = $cand } }; \
+     if ($wt) { \
+         Write-Host "[ P1 ] Opening Player 1 window..." -ForegroundColor Cyan; \
+         cmd /c "`"$wt`" -w new nt --title `"Wallet UI`" -d `"$root`" powershell -NoProfile -NoExit -File `"$tmp\dev3-wallet-p1.ps1`" ; nt --title Tauri -d `"$root`" powershell -NoProfile -NoExit -File `"$tmp\dev3-tauri-p1.ps1`" ; nt --title Game -d `"$root`" powershell -NoProfile -NoExit -File `"$tmp\dev3-game-p1.ps1`" ; nt --title `"Web Frontend`" -d `"$root`" powershell -NoProfile -NoExit -File `"$tmp\dev3-web.ps1`""; \
+         Start-Sleep -Seconds 2; \
+         Write-Host "[ P2 ] Opening Player 2 window..." -ForegroundColor Yellow; \
+         cmd /c "`"$wt`" -w new nt --title `"Wallet UI`" -d `"$root`" powershell -NoProfile -NoExit -File `"$tmp\dev3-wallet-p2.ps1`" ; nt --title Tauri -d `"$root`" powershell -NoProfile -NoExit -File `"$tmp\dev3-tauri-p2.ps1`" ; nt --title Game -d `"$root`" powershell -NoProfile -NoExit -File `"$tmp\dev3-game-p2.ps1`""; \
+         Start-Sleep -Seconds 2; \
+         Write-Host "[ P3 ] Opening Player 3 window..." -ForegroundColor Magenta; \
+         cmd /c "`"$wt`" -w new nt --title Tauri -d `"$root`" powershell -NoProfile -NoExit -File `"$tmp\dev3-tauri-p3.ps1`" ; nt --title Game -d `"$root`" powershell -NoProfile -NoExit -File `"$tmp\dev3-game-p3.ps1`"" \
+     } else { \
+         Start-Process powershell -ArgumentList "-NoProfile -NoExit -File '$tmp\dev3-wallet-p1.ps1'" -WindowStyle Normal; \
+         Start-Process powershell -ArgumentList "-NoProfile -NoExit -File '$tmp\dev3-tauri-p1.ps1'" -WindowStyle Minimized; \
+         Start-Process powershell -ArgumentList "-NoProfile -NoExit -File '$tmp\dev3-game-p1.ps1'" -WindowStyle Normal; \
+         Start-Process powershell -ArgumentList "-NoProfile -NoExit -File '$tmp\dev3-web.ps1'" -WindowStyle Normal; \
+         Start-Sleep -Seconds 1; \
+         Start-Process powershell -ArgumentList "-NoProfile -NoExit -File '$tmp\dev3-wallet-p2.ps1'" -WindowStyle Normal; \
+         Start-Process powershell -ArgumentList "-NoProfile -NoExit -File '$tmp\dev3-tauri-p2.ps1'" -WindowStyle Minimized; \
+         Start-Process powershell -ArgumentList "-NoProfile -NoExit -File '$tmp\dev3-game-p2.ps1'" -WindowStyle Normal; \
+         Start-Sleep -Seconds 1; \
+         Start-Process powershell -ArgumentList "-NoProfile -NoExit -File '$tmp\dev3-tauri-p3.ps1'" -WindowStyle Minimized; \
+         Start-Process powershell -ArgumentList "-NoProfile -NoExit -File '$tmp\dev3-game-p3.ps1'" -WindowStyle Normal \
+     }
+    @Write-Host "  Server: {{devnet_server}} (devnet, play money)" -ForegroundColor White
+    @Write-Host "  [P1] Wallet UI :5174  Bridge :7454  (window: XFChess P1)" -ForegroundColor Cyan
+    @Write-Host "  [P2] Wallet UI :5175  Bridge :7474  (window: XFChess P2)" -ForegroundColor Yellow
+    @Write-Host "  [P3] Wallet UI :7494/wallet-ui (built)  Bridge :7494  (window: XFChess P3)" -ForegroundColor Magenta
+    @Write-Host "  Web Frontend: http://localhost:5173 (its /api goes to the server)" -ForegroundColor White
+    @Write-Host "  Tournament Admin: opens from P1; sign in to LIVE SERVER with your admin account" -ForegroundColor Green
+    @Write-Host "  3-player event: Swiss, capacity 4, start at 3, 3 rounds (each player sits out once)" -ForegroundColor Green
+
 # The same stack with a server on this PC, for server work: dev-local launches the game,
 # wallet app and website against it; dev2-local launches two players and the admin panel
 # (LOCAL appears at sign-in while this server runs).
