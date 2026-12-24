@@ -387,13 +387,6 @@ class ApiClient {
     });
   }
 
-  async initializeSwiss(tournamentId: number) {
-    return this.request<any>(`/admin/tournament/${tournamentId}/initialize-swiss`, {
-      method: "POST",
-      body: JSON.stringify({}),
-    });
-  }
-
   async advanceRound(tournamentId: number) {
     return this.request<any>(`/admin/tournament/${tournamentId}/advance-round`, { method: "POST", body: JSON.stringify({}) });
   }
@@ -514,15 +507,6 @@ class ApiClient {
     return this.request<any>(`/admin/games/${gameId}/flag`, { method: "POST", body: JSON.stringify({ reason }) });
   }
 
-  // Return aggregate Stockfish verdicts; analysed=false means the worker has not processed this game.
-  async getGameEval(gameId: number) {
-    return this.request<{
-      game_id: number; analysed: boolean; analysed_at?: number;
-      white?: { pubkey: string; verdict: string; score: number; signals: Record<string, number> };
-      black?: { pubkey: string; verdict: string; score: number; signals: Record<string, number> };
-    }>(`/admin/anti-cheat/game/${gameId}/eval`);
-  }
-
   // Audit + logs
   async getAuditLog(limit = 100) {
     return this.request<any>(`/admin/audit-log?limit=${limit}`);
@@ -548,12 +532,6 @@ class ApiClient {
 
   async getGameDebugBundle(gameId: string | number) {
     return this.request<any>(`/admin/debug/games/${encodeURIComponent(String(gameId))}`);
-  }
-
-  async getGameDebugTransactions(gameId: string | number) {
-    return this.request<any>(
-      `/admin/debug/games/${encodeURIComponent(String(gameId))}/transactions`
-    );
   }
 
   async retryMoneyAction(id: string) {
@@ -611,7 +589,6 @@ class ApiClient {
   async ipBan(ip: string, reason: string) {
     return this.request<any>("/admin/moderation/ip-ban", { method: "POST", body: JSON.stringify({ ip, reason }) });
   }
-  async getIpBans() { return this.request<any>("/admin/moderation/ip-bans"); }
   async assignDispute(gameId: number, reviewer: string) {
     return this.request<any>(`/admin/disputes/${gameId}/assign`, { method: "POST", body: JSON.stringify({ reviewer }) });
   }
@@ -638,45 +615,10 @@ class ApiClient {
     });
   }
 
-  async getGameHistory(wallet: string) {
-    return this.request<any>(`/games/history/${wallet}`);
-  }
- 
-  async getGameHistoryByUsername(username: string) {
-    return this.request<any>(`/games/history/username/${username}`);
-  }
- 
-  async getGameMoves(gameId: string) {
-    return this.request<any>(`/games/moves/${gameId}`);
-  }
-
-  async getGamePgn(gameId: string) {
-    return this.request<{ pgn: string }>(`/games/${gameId}/pgn`);
-  }
- 
   async getArchiveStats() {
     return this.request<any>("/admin/archive/stats");
   }
  
-  // Authenticate downloads through the session header; never place the token in a URL.
-  async downloadArchive(type: "games" | "wallets"): Promise<void> {
-    const res = await fetch(`${this.baseUrl}/admin/archive/download/${type}`, {
-      headers: this.token ? { [SESSION_HEADER]: this.token } : {},
-    });
-    if (!res.ok) {
-      throw new Error(`Archive download failed: HTTP ${res.status}`);
-    }
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = type === "games" ? "games.xfg" : "wallets.idx";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-  }
-
   async getPlayers(limit: number = 50) {
     return this.request<any>(`/admin/players?limit=${limit}`);
   }
@@ -685,10 +627,6 @@ class ApiClient {
     return this.request<any>("/admin/active-sessions");
   }
  
-  async getFeepayerBalance() {
-    return this.request<any>("/admin/feepayer-balance");
-  }
-
   async getWalletBalances() {
     return this.request<any>("/admin/wallet-balances");
   }
@@ -702,11 +640,6 @@ class ApiClient {
     return this.request<{ verified: boolean; verified_at: number | null; country: string | null; requires_kyc: boolean }>(
       `/identity/status/${wallet}`
     );
-  }
-
-  // Health check
-  async healthCheck() {
-    return this.request<any>("/health");
   }
 
   async getExchangeRates() {
@@ -725,10 +658,6 @@ class ApiClient {
     if (q.limit != null) p.set("limit", String(q.limit));
     if (q.offset != null) p.set("offset", String(q.offset));
     return this.request<any>(`/admin/puzzles?${p.toString()}`);
-  }
-
-  async getPuzzle(id: string) {
-    return this.request<any>(`/admin/puzzles/${id}`);
   }
 
   async namePuzzle(id: string, name: string) {
