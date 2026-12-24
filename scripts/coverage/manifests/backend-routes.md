@@ -45,7 +45,6 @@ Runtime Axum inventory, including mounted aliases and explicit methods. `ANY` de
 | GET | `/admin/tls/expiry` | gap | gap |
 | GET | `/admin/tournament-templates` | gap | gap |
 | GET | `/admin/tournament/{id}/escrow-balance` | gap | gap |
-| GET | `/admin/tournament/{id}/gossip-status` | gap | gap |
 | GET | `/admin/tournament/{id}/operations` | gap | gap |
 | GET | `/admin/tournament/{id}/registration-reconciliation` | gap | gap |
 | GET | `/admin/tournament/{id}/transactions` | gap | gap |
@@ -72,7 +71,6 @@ Runtime Axum inventory, including mounted aliases and explicit methods. `ANY` de
 | GET | `/api/rates/sol-gbp` | gap | gap |
 | GET | `/api/runtime-info` | gap | gap |
 | GET | `/api/tournament/{id}` | gap | gap |
-| GET | `/api/tournament/{id}/bootstrap-peers` | gap | gap |
 | GET | `/api/tournament/{id}/bracket` | gap | gap |
 | GET | `/api/tournament/{id}/build-register-tx` | gap | gap |
 | GET | `/api/tournament/{id}/current-round` | gap | gap |
@@ -129,7 +127,6 @@ Runtime Axum inventory, including mounted aliases and explicit methods. `ANY` de
 | GET | `/spectate/{game_id}/moves` | gap | gap |
 | GET | `/stats` | gap | gap |
 | GET | `/tournament/{id}` | gap | gap |
-| GET | `/tournament/{id}/bootstrap-peers` | gap | gap |
 | GET | `/tournament/{id}/bracket` | gap | gap |
 | GET | `/tournament/{id}/build-register-tx` | gap | gap |
 | GET | `/tournament/{id}/current-round` | gap | gap |
@@ -225,7 +222,6 @@ Runtime Axum inventory, including mounted aliases and explicit methods. `ANY` de
 | POST | `/api/tournament/{id}/register-node` | gap | gap |
 | POST | `/api/tournament/{id}/session-create-game` | gap | gap |
 | POST | `/api/tournament/{id}/session-join-game` | gap | gap |
-| POST | `/api/tournament/{id}/subscribe-node` | gap | gap |
 | POST | `/friends/blocks` | gap | gap |
 | POST | `/friends/invite` | gap | gap |
 | POST | `/friends/requests` | gap | gap |
@@ -263,7 +259,6 @@ Runtime Axum inventory, including mounted aliases and explicit methods. `ANY` de
 | POST | `/tournament/{id}/register-node` | gap | gap |
 | POST | `/tournament/{id}/session-create-game` | gap | gap |
 | POST | `/tournament/{id}/session-join-game` | gap | gap |
-| POST | `/tournament/{id}/subscribe-node` | gap | gap |
 | PUT | `/admin/tournament/{id}/result` | gap | gap |
 | PUT | `/friends/requests/{id}` | gap | gap |
 | PUT | `/game/{game_id}/chat` | gap | gap |

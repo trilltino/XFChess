@@ -5,7 +5,6 @@ use braid_http::{client::MessageParser, BraidClient, BraidRequest};
 use futures::StreamExt;
 use serde_json::json;
 use std::future::IntoFuture;
-use std::sync::Arc;
 use tower::ServiceExt;
 use xfchess_braid_server::{braid_router, ResourceHub};
 
@@ -189,26 +188,5 @@ async fn initializing_resources_concurrently_preserves_existing_state_and_subscr
             .context("required operation value")?,
         json!([1, 2])
     );
-    Ok(())
-}
-
-#[tokio::test]
-async fn gossip_callbacks_can_modify_the_hub_without_holding_its_resource_lock(
-) -> anyhow::Result<()> {
-    let hub = ResourceHub::new();
-    hub.register_doc("state", json!({}));
-    let callback_hub = hub.clone();
-    hub.set_gossip_sink(Arc::new(move |_, _| {
-        callback_hub.ensure_log("events");
-    }));
-    let worker_hub = hub.clone();
-    let worker =
-        tokio::task::spawn_blocking(move || worker_hub.replace("state", json!({"ready": true})));
-    tokio::time::timeout(std::time::Duration::from_secs(2), worker)
-        .await
-        .context("required operation value")?
-        .context("required operation value")?;
-    hub.set_gossip_sink(Arc::new(|_, _| {}));
-    assert!(hub.has("events"));
     Ok(())
 }

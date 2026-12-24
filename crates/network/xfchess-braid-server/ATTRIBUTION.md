@@ -21,9 +21,6 @@ XFChess-specific changes:
 - Replaced bcrypt auth with Solana session-key auth.
 - Removed CRDT text-merge; uses JSON Patch (RFC 6902) for standings/pairings.
 - Append-log backend for ordered move sequences.
-- Bridge to existing iroh gossip infrastructure: the hub's gossip sink carries
-  each published Braid update to P2P peers, so HTTP and gossip subscribers
-  receive the same versioned update.
 
 ## Known doc drift, corrected
 

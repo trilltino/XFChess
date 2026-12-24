@@ -74,14 +74,11 @@ bs58 = "0.5"
 anyhow = "=1.0.104"
 borsh = { workspace = true }
 
-braid-iroh = { path = "../../crates/network/braid-iroh" }
-iroh-gossip = { workspace = true }
 braid_chess = { path = "../../crates/network/braid_chess" }
 
 # Solana dependencies
 solana-sdk = { workspace = true }
 solana-client = { workspace = true }
-solana-transaction-status = { workspace = true }
 solana-compute-budget-interface = "3"
 
 # System resource checks for /health/detailed (memory, disk)
@@ -129,8 +126,6 @@ csv = "1"
 # Error handling
 thiserror = "=2.0.21"
 
-# WebSocket subscriber
-tokio-tungstenite = "0.20.1"
 futures = "0.3"
 tokio-stream = "0.1"
 tokio-util = { version = "0.7", features = ["rt"] }
@@ -138,9 +133,6 @@ bytes = "1"
 async-stream = "0.3"
 
 [features]
-default = ["ws_subscriber"]
-ws_subscriber = []
-polling = []
 coverage = []
 
 [dev-dependencies]

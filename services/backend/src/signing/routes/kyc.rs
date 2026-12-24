@@ -200,6 +200,7 @@ pub async fn user_status(
     })
 }
 
+/// No screen yet, see WIRING_PLAN 6: the KYC form is needed before mainnet.
 pub fn kyc_routes() -> Router<AppState> {
     Router::new()
         .route("/api/kyc/submit", post(submit_kyc))

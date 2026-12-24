@@ -2,7 +2,7 @@ pub mod bridge;
 pub mod hub;
 pub mod resource;
 
-pub use hub::{GossipSink, ResourceHub};
+pub use hub::ResourceHub;
 pub use resource::{AppendLog, PatchedDoc};
 
 use axum::{routing::get, Router};

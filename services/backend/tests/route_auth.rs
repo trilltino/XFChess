@@ -223,7 +223,6 @@ fn table() -> Vec<(String, String, Class)> {
         &prefixes,
         &[
             ("GET", "/{id}", Public),
-            ("GET", "/{id}/bootstrap-peers", Public),
             ("GET", "/{id}/bracket", Public),
             ("GET", "/{id}/current-round", Public),
             ("GET", "/{id}/games", Public),
@@ -241,7 +240,6 @@ fn table() -> Vec<(String, String, Class)> {
             ("POST", "/{id}/register-node", Wallet),
             ("POST", "/{id}/session-create-game", Wallet),
             ("POST", "/{id}/session-join-game", Wallet),
-            ("POST", "/{id}/subscribe-node", Wallet),
         ],
     ));
     rows
@@ -559,11 +557,11 @@ async fn routes_naming_a_wallet_in_the_body_reject_other_wallets() -> anyhow::Re
             serde_json::json!({ "pubkey": WALLET_A }),
         ),
         (
-            "/api/tournament/1/subscribe-node",
+            "/api/tournament/1/register-node",
             serde_json::json!({ "player": WALLET_A, "node_id": "node" }),
         ),
         (
-            "/tournament/1/subscribe-node",
+            "/tournament/1/register-node",
             serde_json::json!({ "player": WALLET_A, "node_id": "node" }),
         ),
     ];

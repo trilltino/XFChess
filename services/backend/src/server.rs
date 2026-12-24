@@ -4,7 +4,6 @@ use crate::signing::{AppState, SigningConfig};
 use std::sync::Arc;
 use tracing::info;
 use tracing_subscriber::EnvFilter;
-use xfchess_braid_server::resource::protocol::BraidUpdate;
 
 /// How long open requests, and then the background workers, get to finish. Twice this
 /// stays under the 45 s after which systemd kills the process.
@@ -114,37 +113,6 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         &state.shutdown,
     );
     state.orchestrator_tx = Some(orchestrator_tx);
-
-    // Publish each fact once to the hub; fan out the same versioned update
-    // over HTTP 209 and gossip.
-    {
-        let gossip = state.tournament_gossip.clone();
-        state
-            .braid_hub
-            .set_gossip_sink(Arc::new(move |path: &str, update: &BraidUpdate| {
-                let Some(tournament_id) =
-                    braid_chess::TournamentResource::parse(path).map(|r| r.tournament_id())
-                else {
-                    return;
-                };
-                // The sink is called synchronously from whatever task performed
-                // the hub write, so the actual send has to move off it.
-                let gossip = gossip.clone();
-                let path = path.to_string();
-                let update = update.clone();
-                tokio::spawn(async move {
-                    gossip.broadcast_update(tournament_id, &path, &update).await;
-                });
-            }));
-        info!("[signing-server] Braid hub → tournament gossip fan-out wired");
-    }
-
-    // ── Spawn Braid-Iroh P2P node (ephemeral UDP port, no conflict with HTTP) ─
-    info!("[signing-server] Spawning Braid-Iroh Node (ephemeral port)");
-    let _braid_state =
-        braid_iroh::spawn_node("xfchess-vps", None, None, braid_iroh::DiscoveryConfig::Real)
-            .await
-            .map_err(|e| anyhow::anyhow!("failed to spawn braid-iroh node: {}", e))?;
 
     let (tournament_trigger, ac_queue) = spawn_background_tasks(state.clone(), config)?;
     state.tournament_trigger = Some(tournament_trigger);

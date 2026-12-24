@@ -71,19 +71,6 @@ pub fn format_heartbeat() -> bytes::Bytes {
     formatter::format_heartbeat()
 }
 
-pub fn encode_for_gossip(path: &str, update: &BraidUpdate) -> Option<Vec<u8>> {
-    let mut wire = Update::from(update);
-    wire.url = Some(path.to_string());
-    serde_json::to_vec(&wire)
-        .inspect_err(|e| {
-            tracing::error!(
-                "[braid] could not encode update v{} for gossip: {e}",
-                update.version
-            )
-        })
-        .ok()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

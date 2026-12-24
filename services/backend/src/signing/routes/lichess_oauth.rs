@@ -65,6 +65,7 @@ static PKCE_STATES: Lazy<Mutex<HashMap<String, PkceState>>> =
 
 const REDIRECT_URI: &str = "https://xfchess.com/api/auth/lichess/callback";
 
+/// No screen yet, see WIRING_PLAN 6: waits for ratings import to be wanted.
 pub fn lichess_oauth_routes() -> Router<AppState> {
     Router::new()
         .route("/auth/lichess/init", get(init_oauth))

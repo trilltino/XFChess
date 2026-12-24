@@ -294,13 +294,6 @@
   },
   {
     "method": "GET",
-    "path": "/admin/tournament/{id}/gossip-status",
-    "success": [],
-    "failure": [],
-    "legacy_gap": true
-  },
-  {
-    "method": "GET",
     "path": "/admin/tournament/{id}/operations",
     "success": [],
     "failure": [],
@@ -488,13 +481,6 @@
   {
     "method": "GET",
     "path": "/api/tournament/{id}",
-    "success": [],
-    "failure": [],
-    "legacy_gap": true
-  },
-  {
-    "method": "GET",
-    "path": "/api/tournament/{id}/bootstrap-peers",
     "success": [],
     "failure": [],
     "legacy_gap": true
@@ -887,13 +873,6 @@
   {
     "method": "GET",
     "path": "/tournament/{id}",
-    "success": [],
-    "failure": [],
-    "legacy_gap": true
-  },
-  {
-    "method": "GET",
-    "path": "/tournament/{id}/bootstrap-peers",
     "success": [],
     "failure": [],
     "legacy_gap": true
@@ -1576,13 +1555,6 @@
   },
   {
     "method": "POST",
-    "path": "/api/tournament/{id}/subscribe-node",
-    "success": [],
-    "failure": [],
-    "legacy_gap": true
-  },
-  {
-    "method": "POST",
     "path": "/friends/blocks",
     "success": [],
     "failure": [],
@@ -1845,13 +1817,6 @@
   {
     "method": "POST",
     "path": "/tournament/{id}/session-join-game",
-    "success": [],
-    "failure": [],
-    "legacy_gap": true
-  },
-  {
-    "method": "POST",
-    "path": "/tournament/{id}/subscribe-node",
     "success": [],
     "failure": [],
     "legacy_gap": true

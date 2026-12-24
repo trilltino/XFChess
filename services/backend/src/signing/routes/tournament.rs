@@ -144,19 +144,6 @@ pub struct RegisterNodeReq {
 }
 
 #[derive(Deserialize, Serialize)]
-pub struct SubscribeNodeReq {
-    pub player: String,
-    pub node_id: String,
-}
-
-#[derive(Serialize)]
-pub struct SubscribeNodeRes {
-    pub ok: bool,
-    pub bootstrap_peers: Vec<String>,
-    pub topic_url: String,
-}
-
-#[derive(Deserialize, Serialize)]
 pub struct RecordResultReq {
     pub match_index: usize,
     pub winner: String,
@@ -204,82 +191,6 @@ fn format_label(format: &TournamentFormat) -> String {
         TournamentFormat::SingleElimination => "single_elimination".to_string(),
         TournamentFormat::Swiss { .. } => "swiss".to_string(),
     }
-}
-
-async fn subscribe_node(
-    Path(id): Path<u64>,
-    State(state): State<AppState>,
-    caller: RequireWallet,
-    Json(req): Json<SubscribeNodeReq>,
-) -> Result<Json<SubscribeNodeRes>, StatusCode> {
-    // A node id is bound to the player's wallet; nobody may rebind another player's.
-    if caller.0 != req.player {
-        return Err(StatusCode::FORBIDDEN);
-    }
-    // Register player's node_id for the tournament
-    let ok = state
-        .tournament_store
-        .register_node_id(id, req.player.clone(), req.node_id.clone())
-        .await;
-    if !ok {
-        return Err(StatusCode::NOT_FOUND);
-    }
-
-    let bootstrap_peers = state
-        .tournament_gossip
-        .get_bootstrap_peers(id, &req.player)
-        .await;
-
-    let peer_strings: Vec<String> = bootstrap_peers
-        .iter()
-        .map(|p| hex::encode(p.as_bytes()))
-        .collect();
-
-    // Increment subscriber count
-    state.tournament_gossip.increment_subscribers(id).await;
-
-    info!(
-        "[tournament] {} subscribed to gossip for tournament {} ({} bootstrap peers)",
-        req.player,
-        id,
-        peer_strings.len()
-    );
-
-    Ok(Json(SubscribeNodeRes {
-        ok: true,
-        bootstrap_peers: peer_strings,
-        topic_url: format!("/swiss/{}", id),
-    }))
-}
-
-async fn get_bootstrap_peers(
-    Path(id): Path<u64>,
-    State(state): State<AppState>,
-    Query(params): Query<HashMap<String, String>>,
-) -> Result<Json<serde_json::Value>, StatusCode> {
-    let player = params.get("player").ok_or(StatusCode::BAD_REQUEST)?;
-
-    // Verify tournament exists
-    if state.tournament_store.get(id).await.is_none() {
-        return Err(StatusCode::NOT_FOUND);
-    }
-
-    let bootstrap_peers = state
-        .tournament_gossip
-        .get_bootstrap_peers(id, player)
-        .await;
-
-    let peer_strings: Vec<String> = bootstrap_peers
-        .iter()
-        .map(|p| hex::encode(p.as_bytes()))
-        .collect();
-
-    Ok(Json(serde_json::json!({
-        "tournament_id": id,
-        "player": player,
-        "bootstrap_peers": peer_strings,
-        "count": peer_strings.len(),
-    })))
 }
 
 async fn create_tournament(
@@ -1447,7 +1358,6 @@ async fn initialize_swiss_tournament(
     }
 
     // Ensure gossip topic is registered for real-time updates
-    state.tournament_gossip.ensure_topic_registered(id).await;
     if let Err(err) = state.swiss_service.start_round(id).await {
         error!(
             "[tournament] Failed to start Swiss round 1 for {}: {:?}",
@@ -2478,28 +2388,10 @@ async fn delete_tournament(
     Ok(Json(serde_json::json!({ "ok": true, "tournament_id": id })))
 }
 
-async fn get_gossip_status(
-    Path(id): Path<u64>,
-    State(state): State<AppState>,
-) -> Result<Json<serde_json::Value>, StatusCode> {
-    let has_topic = state.tournament_gossip.has_topic(id).await;
-    let subscriber_count = state.tournament_gossip.get_subscriber_count(id).await;
-
-    Ok(Json(serde_json::json!({
-        "tournament_id": id,
-        "has_topic": has_topic,
-        "subscriber_count": subscriber_count,
-    })))
-}
-
 pub fn tournaments_routes() -> Router<AppState> {
     Router::new()
         .route("/", get(list_tournaments))
         .route("/my", get(list_my_tournaments))
-}
-
-pub fn tournament_gossip_routes() -> Router<AppState> {
-    Router::new().route("/{id}/bootstrap-peers", get(get_bootstrap_peers))
 }
 
 pub fn tournament_routes() -> Router<AppState> {
@@ -2511,7 +2403,6 @@ pub fn tournament_routes() -> Router<AppState> {
         .route("/{id}/bracket", get(get_bracket))
         .route("/{id}/games", get(get_tournament_games))
         .route("/{id}/schedule-status", get(get_schedule_status))
-        .merge(tournament_gossip_routes())
 }
 
 pub fn tournament_join_routes() -> Router<AppState> {
@@ -2522,8 +2413,6 @@ pub fn tournament_join_routes() -> Router<AppState> {
         .route("/{id}/build-leave-tx", post(build_leave_transaction))
         .route("/{id}/leave", post(leave_tournament))
         .route("/{id}/register-node", post(register_node))
-        // Binds a node id to the caller's own wallet.
-        .route("/{id}/subscribe-node", post(subscribe_node))
         .route(
             "/{id}/session-create-game",
             post(tournament_session_create_game),
@@ -2823,7 +2712,6 @@ pub fn admin_tournament_routes() -> Router<AppState> {
             get(registration_reconciliation),
         )
         .route("/{id}", delete(delete_tournament))
-        .route("/{id}/gossip-status", get(get_gossip_status))
         .route("/{id}/advance-round", post(advance_round))
         .route("/{id}/reseed", post(reseed_players))
         .route("/{id}/set-round-deadline", post(set_round_deadline))
@@ -3185,29 +3073,6 @@ mod tests {
     }
 
     #[test]
-    fn test_subscribe_node_req_serialization() {
-        let req = SubscribeNodeReq {
-            player: "test_wallet".to_string(),
-            node_id: "node_123".to_string(),
-        };
-
-        let json = serde_json::to_string(&req);
-        assert!(json.is_ok());
-    }
-
-    #[test]
-    fn test_subscribe_node_res_serialization() {
-        let res = SubscribeNodeRes {
-            ok: true,
-            bootstrap_peers: vec!["peer1".to_string(), "peer2".to_string()],
-            topic_url: "/swiss/123".to_string(),
-        };
-
-        let json = serde_json::to_string(&res);
-        assert!(json.is_ok());
-    }
-
-    #[test]
     fn test_record_result_req_serialization() {
         let req = RecordResultReq {
             match_index: 0,
@@ -3317,17 +3182,6 @@ mod tests {
     #[tokio::test]
     async fn test_tournaments_routes_creation() {
         let _router = tournaments_routes();
-    }
-
-    #[tokio::test]
-    async fn test_tournament_gossip_routes_creation() {
-        // Just verify the function signature compiles
-        fn assert_gossip_routes<F>()
-        where
-            F: Fn() -> Router<AppState>,
-        {
-        }
-        assert_gossip_routes::<fn() -> Router<AppState>>();
     }
 
     #[test]

@@ -12,6 +12,7 @@ pub mod state;
 pub use handlers::{join, leave, status, JoinRequest, LeaveRequest};
 pub use state::{MatchResult, MatchmakingTicket, SharedMatchmakingState};
 
+/// No screen yet, see WIRING_PLAN 6: players find each other in the lobby.
 pub fn matchmaking_routes() -> Router<crate::signing::AppState> {
     Router::new()
         .route("/join", post(join))

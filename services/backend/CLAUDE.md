@@ -76,8 +76,7 @@ src/
 **Admin auth** (`infrastructure/admin_session.rs`): the only admin credential is a session from `POST /admin/auth/login` (username + password checked against `ADMIN_USERS`, argon2 hashes made by `just admin-password <name>`), sent as `X-Admin-Session` and checked by `require_admin`. There are no admin API keys and no debug fallback; production refuses to start without a usable `ADMIN_USERS`. `ADMIN_TOKEN` is a separate second factor for dispute and refund actions.
 
 **Feature flags**: `coverage` adds the route-observation middleware used by the coverage
-tooling (`scripts/coverage/README.md`). `ws_subscriber` (default) and `polling` are
-declared but no code checks them.
+tooling (`scripts/coverage/README.md`).
 
 ## Database
 

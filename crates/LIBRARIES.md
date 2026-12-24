@@ -49,18 +49,14 @@ There is no CRDT/OT merge engine: XFChess is server-authoritative (JSON Patch
 for tournament documents, an append-log for moves). Braid carries board and
 tournament state; WebSocket carries auth and signalling. Do not conflate them.
 
-**One write, two transports**: every tournament fact is written once, into a
-`ResourceHub` resource. The hub fans that update out to HTTP-209 subscribers
-(`/braid/*`, mounted in `services/backend/src/infrastructure/router.rs`) and,
-through `ResourceHub::set_gossip_sink`, to P2P peers as the same versioned
-update. Do not add a second publication path beside a hub write.
+**One write**: every tournament fact is written once, into a `ResourceHub`
+resource. The hub serves it to HTTP-209 subscribers (`/braid/*`, mounted in
+`services/backend/src/infrastructure/router.rs`). Do not add a second
+publication path beside a hub write.
 
 **The tournament Braid path has no consumer yet.** `/braid/tournament/{id}/*`
-is served and tested, and the hub's updates reach gossip, but nothing
-subscribes: the website has no Braid client, and the game's
-`spawn_swiss_subscription`
-(`crates/xfchess-client-bevy/src/multiplayer/solana/tournament/swiss.rs`) is
-defined and never called.
+is served and tested, but nothing subscribes: the website has no Braid client,
+and the game polls.
 
 **Transport crates hold no application vocabulary**: `braid-iroh` carries Braid
 over QUIC and nothing else. Game- and tournament-specific message types belong

@@ -16,28 +16,14 @@ enum ResourceEntry {
     Log(AppendLog),
 }
 
-pub type GossipSink = Arc<dyn Fn(&str, &BraidUpdate) + Send + Sync>;
-
 #[derive(Clone, Default)]
 pub struct ResourceHub {
     inner: Arc<RwLock<HashMap<String, ResourceEntry>>>,
-    gossip_sink: Arc<RwLock<Option<GossipSink>>>,
 }
 
 impl ResourceHub {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    pub fn set_gossip_sink(&self, sink: GossipSink) {
-        *self.gossip_sink.write() = Some(sink);
-    }
-
-    fn fan_out(&self, path: &str, update: &BraidUpdate) {
-        let sink = self.gossip_sink.read().clone();
-        if let Some(sink) = sink {
-            sink(path, update);
-        }
     }
 
     pub fn register_doc(&self, path: impl Into<String>, initial: Value) {
@@ -93,9 +79,8 @@ impl ResourceHub {
     pub fn patch(&self, path: &str, patch: Patch) {
         let entry = self.inner.read().get(path).cloned();
         if let Some(ResourceEntry::Doc(doc)) = entry {
-            match doc.apply(patch) {
-                Ok(update) => self.fan_out(path, &update),
-                Err(e) => tracing::warn!("[braid-hub] patch failed on {}: {}", path, e),
+            if let Err(e) = doc.apply(patch) {
+                tracing::warn!("[braid-hub] patch failed on {}: {}", path, e);
             }
         }
     }
@@ -103,16 +88,14 @@ impl ResourceHub {
     pub fn replace(&self, path: &str, new_doc: Value) {
         let entry = self.inner.read().get(path).cloned();
         if let Some(ResourceEntry::Doc(doc)) = entry {
-            let update = doc.replace(new_doc);
-            self.fan_out(path, &update);
+            doc.replace(new_doc);
         }
     }
 
     pub fn append(&self, path: &str, entry: Value) {
         let resource = self.inner.read().get(path).cloned();
         if let Some(ResourceEntry::Log(log)) = resource {
-            let update = log.append(entry);
-            self.fan_out(path, &update);
+            log.append(entry);
         }
     }
 

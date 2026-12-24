@@ -24,10 +24,8 @@ pub mod social;
 pub mod solana;
 pub mod storage;
 pub mod swiss;
-pub mod tournament_gossip;
 pub mod tournament_operations;
 pub mod wager_hold;
-pub mod ws_subscriber;
 
 use crate::signing::auth_ws::handle_auth_websocket;
 use axum::routing::get;
@@ -52,7 +50,6 @@ pub use routes::matchmaking::SharedMatchmakingState;
 pub use social::{FriendManager, PresenceStore};
 pub use storage::{tournament::TournamentStore, SessionStore};
 pub use swiss::SwissService;
-pub use tournament_gossip::TournamentGossipService;
 pub use xfchess_anticheat::engine::job_queue::AnalysisQueue;
 pub use xfchess_braid_server::ResourceHub;
 
@@ -79,7 +76,6 @@ pub struct AppState {
     pub tournament_store: Arc<TournamentStore>,
     pub swiss_service: Arc<SwissService>,
     pub elimination_service: EliminationService,
-    pub tournament_gossip: Arc<TournamentGossipService>,
     pub usdc_mint_pubkey: Pubkey,
     pub rate_cache: crate::signing::routes::rates::RateCache,
     pub tournament_trigger: Option<tokio::sync::mpsc::Sender<TournamentTrigger>>,
@@ -225,11 +221,6 @@ impl AppState {
         let swiss_service = Arc::new(swiss);
         let elimination_service = EliminationService::new((*tournament_store).clone());
 
-        let tournament_gossip = Arc::new(TournamentGossipService::new(
-            (*tournament_store).clone(),
-            None,
-        ));
-
         let usdc_mint_pubkey = Pubkey::from_str(&config.usdc_mint_pubkey)?;
 
         // Refresh fee exchange rates in the background so payment requests do not wait on external feeds.
@@ -271,7 +262,6 @@ impl AppState {
             tournament_store,
             swiss_service,
             elimination_service,
-            tournament_gossip,
             usdc_mint_pubkey,
             rate_cache,
             tournament_trigger: None,
@@ -356,22 +346,6 @@ impl AppState {
                 }
             }
         });
-    }
-
-    pub async fn init_gossip(&self, vps_node_id: String) {
-        // Create new gossip service with VPS node ID
-        // The node_id is stored as string since iroh crate may not be available in all contexts
-        let _new_gossip = Arc::new(TournamentGossipService::new(
-            (*self.tournament_store).clone(),
-            Some(vps_node_id.clone()), // Pass the String directly
-        ));
-
-        // This would require interior mutability in practice
-        // For now, gossip service is initialized without VPS node ID
-        tracing::info!(
-            "[AppState] Gossip service initialized with VPS node {}",
-            vps_node_id
-        );
     }
 }
 

@@ -95,6 +95,7 @@ static LICHESS: Lazy<reqwest::Client> = Lazy::new(|| {
 static PENDING_LINKS: Lazy<Mutex<std::collections::HashMap<String, PendingLink>>> =
     Lazy::new(|| Mutex::new(std::collections::HashMap::new()));
 
+/// No screen yet, see WIRING_PLAN 6: waits for ratings import to be wanted.
 pub fn external_elo_routes() -> Router<AppState> {
     Router::new().route("/external-elo/status/{pubkey}", get(link_status))
 }
