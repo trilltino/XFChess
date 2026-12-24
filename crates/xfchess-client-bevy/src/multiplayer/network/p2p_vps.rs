@@ -45,7 +45,7 @@ pub struct P2PVpsState {
     pub joining_since: Option<std::time::Instant>,
 }
 
-fn tc_from_secs(base_secs: u32, inc: u16) -> crate::game::time_control::TimeControl {
+pub(crate) fn tc_from_secs(base_secs: u32, inc: u16) -> crate::game::time_control::TimeControl {
     if base_secs == 0 {
         crate::game::time_control::TimeControl::Unlimited
     } else {

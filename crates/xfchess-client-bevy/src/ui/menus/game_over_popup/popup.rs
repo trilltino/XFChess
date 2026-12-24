@@ -19,6 +19,7 @@ pub fn game_over_popup_system(
     mut popup_queue: ResMut<crate::ui::menus::popup::GamePopupQueue>,
     player_identity: Res<crate::states::main_menu::PlayerIdentity>,
     mut report: Local<ReportStatus>,
+    mut rematch: ResMut<crate::multiplayer::rematch::Rematch>,
     #[cfg(feature = "solana")] sol_usd_rate: Option<
         Res<crate::multiplayer::solana::wager_rate::SolUsdRate>,
     >,
@@ -62,7 +63,7 @@ pub fn game_over_popup_system(
     let mut trigger_report = false;
 
     let is_single_player = matches!(*game_mode, crate::core::GameMode::SinglePlayer);
-    let _is_online = matches!(
+    let is_online = matches!(
         *game_mode,
         crate::core::GameMode::OnlineMultiplayer | crate::core::GameMode::MultiplayerCompetitive
     );
@@ -445,33 +446,47 @@ pub fn game_over_popup_system(
                 {
                     let spacing = 8.0_f32;
                     let btn_w = 130.0_f32;
-                    let total = 2.0 * btn_w + spacing;
+                    // Another online game needs an opponent: this one, or one from the menu.
+                    let again = if is_online {
+                        rematch.button()
+                    } else if is_single_player {
+                        Some(("Play Again", "", true))
+                    } else {
+                        Some(("New Game", "", true))
+                    };
+                    let total = if again.is_some() {
+                        2.0 * btn_w + spacing
+                    } else {
+                        btn_w
+                    };
                     let pad = ((ui.available_width() - total) / 2.0).max(0.0);
                     ui.horizontal(|ui| {
                         ui.add_space(pad);
                         ui.spacing_mut().item_spacing.x = spacing;
-                        let play_label = if is_single_player {
-                            "Play Again"
-                        } else {
-                            "New Game"
-                        };
-                        if ui
-                            .add_sized(
-                                [btn_w, 32.0],
+                        if let Some((label, hover, enabled)) = again {
+                            let mut response = ui.add_enabled(
+                                enabled,
                                 egui::Button::new(
-                                    egui::RichText::new(play_label)
+                                    egui::RichText::new(label)
                                         .size(12.0)
                                         .strong()
                                         .color(egui::Color32::from_rgb(20, 18, 10)),
                                 )
-                                .fill(egui::Color32::from_rgba_unmultiplied(244, 187, 68, 220)),
-                            )
-                            .clicked()
-                        {
-                            if is_single_player {
-                                play_again_bot = true;
-                            } else {
-                                next_state.set(GameState::InGame);
+                                .fill(egui::Color32::from_rgba_unmultiplied(244, 187, 68, 220))
+                                .min_size(egui::vec2(btn_w, 32.0)),
+                            );
+                            if !hover.is_empty() {
+                                response =
+                                    response.on_hover_text(hover).on_disabled_hover_text(hover);
+                            }
+                            if response.clicked() {
+                                if is_online {
+                                    rematch.press();
+                                } else if is_single_player {
+                                    play_again_bot = true;
+                                } else {
+                                    next_state.set(GameState::InGame);
+                                }
                             }
                         }
                         let back_label =

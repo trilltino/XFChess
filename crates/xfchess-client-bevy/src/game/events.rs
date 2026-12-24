@@ -101,19 +101,6 @@ pub struct DrawResponseEvent {
 }
 
 #[derive(Message, Debug, Clone, ::serde::Serialize, ::serde::Deserialize)]
-pub struct RematchOfferEvent {
-    pub player: String,
-    pub remote: bool,
-}
-
-#[derive(Message, Debug, Clone, ::serde::Serialize, ::serde::Deserialize)]
-pub struct RematchResponseEvent {
-    pub player: String,
-    pub accepted: bool,
-    pub remote: bool,
-}
-
-#[derive(Message, Debug, Clone, ::serde::Serialize, ::serde::Deserialize)]
 pub struct FlagTimeoutEvent {
     pub flagged_player: String,
     pub remote: bool,

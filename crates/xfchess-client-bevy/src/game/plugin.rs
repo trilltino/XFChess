@@ -59,7 +59,6 @@ impl Plugin for GamePlugin {
             .init_resource::<super::systems::network_move::ChainDrawGate>()
             .init_resource::<super::systems::draw_claims::ClaimUi>()
             .init_resource::<super::systems::draw_claims::PendingRemoteClaims>()
-            .init_resource::<super::systems::network_move::PendingRematchOffer>()
             .init_resource::<crate::ui::game::ChatState>()
             .init_resource::<super::replay::PgnReplayState>()
             .init_resource::<crate::ui::game::game_ui::TimeoutHourglassState>()
@@ -102,8 +101,6 @@ impl Plugin for GamePlugin {
             .add_message::<super::systems::draw_claims::DrawClaimFiled>()
             .add_message::<super::systems::draw_claims::RemoteDrawClaim>()
             .add_message::<crate::game::events::DrawResponseEvent>()
-            .add_message::<crate::game::events::RematchOfferEvent>()
-            .add_message::<crate::game::events::RematchResponseEvent>()
             .add_message::<crate::game::events::FlagTimeoutEvent>();
 
         app.add_plugins(AIPlugin);
@@ -133,7 +130,7 @@ impl Plugin for GamePlugin {
             |mut pending: ResMut<PendingGameOver>| pending.active = false,
         );
         // A draw offer belongs to one game; it must not leak into a resumed or
-        // following one. (Chat is scoped by game id, rematch offers outlive the game.)
+        // following one. (Chat is scoped by game id.)
         app.add_systems(
             OnExit(GameState::InGame),
             |mut draw: ResMut<super::systems::network_move::PendingDrawOffer>| draw.clear(),
@@ -289,7 +286,6 @@ impl Plugin for GamePlugin {
                 crate::game::systems::network_move::watch_draw_offers,
                 crate::game::systems::network_move::handle_draw_response_events,
                 crate::game::systems::network_move::expire_draw_offers,
-                crate::game::systems::network_move::watch_rematch_offers,
                 crate::ui::game::drain_chat_messages,
                 // Keep checking until move and capture animations finish; a
                 // change-only gate would miss completion on a later frame.
@@ -359,7 +355,6 @@ impl Plugin for GamePlugin {
             (
                 crate::ui::game::game_ui::game_status_ui,
                 crate::ui::game::game_ui::draw_offer_ui,
-                crate::ui::game::game_ui::rematch_offer_ui,
                 crate::ui::game_2d::render_2d_board,
                 crate::ui::game::promotion_ui::promotion_ui_system,
                 crate::ui::game::promotion_ui::premove_promotion_ui,

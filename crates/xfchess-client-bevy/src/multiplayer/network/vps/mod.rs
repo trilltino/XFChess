@@ -10,6 +10,7 @@ pub mod lichess;
 pub mod money_actions;
 pub mod p2p;
 pub mod profile_social;
+pub mod rematch;
 pub mod session;
 pub mod social;
 pub mod tournament;
@@ -43,6 +44,7 @@ pub use p2p::{
     p2p_list_games, p2p_list_games_filtered, p2p_poll_messages, p2p_send_message, P2PGameListing,
     P2PListFilter,
 };
+pub use rematch::{rematch_request, RematchRequest, RematchStatus};
 pub use session::{
     abandon_session, activate_session, create_session, fetch_platform_fee_lamports, session_status,
     track_global_session_game, verify_global_session, SessionStatus,

@@ -362,8 +362,6 @@ pub fn handle_game_control_messages(
     mut network_events: MessageReader<NetworkEvent>,
     mut draw_offer: MessageWriter<crate::game::events::DrawOfferEvent>,
     mut draw_response: MessageWriter<crate::game::events::DrawResponseEvent>,
-    mut rematch_offer: MessageWriter<crate::game::events::RematchOfferEvent>,
-    mut rematch_response: MessageWriter<crate::game::events::RematchResponseEvent>,
     mut flag_timeout: MessageWriter<crate::game::events::FlagTimeoutEvent>,
     network_state: Res<OnlineNetworkState>,
     session: Option<Res<crate::multiplayer::network::online_game_session::OnlineGameSession>>,
@@ -402,21 +400,6 @@ pub fn handle_game_control_messages(
                     remote: true,
                 });
             }
-            NetworkMessage::RematchOffer { player, .. } => {
-                rematch_offer.write(crate::game::events::RematchOfferEvent {
-                    player: player.clone(),
-                    remote: true,
-                });
-            }
-            NetworkMessage::RematchResponse {
-                player, accepted, ..
-            } => {
-                rematch_response.write(crate::game::events::RematchResponseEvent {
-                    player: player.clone(),
-                    accepted: *accepted,
-                    remote: true,
-                });
-            }
             NetworkMessage::Ping {
                 game_id,
                 timestamp_ms,
@@ -438,8 +421,6 @@ pub fn handle_game_control_messages(
 pub fn send_local_draw_events(
     mut local_draw_offers: MessageReader<crate::game::events::DrawOfferEvent>,
     mut local_draw_responses: MessageReader<crate::game::events::DrawResponseEvent>,
-    mut local_rematch_offers: MessageReader<crate::game::events::RematchOfferEvent>,
-    mut local_rematch_responses: MessageReader<crate::game::events::RematchResponseEvent>,
     mut local_flag_timeouts: MessageReader<crate::game::events::FlagTimeoutEvent>,
     mut local_resigns: MessageReader<crate::game::events::ResignEvent>,
     network_state: Res<OnlineNetworkState>,
@@ -468,25 +449,6 @@ pub fn send_local_draw_events(
             continue;
         }
         let _ = tx.send(NetworkMessage::DrawResponse {
-            game_id,
-            player: ev.player.clone(),
-            accepted: ev.accepted,
-        });
-    }
-    for ev in local_rematch_offers.read() {
-        if ev.remote {
-            continue;
-        }
-        let _ = tx.send(NetworkMessage::RematchOffer {
-            game_id,
-            player: ev.player.clone(),
-        });
-    }
-    for ev in local_rematch_responses.read() {
-        if ev.remote {
-            continue;
-        }
-        let _ = tx.send(NetworkMessage::RematchResponse {
             game_id,
             player: ev.player.clone(),
             accepted: ev.accepted,

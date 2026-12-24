@@ -153,10 +153,13 @@ pub enum NetworkMessage {
         game_id: u64,
         timestamp_ms: u64,
     },
+    /// Unused since the server arranges rematches. Kept, because removing a variant would
+    /// renumber the ones after it for older clients.
     RematchOffer {
         game_id: u64,
         player: String,
     },
+    /// Unused; see [`Self::RematchOffer`].
     RematchResponse {
         game_id: u64,
         player: String,

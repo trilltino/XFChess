@@ -17,6 +17,7 @@ pub mod traits;
 pub mod types;
 
 pub mod network;
+pub mod rematch;
 #[cfg(feature = "solana")]
 pub mod resume;
 #[cfg(feature = "solana")]
@@ -78,6 +79,7 @@ impl Plugin for MultiplayerPlugin {
             monitoring::GameHealthMonitorPlugin,
             session_restore::SessionRestorePlugin,
             casual_resume::CasualResumePlugin,
+            rematch::RematchPlugin,
         ));
 
         #[cfg(feature = "solana")]

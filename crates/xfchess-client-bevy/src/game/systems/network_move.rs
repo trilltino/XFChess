@@ -644,11 +644,6 @@ mod application_tests {
     }
 }
 
-#[derive(Resource, Default)]
-pub struct PendingRematchOffer {
-    pub from_player: Option<String>,
-}
-
 /// Set while a wagered game with a connected wallet is running: its draw offers and
 /// acceptances are recorded on-chain first, by the chain layer, and announced after.
 #[derive(Resource, Default)]
@@ -727,37 +722,16 @@ pub fn watch_draw_offers(
 
 /// Retire offers that can no longer be answered: the position moved on (playing
 /// on declines), the game ended, or the prompt timed out. Draw offers and answers
-/// are durable on the Braid log, so a dropped link neither loses nor revives
-/// them; only the gossip-only rematch prompt is dropped with the link.
+/// are durable on the Braid log, so a dropped link neither loses nor revives them.
 pub fn expire_draw_offers(
     mut pending: ResMut<PendingDrawOffer>,
-    mut rematch: ResMut<PendingRematchOffer>,
     game_over: Res<GameOverState>,
     engine: Res<ChessEngine>,
-    p2p: Option<Res<crate::multiplayer::network::p2p::P2PConnectionState>>,
-    mut last_link: Local<Option<crate::multiplayer::network::p2p::P2PConnectionStatus>>,
 ) {
-    use crate::multiplayer::network::p2p::P2PConnectionStatus;
-
     if game_over.is_game_over() {
         pending.clear();
     } else if pending.is_pending() || pending.offered.is_some() {
         pending.lapse_for_position(position_ply(&engine));
-    }
-
-    if let Some(p2p) = p2p {
-        let broken = |s: &P2PConnectionStatus| {
-            matches!(
-                s,
-                P2PConnectionStatus::Disconnected | P2PConnectionStatus::Error(_)
-            )
-        };
-        let previous = last_link.replace(p2p.status.clone());
-        if previous.as_ref().is_some_and(|prev| *prev != p2p.status)
-            && (broken(&p2p.status) || previous.as_ref().is_some_and(broken))
-        {
-            rematch.from_player = None;
-        }
     }
 
     pending.expire(std::time::Instant::now());
@@ -791,18 +765,6 @@ pub fn handle_draw_response_events(
         }
         // Either way, clear the pending offer.
         pending.clear();
-    }
-}
-
-pub fn watch_rematch_offers(
-    mut events: MessageReader<crate::game::events::RematchOfferEvent>,
-    mut pending: ResMut<PendingRematchOffer>,
-) {
-    for ev in events.read() {
-        if ev.remote {
-            info!("[REMATCH] Received rematch offer from {}", ev.player);
-            pending.from_player = Some(ev.player.clone());
-        }
     }
 }
 
