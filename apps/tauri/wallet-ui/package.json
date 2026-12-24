@@ -11,7 +11,7 @@
     "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
-    "@privy-io/react-auth": "^3.37.4",
+    "@privy-io/react-auth": "^3.53.1",
     "@solana-program/memo": "0.13.0",
     "@solana-program/system": "0.14.0",
     "@solana-program/token": "0.16.0",
@@ -32,8 +32,8 @@
     "buffer": "^6.0.3",
     "jsdom": "^29.1.1",
     "typescript": "^7.0.2",
-    "vite": "^8.1.5",
+    "vite": "^8.4.4",
     "vite-plugin-node-polyfills": "^0.28.0",
-    "vitest": "^4.1.10"
+    "vitest": "^4.1.11"
   }
 }
