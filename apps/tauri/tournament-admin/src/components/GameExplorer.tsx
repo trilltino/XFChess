@@ -116,12 +116,6 @@ export default function GameExplorer() {
     setActionMsg(r.ok ? "Game flagged for review." : `Error: ${r.error?.message}`);
   };
 
-  const handleForceResign = async (color: "white" | "black") => {
-    if (!selectedGame) return;
-    const r = await apiClient.forceResign(Number(selectedGame.id), color);
-    setActionMsg(r.ok ? `Force resign sent (${color}).` : `Error: ${r.error?.message}`);
-  };
-
   const copyPgn = () => {
     if (!bundle?.pgn) return;
     navigator.clipboard.writeText(bundle.pgn).catch(() => {});
@@ -262,8 +256,6 @@ export default function GameExplorer() {
                 </div>
                 <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", justifyContent: "flex-end" }}>
                   <button onClick={handleFlag} style={{ ...inputS, color: "#f59e0b", borderColor: "#f59e0b", cursor: "pointer" }}>FLAG</button>
-                  <button onClick={() => handleForceResign("white")} style={{ ...inputS, color: "#f87171", borderColor: "#ef4444", cursor: "pointer" }}>RESIGN WHITE</button>
-                  <button onClick={() => handleForceResign("black")} style={{ ...inputS, color: "#f87171", borderColor: "#ef4444", cursor: "pointer" }}>RESIGN BLACK</button>
                 </div>
               </div>
               {actionMsg && <div style={{ marginTop: "8px", color: actionMsg.startsWith("Error") ? "#f87171" : "#4ade80", fontSize: "12px" }}>{actionMsg}</div>}

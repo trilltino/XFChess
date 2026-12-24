@@ -6,6 +6,7 @@ export type Page =
   | "tournaments"
   | "create"
   | "detail"
+  | "offline"
   | "live-games"
   | "explorer"
   | "puzzles"
@@ -28,7 +29,13 @@ export interface NavGroup {
 
 export const NAV_GROUPS: NavGroup[] = [
   { title: "OVERVIEW", items: [{ id: "dashboard", label: "Dashboard" }] },
-  { title: "EVENTS", items: [{ id: "tournaments", label: "Tournaments" }] },
+  {
+    title: "EVENTS",
+    items: [
+      { id: "tournaments", label: "Tournaments" },
+      { id: "offline", label: "Offline Events" },
+    ],
+  },
   {
     title: "GAMES",
     items: [

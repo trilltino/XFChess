@@ -6,6 +6,7 @@ import TitleBar from "./components/common/TitleBar";
 import TournamentsPage from "./components/tournaments/TournamentsPage";
 import CreateTournament from "./components/tournaments/CreateTournament";
 import TournamentDetail from "./components/tournaments/TournamentDetail";
+import OfflineTournamentAdmin from "./components/tournaments/OfflineTournamentAdmin";
 import GameExplorer from "./components/GameExplorer";
 import PlayersPage from "./components/PlayersPage";
 import MatchManagement from "./components/MatchManagement";
@@ -80,6 +81,8 @@ function AppContent() {
             onOpenTournament={openTournament}
           />
         ) : null;
+      case "offline":
+        return <OfflineTournamentAdmin />;
       case "dashboard":
         return <Dashboard onOpenDisputes={() => setCurrentPage("moderation")} />;
       case "live-games":

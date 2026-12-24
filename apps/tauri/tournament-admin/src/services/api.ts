@@ -510,10 +510,6 @@ class ApiClient {
   }
 
   // Game admin
-  async forceResign(gameId: number, winner: string) {
-    return this.request<any>(`/admin/games/${gameId}/force-resign`, { method: "POST", body: JSON.stringify({ winner }) });
-  }
-
   async flagGame(gameId: number, reason: string) {
     return this.request<any>(`/admin/games/${gameId}/flag`, { method: "POST", body: JSON.stringify({ reason }) });
   }
@@ -534,10 +530,6 @@ class ApiClient {
 
   async getTournamentAuditLog(tournamentId: number, limit = 100) {
     return this.request<any>(`/admin/audit-log?limit=${limit}&tournament_id=${tournamentId}`);
-  }
-
-  async getLogsStream() {
-    return this.request<any>("/admin/logs/stream");
   }
 
   async debugTransaction(signature: string) {

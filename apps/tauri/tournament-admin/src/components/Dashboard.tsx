@@ -94,16 +94,6 @@ export default function Dashboard({ onOpenDisputes }: { onOpenDisputes?: () => v
     }, 10000);
   }, [activeTab, backendUrl]);
 
-  useEffect(() => {
-    if (activeTab !== "CONSOLE") return;
-    return startPolling(async active => {
-      const r = await apiClient.getLogsStream();
-      if (active() && r.ok && r.data?.lines) {
-        setLogs(prev => [...prev, ...(r.data.lines as string[]).filter(l => !prev.includes(l))].slice(-200));
-      }
-    }, 5000);
-  }, [activeTab, backendUrl]);
-
   const showDeploymentCommand = () => {
     const commands = deploymentCommands(getOpsConfig());
     addLog(commands.problem ?? `Run from the repository terminal: ${commands.deploy}`);
@@ -164,7 +154,7 @@ export default function Dashboard({ onOpenDisputes }: { onOpenDisputes?: () => v
           {activeTab === "CONSOLE" && (
             <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
               <div style={{ flex: 1, padding: "1.25rem", overflowY: "auto", fontFamily: "monospace", fontSize: "12px", lineHeight: "1.6" }}>
-                {logs.length === 0 && <div style={{ color: "rgba(255,255,255,0.1)" }}>Waiting for log output…</div>}
+                {logs.length === 0 && <div style={{ color: "rgba(255,255,255,0.1)" }}>Messages from this panel show here. For server logs, run journalctl on the server.</div>}
                 {logs.map((l, i) => {
                   const col = l.includes("ERROR") ? "#f87171" : l.includes("WARN") ? "#fbbf24" : "var(--primary)";
                   return <div key={i} style={{ marginBottom: "2px", color: col }}><span style={{ color: "var(--accent)", marginRight: "8px", opacity: 0.7 }}>&gt;</span>{l}</div>;
