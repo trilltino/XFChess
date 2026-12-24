@@ -1,5 +1,4 @@
 use bevy::prelude::*;
-use std::collections::VecDeque;
 
 use crate::core::state::GameState;
 use crate::game::events::GameStartedEvent;
@@ -19,13 +18,11 @@ pub struct PendingJoinerInfo {
 
 #[derive(Resource)]
 pub struct P2PVpsState {
-    pub use_vps_relay: bool,
     pub last_poll: Option<std::time::Instant>,
     list_request:
         Option<crate::core::net_task::Pending<Result<Vec<vps_client::P2PGameListing>, String>>>,
     pub cached_games: Vec<VpsGameListing>,
     pub cached_games_revision: u64,
-    pub outgoing_queue: VecDeque<(String, String)>, // (game_id, message_json)
     pub poll_index: usize,
     pub response_tx: Sender<VpsResponse>,
     pub response_rx: Receiver<VpsResponse>,
@@ -66,12 +63,10 @@ impl Default for P2PVpsState {
     fn default() -> Self {
         let (tx, rx) = crossbeam_channel::unbounded();
         Self {
-            use_vps_relay: true,
             last_poll: None,
             list_request: None,
             cached_games: Vec::new(),
             cached_games_revision: 0,
-            outgoing_queue: VecDeque::new(),
             poll_index: 0,
             response_tx: tx,
             response_rx: rx,
@@ -141,7 +136,6 @@ impl Plugin for P2PVpsPlugin {
                     poll_for_joiner_messages,
                     poll_for_game_start_message,
                     handle_vps_responses,
-                    send_vps_messages,
                 )
                     .chain()
                     .in_set(crate::core::schedule::ReceiveSet::Relay),
@@ -270,7 +264,7 @@ fn poll_vps_game_list(
                 false
             }
         });
-    let browser = menu.filter(|_| visible && vps_state.use_vps_relay);
+    let browser = menu.filter(|_| visible);
     if browser != *previous_browser {
         vps_state.last_poll = None;
         *previous_browser = browser;
@@ -660,51 +654,8 @@ fn handle_vps_responses(
     }
 }
 
-fn send_vps_messages(
-    mut vps_state: ResMut<P2PVpsState>,
-    _p2p_state: Res<P2PConnectionState>,
-    network_state: Res<OnlineNetworkState>,
-) {
-    if !vps_state.use_vps_relay {
-        return;
-    }
-
-    let (Some(id), Some(secret_key_bytes)) = (
-        network_state.node_id.as_ref(),
-        network_state.secret_key_bytes,
-    ) else {
-        return;
-    };
-    let node_id = bs58::encode(id.as_bytes()).into_string();
-
-    while let Some((game_id, message)) = vps_state.outgoing_queue.pop_front() {
-        let game_id_clone = game_id.clone();
-        if let Err(e) =
-            vps_client::p2p_send_message(game_id_clone, &node_id, &message, &secret_key_bytes)
-        {
-            error!("[P2P VPS] Failed to send message: {}", e);
-            vps_state.outgoing_queue.push_back((game_id, message));
-            break;
-        }
-    }
-}
-
 pub(crate) fn parse_game_id_u64(game_id: &str) -> u64 {
     crate::multiplayer::network::online_game_session::numeric_game_id(game_id)
-}
-
-pub fn queue_vps_message(vps_state: &mut P2PVpsState, game_id: String, message: String) {
-    if vps_state.use_vps_relay {
-        vps_state.outgoing_queue.push_back((game_id, message));
-    }
-}
-
-pub fn set_vps_relay_mode(vps_state: &mut P2PVpsState, enabled: bool) {
-    vps_state.use_vps_relay = enabled;
-    info!(
-        "[P2P VPS] Relay mode: {}",
-        if enabled { "enabled" } else { "disabled" }
-    );
 }
 
 #[cfg(test)]

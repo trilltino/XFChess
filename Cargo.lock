@@ -1599,7 +1599,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "16e2cdb6d5ed835199484bb92bb8b3edd526effe995c61732580439c1a67e2e9"
 dependencies = [
  "base64 0.22.1",
- "http 1.5.0",
+ "http",
  "log",
  "url",
 ]
@@ -1663,7 +1663,7 @@ dependencies = [
  "axum-core 0.4.5",
  "bytes",
  "futures-util",
- "http 1.5.0",
+ "http",
  "http-body",
  "http-body-util",
  "itoa",
@@ -1691,7 +1691,7 @@ dependencies = [
  "bytes",
  "form_urlencoded",
  "futures-util",
- "http 1.5.0",
+ "http",
  "http-body",
  "http-body-util",
  "hyper",
@@ -1725,7 +1725,7 @@ dependencies = [
  "async-trait",
  "bytes",
  "futures-util",
- "http 1.5.0",
+ "http",
  "http-body",
  "http-body-util",
  "mime",
@@ -1744,7 +1744,7 @@ checksum = "08c78f31d7b1291f7ee735c1c6780ccde7785daae9a9206026862dab7d8792d1"
 dependencies = [
  "bytes",
  "futures-core",
- "http 1.5.0",
+ "http",
  "http-body",
  "http-body-util",
  "mime",
@@ -1767,7 +1767,7 @@ dependencies = [
  "bytesize",
  "cookie",
  "expect-json",
- "http 1.5.0",
+ "http",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -1883,7 +1883,6 @@ dependencies = [
  "base64 0.23.1",
  "bincode",
  "borsh 1.8.1",
- "braid-iroh",
  "braid_chess",
  "bs58",
  "bytes",
@@ -1895,7 +1894,6 @@ dependencies = [
  "ephemeral-rollups-sdk",
  "futures",
  "hex",
- "iroh-gossip",
  "jsonwebtoken",
  "once_cell",
  "parking_lot",
@@ -1914,7 +1912,6 @@ dependencies = [
  "solana-rpc-client",
  "solana-sdk 5.0.0",
  "solana-system-interface 3.3.0",
- "solana-transaction-status 4.3.2",
  "sqlx",
  "swiss-pairing",
  "sysinfo 0.33.1",
@@ -1922,7 +1919,6 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-stream",
- "tokio-tungstenite 0.20.1",
  "tokio-util 0.7.20",
  "tower 0.4.13",
  "tower-http 0.7.0",
@@ -3866,7 +3862,7 @@ dependencies = [
  "futures",
  "getrandom 0.2.17",
  "gloo-timers",
- "http 1.5.0",
+ "http",
  "httpdate",
  "js-sys",
  "rand 0.8.8",
@@ -3898,7 +3894,7 @@ dependencies = [
  "braid_chess",
  "bytes",
  "futures",
- "http 1.5.0",
+ "http",
  "iroh",
  "iroh-gossip",
  "iroh-h3-axum",
@@ -7382,7 +7378,7 @@ dependencies = [
  "fnv",
  "futures-core",
  "futures-sink",
- "http 1.5.0",
+ "http",
  "indexmap 2.14.2",
  "slab",
  "tokio",
@@ -7399,7 +7395,7 @@ dependencies = [
  "bytes",
  "fastrand",
  "futures-util",
- "http 1.5.0",
+ "http",
  "pin-project-lite",
  "tokio",
 ]
@@ -7660,17 +7656,6 @@ dependencies = [
 
 [[package]]
 name = "http"
-version = "0.2.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "601cbb57e577e2f5ef5be8e7b83f0f63994f25aa94d673e54a92d5c516d101f1"
-dependencies = [
- "bytes",
- "fnv",
- "itoa",
-]
-
-[[package]]
-name = "http"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "918d3568bebf352712bc2ef3d46a8bcf1a75b373be6539de198e9105cbbf9ce0"
@@ -7686,7 +7671,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca2a8f2913ee65f60facd6a5905613afaa448497a0230cc41ce022d93290bc2c"
 dependencies = [
  "bytes",
- "http 1.5.0",
+ "http",
 ]
 
 [[package]]
@@ -7697,7 +7682,7 @@ checksum = "23169fe34a5fbcdd3f3862e78fb9b6fccd5f02a6dc6f732547005d45631ce71c"
 dependencies = [
  "bytes",
  "futures-core",
- "http 1.5.0",
+ "http",
  "http-body",
  "pin-project-lite",
 ]
@@ -7746,7 +7731,7 @@ dependencies = [
  "futures-channel",
  "futures-core",
  "h2",
- "http 1.5.0",
+ "http",
  "http-body",
  "httparse",
  "httpdate",
@@ -7763,7 +7748,7 @@ version = "0.27.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dfa8e654703247911e29c23fbeaa261834bd9bb74efba2f9acddc37bfb127f53"
 dependencies = [
- "http 1.5.0",
+ "http",
  "hyper",
  "hyper-util",
  "rustls",
@@ -7796,7 +7781,7 @@ dependencies = [
  "bytes",
  "futures-channel",
  "futures-util",
- "http 1.5.0",
+ "http",
  "http-body",
  "httparse",
  "hyper",
@@ -8014,7 +7999,7 @@ dependencies = [
  "attohttpc",
  "bytes",
  "futures",
- "http 1.5.0",
+ "http",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -8210,7 +8195,7 @@ dependencies = [
  "ed25519-dalek 3.0.0",
  "futures-util",
  "getrandom 0.4.3",
- "http 1.5.0",
+ "http",
  "ipnet",
  "iroh-base",
  "iroh-dns",
@@ -8336,7 +8321,7 @@ dependencies = [
  "bytes",
  "futures-lite",
  "h3",
- "http 1.5.0",
+ "http",
  "http-body",
  "iroh",
  "iroh-h3",
@@ -8356,7 +8341,7 @@ dependencies = [
  "dashmap 6.1.0",
  "futures",
  "h3",
- "http 1.5.0",
+ "http",
  "http-body",
  "http-body-util",
  "iroh",
@@ -8407,7 +8392,7 @@ dependencies = [
  "data-encoding",
  "derive_more 2.1.1",
  "getrandom 0.4.3",
- "http 1.5.0",
+ "http",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -12709,7 +12694,7 @@ dependencies = [
  "futures-core",
  "futures-util",
  "h2",
- "http 1.5.0",
+ "http",
  "http-body",
  "http-body-util",
  "hyper",
@@ -12752,7 +12737,7 @@ dependencies = [
  "futures-core",
  "futures-util",
  "h2",
- "http 1.5.0",
+ "http",
  "http-body",
  "http-body-util",
  "hyper",
@@ -12793,7 +12778,7 @@ checksum = "57f17d28a6e6acfe1733fe24bcd30774d13bffa4b8a22535b4c8c98423088d4e"
 dependencies = [
  "anyhow",
  "async-trait",
- "http 1.5.0",
+ "http",
  "reqwest 0.12.28",
  "serde",
  "thiserror 1.0.69",
@@ -12954,7 +12939,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-util",
- "http 1.5.0",
+ "http",
  "mime",
  "rand 0.10.3",
  "thiserror 2.0.21",
@@ -20604,7 +20589,7 @@ dependencies = [
  "glob",
  "gtk",
  "heck 0.5.0",
- "http 1.5.0",
+ "http",
  "image",
  "jni 0.21.1",
  "libc",
@@ -20788,7 +20773,7 @@ dependencies = [
  "bytes",
  "cookie_store",
  "data-url",
- "http 1.5.0",
+ "http",
  "regex",
  "reqwest 0.12.28",
  "schemars 0.8.22",
@@ -20852,7 +20837,7 @@ dependencies = [
  "cookie",
  "dpi",
  "gtk",
- "http 1.5.0",
+ "http",
  "jni 0.21.1",
  "objc2 0.6.4",
  "objc2-ui-kit 0.3.2",
@@ -20875,7 +20860,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b83849ee63ecb27a8e8d0fe51915ca215076914aca43f96db1179f0f415f6cd9"
 dependencies = [
  "gtk",
- "http 1.5.0",
+ "http",
  "jni 0.21.1",
  "log",
  "objc2 0.6.4",
@@ -20908,7 +20893,7 @@ dependencies = [
  "dunce",
  "glob",
  "html5ever 0.29.1",
- "http 1.5.0",
+ "http",
  "infer",
  "json-patch 3.0.1",
  "kuchikiki",
@@ -21236,18 +21221,6 @@ dependencies = [
 
 [[package]]
 name = "tokio-tungstenite"
-version = "0.20.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "212d5dcb2a1ce06d81107c3d0ffa3121fe974b73f068c8282cb1c32328113b6c"
-dependencies = [
- "futures-util",
- "log",
- "tokio",
- "tungstenite 0.20.1",
-]
-
-[[package]]
-name = "tokio-tungstenite"
 version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d25a406cddcc431a75d3d9afc6a7c0f7428d4891dd973e4d54c56b46127bf857"
@@ -21315,7 +21288,7 @@ dependencies = [
  "futures-core",
  "futures-sink",
  "getrandom 0.4.3",
- "http 1.5.0",
+ "http",
  "httparse",
  "rand 0.10.3",
  "ring",
@@ -21480,7 +21453,7 @@ dependencies = [
  "bytes",
  "flate2",
  "h2",
- "http 1.5.0",
+ "http",
  "http-body",
  "http-body-util",
  "hyper",
@@ -21576,7 +21549,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-util",
- "http 1.5.0",
+ "http",
  "http-body",
  "http-body-util",
  "pin-project-lite",
@@ -21598,7 +21571,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-util",
- "http 1.5.0",
+ "http",
  "http-body",
  "http-body-util",
  "http-range-header",
@@ -21840,32 +21813,13 @@ checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 
 [[package]]
 name = "tungstenite"
-version = "0.20.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9e3dac10fd62eaf6617d3a904ae222845979aec67c615d1c842b4002c7666fb9"
-dependencies = [
- "byteorder",
- "bytes",
- "data-encoding",
- "http 0.2.12",
- "httparse",
- "log",
- "rand 0.8.8",
- "sha1 0.10.6",
- "thiserror 1.0.69",
- "url",
- "utf-8",
-]
-
-[[package]]
-name = "tungstenite"
 version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8628dcc84e5a09eb3d8423d6cb682965dea9133204e8fb3efee74c2a0c259442"
 dependencies = [
  "bytes",
  "data-encoding",
- "http 1.5.0",
+ "http",
  "httparse",
  "log",
  "rand 0.9.5",
@@ -21885,7 +21839,7 @@ checksum = "6c01152af293afb9c7c2a57e4b559c5620b421f6d133261c60dd2d0cdb38e6b8"
 dependencies = [
  "bytes",
  "data-encoding",
- "http 1.5.0",
+ "http",
  "httparse",
  "log",
  "rand 0.9.5",
@@ -23720,7 +23674,7 @@ dependencies = [
  "base64 0.22.1",
  "deadpool",
  "futures",
- "http 1.5.0",
+ "http",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -23794,7 +23748,7 @@ dependencies = [
  "dunce",
  "gdkx11",
  "gtk",
- "http 1.5.0",
+ "http",
  "javascriptcore-rs",
  "jni 0.21.1",
  "libc",
@@ -23941,7 +23895,6 @@ dependencies = [
  "bevy_text",
  "bevy_ui",
  "bincode",
- "borsh 1.8.1",
  "braid-http",
  "braid-iroh",
  "braid_chess",
@@ -23965,7 +23918,6 @@ dependencies = [
  "parking_lot",
  "proptest",
  "rand 0.10.3",
- "regex",
  "reqwest 0.13.4",
  "rfd",
  "rustls-platform-verifier 0.7.0",
@@ -23984,16 +23936,13 @@ dependencies = [
  "tracing-appender",
  "tracing-subscriber",
  "uuid",
- "web-time",
  "webbrowser",
- "windows 0.61.3",
  "winit",
  "xfchess-client-bevy",
  "xfchess-client-compat",
  "xfchess-game",
  "xfchess-rules",
  "xfchess-stockfish",
- "zstd",
 ]
 
 [[package]]
@@ -24059,7 +24008,6 @@ dependencies = [
  "bevy_text",
  "bevy_ui",
  "bincode",
- "borsh 1.8.1",
  "braid-http",
  "braid-iroh",
  "braid_chess",
@@ -24083,7 +24031,6 @@ dependencies = [
  "parking_lot",
  "proptest",
  "rand 0.10.3",
- "regex",
  "reqwest 0.13.4",
  "rfd",
  "rustls-platform-verifier 0.7.0",
@@ -24102,7 +24049,6 @@ dependencies = [
  "tracing-appender",
  "tracing-subscriber",
  "uuid",
- "web-time",
  "webbrowser",
  "windows 0.61.3",
  "winit",
@@ -24114,7 +24060,6 @@ dependencies = [
  "xfchess-platform-api",
  "xfchess-rules",
  "xfchess-stockfish",
- "zstd",
 ]
 
 [[package]]

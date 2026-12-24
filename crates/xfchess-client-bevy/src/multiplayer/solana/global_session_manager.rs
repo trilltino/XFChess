@@ -9,7 +9,6 @@ use solana_sdk::{
     instruction::AccountMeta,
     pubkey::Pubkey,
     signature::{Keypair, Signer},
-    transaction::Transaction,
 };
 use solana_system_interface::program as system_program;
 use std::path::PathBuf;
@@ -418,30 +417,6 @@ pub fn build_global_join_game_ix(
         accounts,
         data,
     }
-}
-
-pub fn build_first_time_auth_tx(
-    program_id: &Pubkey,
-    player: &Pubkey,
-    session_key: Pubkey,
-    deposit_lamports: u64,
-) -> (Transaction, Pubkey) {
-    let (session_pda, _bump) = find_global_session_pda(program_id, player);
-    let authorize_ix = build_authorize_global_session_ix(
-        program_id,
-        player,
-        &session_pda,
-        AuthorizeGlobalSessionArgs {
-            session_key,
-            duration_secs: None,
-            spending_limit: None,
-            max_wager: None,
-            games: None,
-            deposit_lamports,
-        },
-    );
-    let tx = Transaction::new_with_payer(&[authorize_ix], Some(player));
-    (tx, session_pda)
 }
 
 fn push_option_i64(buf: &mut Vec<u8>, v: Option<i64>) {

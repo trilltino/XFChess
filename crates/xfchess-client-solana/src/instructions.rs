@@ -459,23 +459,6 @@ pub fn claim_draw_ix(
     })
 }
 
-pub fn claim_timeout_ix(program_id: Pubkey, game_id: u64, caller: Pubkey) -> Result<Instruction> {
-    let game_pda =
-        Pubkey::find_program_address(&[GAME_SEED, &game_id.to_le_bytes()], &program_id).0;
-
-    let mut data = anchor_discriminator("claim_timeout").to_vec();
-    data.extend_from_slice(&game_id.to_le_bytes());
-
-    Ok(Instruction {
-        program_id,
-        accounts: vec![
-            AccountMeta::new(game_pda, false),
-            AccountMeta::new_readonly(caller, true),
-        ],
-        data,
-    })
-}
-
 pub fn authorize_session_key_ix(
     program_id: Pubkey,
     player: Pubkey,

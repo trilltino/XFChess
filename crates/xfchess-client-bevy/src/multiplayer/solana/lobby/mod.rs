@@ -10,8 +10,8 @@ use tokio::sync::oneshot;
 
 use crate::multiplayer::solana::integration::state::DEVNET_RPC_URL;
 use crate::solana::instructions::{
-    accept_draw_ix, authorize_session_key_ix, claim_timeout_ix, create_game_ix, join_game_ix,
-    offer_draw_ix, GAME_SEED, PROGRAM_ID as SOLANA_PROGRAM_ID,
+    accept_draw_ix, authorize_session_key_ix, create_game_ix, join_game_ix, offer_draw_ix,
+    GAME_SEED, PROGRAM_ID as SOLANA_PROGRAM_ID,
 };
 
 mod cancel;

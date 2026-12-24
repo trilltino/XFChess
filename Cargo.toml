@@ -117,9 +117,7 @@ futures = "=0.3"
 parking_lot = "=0.12"
 url = { version = "=2.5", features = ["serde"] }
 base64 = "=0.23.1"
-zstd = "=0.13"
 rand = "=0.10"
-regex = "=1.13.1"
 thiserror = "=2.0.21"
 anyhow = "=1.0.104"
 futures-lite = "=2.6.1"
@@ -131,7 +129,6 @@ tracing-appender = "=0.2.3"
 reqwest = { version = "=0.13.4", features = ["json", "blocking"] }
 bs58 = "=0.5.1"
 crossbeam-channel = "=0.5.17"
-web-time = "=1.1"
 
 [workspace.lints.clippy]
 unwrap_used = "deny"

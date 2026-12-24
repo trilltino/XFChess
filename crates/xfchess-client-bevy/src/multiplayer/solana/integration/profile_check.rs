@@ -141,13 +141,3 @@ pub fn handle_profile_check_tasks(mut solana_state: ResMut<SolanaIntegrationStat
         }
     }
 }
-
-pub fn auto_init_profile(solana_state: ResMut<SolanaIntegrationState>) {
-    if solana_state.wallet_pubkey.is_none() {
-        return;
-    }
-    if solana_state.profile_status != ProfileStatus::NoProfile {
-        return;
-    }
-    info!("[PROFILE] Auto-init profile called — would submit init_profile tx");
-}

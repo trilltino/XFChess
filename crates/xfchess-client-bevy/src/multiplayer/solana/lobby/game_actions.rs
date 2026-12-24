@@ -248,41 +248,6 @@ pub fn read_claim_result(base_rpc_url: &str, game_id: u64) -> Result<ClaimResult
     }
 }
 
-pub fn spawn_claim_timeout(
-    rpc_url: String,
-    wallet_pubkey: Pubkey,
-    game_id: u64,
-) -> oneshot::Receiver<Result<solana_sdk::signature::Signature, String>> {
-    let program_id: Pubkey = SOLANA_PROGRAM_ID.parse().unwrap_or_default();
-    let (tx, rx) = oneshot::channel();
-    crate::core::net_task::spawn_detached("lobby", move || {
-        futures_lite::future::block_on(async move {
-            let result = async_claim_timeout(rpc_url, wallet_pubkey, program_id, game_id).await;
-            if let Err(e) = &result {
-                error!("[TIMEOUT] claim_timeout on-chain tx failed: {e}");
-            }
-            let _ = tx.send(result);
-        })
-    });
-    rx
-}
-
-pub(super) async fn async_claim_timeout(
-    rpc_url: String,
-    wallet_pubkey: Pubkey,
-    program_id: Pubkey,
-    game_id: u64,
-) -> Result<solana_sdk::signature::Signature, String> {
-    use crate::multiplayer::solana::wallet_signer::sign_and_send;
-
-    let ix = claim_timeout_ix(program_id, game_id, wallet_pubkey)
-        .map_err(|e| format!("build claim_timeout_ix: {e}"))?;
-    let rpc_url = resolve_game_rpc(&rpc_url, game_id)?;
-    let sig = sign_and_send(&rpc_url, wallet_pubkey, &[ix], &[], "Claiming timeout")?;
-    info!("[TIMEOUT] claim_timeout confirmed on-chain: {sig}");
-    Ok(sig)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

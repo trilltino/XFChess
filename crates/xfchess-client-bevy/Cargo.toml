@@ -51,7 +51,6 @@ tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["env-filter"] }
 tracing-appender.workspace = true
 uuid.workspace = true
-web-time.workspace = true
 reqwest.workspace = true
 anchor-lang = { workspace = true, optional = true }
 xfchess-rules.workspace = true
@@ -74,15 +73,12 @@ crossbeam-channel.workspace = true
 thiserror.workspace = true
 solana-program = { workspace = true, optional = true }
 bs58.workspace = true
-borsh.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 egui.workspace = true
 bincode.workspace = true
-zstd.workspace = true
 futures.workspace = true
 base64.workspace = true
-regex.workspace = true
 parking_lot.workspace = true
 ed25519-dalek = "2"
 ephemeral-rollups-sdk = { workspace = true, optional = true }
