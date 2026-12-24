@@ -21,6 +21,14 @@ const CAPACITIES = [2, 4, 8, 16, 32, 64, 128, 256] as const;
 export const suggestedName = (format: CreateTournamentRequest["format"], maxPlayers: number, swissRounds?: number) =>
   `${maxPlayers}-player ${format === "Swiss" ? `Swiss ${swissRounds || 5}-round` : "Single-elimination"}`;
 
+/** Swiss rounds a field can play before two players must meet again. In an odd field each
+ *  player sits out once, so it gets one round more: 3 players play 3 rounds, 4 play 3. */
+export const roundsWithoutRematch = (players: number): number =>
+  Math.max(1, players % 2 === 1 ? players : players - 1);
+
+/** Five rounds, or fewer when a full field cannot play five without a rematch. */
+export const defaultRoundsFor = (capacity: number): number => Math.min(5, roundsWithoutRematch(capacity));
+
 // Mirrors the backend's default splits (signing/routes/tournament.rs) so a
 // 2-player tournament never advertises a 3rd-place share it can't pay out.
 const defaultSharesFor = (maxPlayers: number): CreateTournamentRequest["prize_shares"] => {
@@ -82,15 +90,19 @@ export default function CreateTournament({ onTournamentCreated, onCancel, initia
 
   const setCapacity = (capacity: number) => setForm(prev => {
     const untouched = JSON.stringify(prev.prize_shares) === JSON.stringify(defaultSharesFor(prev.max_players));
+    const roundsUntouched = prev.swiss_rounds === defaultRoundsFor(prev.max_players);
     return {
       ...prev,
       max_players: capacity as CreateTournamentRequest["max_players"],
       prize_shares: untouched ? defaultSharesFor(capacity) : prev.prize_shares,
+      swiss_rounds: roundsUntouched ? defaultRoundsFor(capacity) : prev.swiss_rounds,
       min_players: prev.min_players && prev.min_players > capacity ? capacity : prev.min_players,
     };
   });
 
   const name = form.name.trim() || suggestedName(form.format, form.max_players, form.swiss_rounds);
+  // The smallest field a Swiss event can start with; the backend's default minimum is 8.
+  const smallestField = form.min_players ?? Math.min(form.max_players, 8);
   const workingCapital = preflight?.cost?.working_capital_lamports ?? 0;
   const needed = workingCapital + prizeLamports;
   const affordable = Boolean(preflight?.cost && preflight?.wallet && preflight.wallet.balance_lamports >= needed);
@@ -209,6 +221,8 @@ export default function CreateTournament({ onTournamentCreated, onCancel, initia
           </div>
         </>}
       </div>
+      {form.format === "Swiss" && (form.swiss_rounds ?? 0) > roundsWithoutRematch(smallestField) &&
+        <Hint>{`If ${smallestField} players start, the rounds after round ${roundsWithoutRematch(smallestField)} are rematches.`}</Hint>}
     </>,
 
     // Money
