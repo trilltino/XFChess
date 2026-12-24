@@ -182,6 +182,7 @@ impl MoneyActionStore {
     /// Moves an action to `status`, and says whether it did. The checker may only move an
     /// action that is still open, so a check that finishes late cannot undo a result
     /// another one already wrote; an admin may move any action.
+    #[allow(clippy::too_many_arguments)]
     pub async fn transition(
         &self,
         id: &str,
