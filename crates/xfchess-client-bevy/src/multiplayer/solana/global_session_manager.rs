@@ -59,12 +59,32 @@ pub fn global_session_account_exists(rpc_url: &str, session_pda: &Pubkey) -> boo
         .unwrap_or(false)
 }
 
-const GAME_ACCOUNT_RENT_ESTIMATE_LAMPORTS: u64 = 5_000_000; // 0.005 SOL
+/// Bytes the vault pays rent for when it creates a game: the Game account and its
+/// RecoveryIdentity. A test pins both to the program crate.
+const CREATE_ACCOUNT_SPACES: [usize; 2] = [5_565, 90];
+
+/// What the quick-sign vault must pay for besides the wager.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VaultUse {
+    /// Creating also pays the rent of the two accounts in [`CREATE_ACCOUNT_SPACES`].
+    Create,
+    Join,
+}
+
+impl VaultUse {
+    fn account_spaces(self) -> &'static [usize] {
+        match self {
+            Self::Create => &CREATE_ACCOUNT_SPACES,
+            Self::Join => &[],
+        }
+    }
+}
 
 pub fn check_global_session_can_afford_wager(
     rpc_url: &str,
     session_pda: &Pubkey,
     wager_lamports: u64,
+    vault_use: VaultUse,
 ) -> Result<(), String> {
     use solana_client::rpc_client::RpcClient;
     use solana_commitment_config::CommitmentConfig;
@@ -78,7 +98,15 @@ pub fn check_global_session_can_afford_wager(
         .get_minimum_balance_for_rent_exemption(account.data.len())
         .unwrap_or(0);
     let spendable = account.lamports.saturating_sub(rent_exempt_min);
-    let required = wager_lamports.saturating_add(GAME_ACCOUNT_RENT_ESTIMATE_LAMPORTS);
+    // Read from the cluster: rent changes, and a flat estimate fell below the real cost.
+    let mut game_rent = 0u64;
+    for space in vault_use.account_spaces() {
+        let rent = rpc
+            .get_minimum_balance_for_rent_exemption(*space)
+            .map_err(|e| format!("Could not read the cost of a game account: {e}"))?;
+        game_rent = game_rent.saturating_add(rent);
+    }
+    let required = wager_lamports.saturating_add(game_rent);
 
     if spendable < required {
         return Err(format!(
@@ -449,6 +477,19 @@ fn push_option_u16(buf: &mut Vec<u8>, v: Option<u16>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn creating_pays_for_the_programs_two_accounts_and_joining_for_none() {
+        use anchor_lang::Space;
+        assert_eq!(
+            VaultUse::Create.account_spaces(),
+            [
+                xfchess_game::fide::FIDE_GAME_SPACE,
+                8 + xfchess_game::state::RecoveryIdentity::INIT_SPACE,
+            ]
+        );
+        assert!(VaultUse::Join.account_spaces().is_empty());
+    }
 
     #[test]
     fn discriminators_match_anchor_generated_encoding() {

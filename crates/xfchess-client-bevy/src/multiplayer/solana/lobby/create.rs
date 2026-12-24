@@ -148,7 +148,8 @@ pub(super) async fn async_create_game_via_global_session(
     session_keypair_bytes: Vec<u8>,
 ) -> Result<u64, String> {
     use crate::multiplayer::solana::global_session_manager::{
-        build_global_create_game_ix, check_global_session_can_afford_wager, find_global_session_pda,
+        build_global_create_game_ix, check_global_session_can_afford_wager,
+        find_global_session_pda, VaultUse,
     };
     use crate::solana::instructions::WAGER_ESCROW_SEED;
     use solana_sdk::signature::{Keypair, Signer};
@@ -164,7 +165,12 @@ pub(super) async fn async_create_game_via_global_session(
 
     // Spending caps do not establish vault balance; check the wager is affordable
     // before paying a submission fee.
-    check_global_session_can_afford_wager(&rpc_url, &session_pda, wager_lamports)?;
+    check_global_session_can_afford_wager(
+        &rpc_url,
+        &session_pda,
+        wager_lamports,
+        VaultUse::Create,
+    )?;
 
     // Free matches never pay platform fees at settlement, so skip the rate fetch.
     let platform_fee_lamports = if match_type != 0 {

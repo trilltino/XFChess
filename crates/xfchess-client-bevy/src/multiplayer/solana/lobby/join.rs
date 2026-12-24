@@ -284,6 +284,7 @@ pub(super) async fn async_join_game_via_global_session(
 ) -> Result<u64, String> {
     use crate::multiplayer::solana::global_session_manager::{
         build_global_join_game_ix, check_global_session_can_afford_wager, find_global_session_pda,
+        VaultUse,
     };
     use crate::solana::instructions::{PROFILE_SEED, WAGER_ESCROW_SEED};
     use solana_sdk::signature::{Keypair, Signer};
@@ -338,7 +339,7 @@ pub(super) async fn async_join_game_via_global_session(
     } else {
         0
     };
-    check_global_session_can_afford_wager(&rpc_url, &session_pda, wager_lamports)?;
+    check_global_session_can_afford_wager(&rpc_url, &session_pda, wager_lamports, VaultUse::Join)?;
 
     let ix = build_global_join_game_ix(
         &program_id,
