@@ -300,7 +300,7 @@ fn terminal_positions_and_mate_scores() -> anyhow::Result<()> {
 #[test]
 #[ignore = "requires bundled native Stockfish; cargo test -p xfchess-stockfish bundled_engine -- --ignored"]
 fn bundled_engine() -> anyhow::Result<()> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../apps/xfchess-client");
     let path = std::env::var_os("STOCKFISH_PATH")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
