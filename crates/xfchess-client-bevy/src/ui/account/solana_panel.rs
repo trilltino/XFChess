@@ -75,7 +75,7 @@ pub fn render_solana_panel(
                 ui.add_space(5.0);
                 ui.label(
                     egui::RichText::new("Connect your Solana wallet to play:")
-                        .size(11.0)
+                        .size(crate::ui::responsive::small(11.0))
                         .color(UiColors::TEXT_SECONDARY),
                 );
                 ui.add_space(5.0);
@@ -158,7 +158,7 @@ pub fn render_solana_panel(
                 ui.colored_label(health.color, health.label);
                 ui.label(
                     egui::RichText::new(health.detail)
-                        .size(11.0)
+                        .size(crate::ui::responsive::small(11.0))
                         .color(UiColors::TEXT_SECONDARY),
                 );
                 if let Some(recovery) = health.recovery {
@@ -171,7 +171,7 @@ pub fn render_solana_panel(
                             "Imported wallet: {}",
                             imported.short_wallet()
                         ))
-                        .size(10.0)
+                        .size(crate::ui::responsive::small(10.0))
                         .color(UiColors::TEXT_SECONDARY)
                         .monospace(),
                     );
@@ -185,7 +185,7 @@ pub fn render_solana_panel(
                                 .map(|id| format!(" | Game: {id}"))
                                 .unwrap_or_default()
                         ))
-                        .size(10.0)
+                        .size(crate::ui::responsive::small(10.0))
                         .color(UiColors::TEXT_SECONDARY),
                     );
                     ui.label(
@@ -193,7 +193,7 @@ pub fn render_solana_panel(
                             "Expires in: {} min",
                             (imported.time_remaining().max(0) + 59) / 60
                         ))
-                        .size(10.0)
+                        .size(crate::ui::responsive::small(10.0))
                         .color(UiColors::TEXT_SECONDARY),
                     );
                 }
@@ -205,7 +205,7 @@ pub fn render_solana_panel(
                         ui.spinner();
                         ui.label(
                             egui::RichText::new("Verifying…")
-                                .size(11.0)
+                                .size(crate::ui::responsive::small(11.0))
                                 .color(UiColors::TEXT_SECONDARY),
                         );
                     });
@@ -223,7 +223,7 @@ pub fn render_solana_panel(
                         ui.colored_label(egui::Color32::from_rgb(80, 220, 120), "Active");
                         ui.label(
                             egui::RichText::new(short)
-                                .size(10.0)
+                                .size(crate::ui::responsive::small(10.0))
                                 .color(UiColors::TEXT_SECONDARY)
                                 .monospace(),
                         );

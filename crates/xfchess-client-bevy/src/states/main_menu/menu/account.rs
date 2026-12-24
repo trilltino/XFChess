@@ -7,7 +7,7 @@ pub(super) fn render_solana_connect_panel(ui: &mut egui::Ui, cx: &mut MainMenuUI
             .add(
                 egui::Button::new(
                     egui::RichText::new("‹ Back")
-                        .size(10.0)
+                        .size(crate::ui::responsive::small(10.0))
                         .color(egui::Color32::from_rgba_unmultiplied(180, 180, 200, 160)),
                 )
                 .fill(egui::Color32::TRANSPARENT)
@@ -19,7 +19,7 @@ pub(super) fn render_solana_connect_panel(ui: &mut egui::Ui, cx: &mut MainMenuUI
         }
         ui.label(
             egui::RichText::new("Solana Multiplayer")
-                .size(10.0)
+                .size(crate::ui::responsive::small(10.0))
                 .color(egui::Color32::from_rgba_unmultiplied(180, 180, 200, 160))
                 .family(egui::FontFamily::Proportional)
                 .strong(),
@@ -53,7 +53,7 @@ pub(super) fn render_solana_connect_panel(ui: &mut egui::Ui, cx: &mut MainMenuUI
             [W, 40.0],
             egui::Button::new(
                 egui::RichText::new(connect_label)
-                    .size(11.6)
+                    .size(crate::ui::responsive::small(11.6))
                     .color(egui::Color32::WHITE)
                     .strong()
                     .family(egui::FontFamily::Proportional),
@@ -93,7 +93,7 @@ pub(super) fn render_solana_connect_panel(ui: &mut egui::Ui, cx: &mut MainMenuUI
             egui::RichText::new(format!(
                 "Update required: wagered games need version {minimum} or newer."
             ))
-            .size(9.6)
+            .size(crate::ui::responsive::small(9.6))
             .color(egui::Color32::from_rgb(230, 190, 120)),
         );
         ui.add_space(SP);
@@ -171,7 +171,7 @@ pub(super) fn render_solana_connect_panel(ui: &mut egui::Ui, cx: &mut MainMenuUI
         ui.add_space(8.0);
         ui.label(
             egui::RichText::new("Connect a Solana wallet to wager devnet test SOL")
-                .size(8.6)
+                .size(crate::ui::responsive::small(8.6))
                 .color(egui::Color32::from_rgb(130, 130, 150))
                 .italics(),
         );
@@ -185,7 +185,7 @@ pub(super) fn render_profile_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
             .add(
                 egui::Button::new(
                     egui::RichText::new("‹ Back")
-                        .size(10.0)
+                        .size(crate::ui::responsive::small(10.0))
                         .color(egui::Color32::from_rgba_unmultiplied(180, 180, 200, 160)),
                 )
                 .fill(egui::Color32::TRANSPARENT)
@@ -227,12 +227,12 @@ pub(super) fn render_profile_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
         ui.horizontal(|ui| {
             ui.label(
                 egui::RichText::new("ELO")
-                    .size(9.0)
+                    .size(crate::ui::responsive::small(9.0))
                     .color(egui::Color32::from_rgb(120, 140, 170)),
             );
             ui.label(
                 egui::RichText::new(&elo)
-                    .size(11.0)
+                    .size(crate::ui::responsive::small(11.0))
                     .color(egui::Color32::from_rgb(200, 220, 255))
                     .strong(),
             );
@@ -245,19 +245,19 @@ pub(super) fn render_profile_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
             ui.horizontal(|ui| {
                 ui.label(
                     egui::RichText::new("LICHESS")
-                        .size(9.0)
+                        .size(crate::ui::responsive::small(9.0))
                         .color(egui::Color32::from_rgb(120, 140, 170)),
                 );
                 ui.label(
                     egui::RichText::new(lichess_elo.to_string())
-                        .size(11.0)
+                        .size(crate::ui::responsive::small(11.0))
                         .color(egui::Color32::from_rgb(200, 255, 220))
                         .strong(),
                 );
                 if cx.player_identity.lichess_verified {
                     ui.label(
                         egui::RichText::new("✓")
-                            .size(10.0)
+                            .size(crate::ui::responsive::small(10.0))
                             .color(egui::Color32::from_rgb(120, 220, 140)),
                     );
                 }
@@ -269,12 +269,12 @@ pub(super) fn render_profile_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
             ui.horizontal(|ui| {
                 ui.label(
                     egui::RichText::new("Country")
-                        .size(9.0)
+                        .size(crate::ui::responsive::small(9.0))
                         .color(egui::Color32::from_rgb(120, 140, 170)),
                 );
                 ui.label(
                     egui::RichText::new(country)
-                        .size(11.0)
+                        .size(crate::ui::responsive::small(11.0))
                         .color(egui::Color32::from_rgb(200, 210, 200)),
                 );
             });
@@ -290,12 +290,12 @@ pub(super) fn render_profile_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
             ui.horizontal(|ui| {
                 ui.label(
                     egui::RichText::new("Wallet")
-                        .size(9.0)
+                        .size(crate::ui::responsive::small(9.0))
                         .color(egui::Color32::from_rgb(120, 140, 170)),
                 );
                 ui.label(
                     egui::RichText::new(&short)
-                        .size(9.5)
+                        .size(crate::ui::responsive::small(9.5))
                         .color(egui::Color32::from_rgb(160, 180, 160))
                         .monospace(),
                 );
@@ -309,7 +309,7 @@ pub(super) fn render_profile_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
             ui.horizontal(|ui| {
                 ui.label(
                     egui::RichText::new("Balance")
-                        .size(9.0)
+                        .size(crate::ui::responsive::small(9.0))
                         .color(egui::Color32::from_rgb(120, 140, 170)),
                 );
                 let sol_text = format!("{:.4} SOL", data.sol_balance);
@@ -318,12 +318,16 @@ pub(super) fn render_profile_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
                 } else {
                     egui::Color32::from_rgb(140, 140, 150)
                 };
-                ui.label(egui::RichText::new(&sol_text).size(11.0).color(sol_color));
+                ui.label(
+                    egui::RichText::new(&sol_text)
+                        .size(crate::ui::responsive::small(11.0))
+                        .color(sol_color),
+                );
                 if let Some(usd) = data.usd_balance {
                     if usd > 0.0 {
                         ui.label(
                             egui::RichText::new(format!("(${:.2})", usd))
-                                .size(9.0)
+                                .size(crate::ui::responsive::small(9.0))
                                 .color(egui::Color32::from_rgb(140, 160, 140)),
                         );
                     }
@@ -340,7 +344,7 @@ pub(super) fn render_profile_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
                     [W, 34.0],
                     egui::Button::new(
                         egui::RichText::new("Connect Lichess")
-                            .size(11.0)
+                            .size(crate::ui::responsive::small(11.0))
                             .color(egui::Color32::WHITE)
                             .strong()
                             .family(egui::FontFamily::Proportional),
@@ -364,7 +368,7 @@ pub(super) fn render_profile_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
                 [W, 34.0],
                 egui::Button::new(
                     egui::RichText::new("Disconnect Wallet")
-                        .size(10.8)
+                        .size(crate::ui::responsive::small(10.8))
                         .color(egui::Color32::WHITE)
                         .family(egui::FontFamily::Proportional),
                 )
@@ -420,7 +424,7 @@ pub(super) fn render_profile_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
             ui.add_space(SP);
             ui.label(
                 egui::RichText::new("No profile found for this wallet.")
-                    .size(9.0)
+                    .size(crate::ui::responsive::small(9.0))
                     .color(egui::Color32::from_rgb(200, 160, 80))
                     .italics(),
             );
@@ -430,7 +434,7 @@ pub(super) fn render_profile_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
                     [W, 34.0],
                     egui::Button::new(
                         egui::RichText::new("Create Profile")
-                            .size(11.0)
+                            .size(crate::ui::responsive::small(11.0))
                             .color(egui::Color32::WHITE)
                             .strong()
                             .family(egui::FontFamily::Proportional),
@@ -459,7 +463,7 @@ pub(super) fn render_profile_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
                 [W, 30.0],
                 egui::Button::new(
                     egui::RichText::new("Refresh")
-                        .size(10.0)
+                        .size(crate::ui::responsive::small(10.0))
                         .color(egui::Color32::from_rgb(180, 200, 220))
                         .family(egui::FontFamily::Proportional),
                 )
@@ -490,7 +494,7 @@ pub(super) fn render_profile_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
         ui.add_space(SP + 4.0);
         ui.label(
             egui::RichText::new("Connect your wallet from the Solana Multiplayer menu.")
-                .size(9.2)
+                .size(crate::ui::responsive::small(9.2))
                 .color(egui::Color32::from_rgb(120, 130, 150)),
         );
         ui.add_space(SP + 4.0);
@@ -500,7 +504,7 @@ pub(super) fn render_profile_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
                 [W, 34.0],
                 egui::Button::new(
                     egui::RichText::new("Go to Solana Multiplayer →")
-                        .size(10.5)
+                        .size(crate::ui::responsive::small(10.5))
                         .color(egui::Color32::from_rgb(140, 180, 255))
                         .family(egui::FontFamily::Proportional),
                 )
@@ -614,9 +618,14 @@ pub fn render_wallet_hud(ctx: &egui::Context, cx: &mut MainMenuUIContext) {
         }
     };
 
+    let (corner, padding) = if crate::ui::responsive::is_compact(ctx) {
+        (egui::vec2(12.0, 8.0), egui::Margin::symmetric(8, 2))
+    } else {
+        (egui::vec2(20.0, 20.0), egui::Margin::symmetric(16, 12))
+    };
     let hud = egui::Area::new("wallet_hud".into())
         .enabled(!cx.dialogs.is_open())
-        .anchor(egui::Align2::LEFT_TOP, egui::vec2(20.0, 20.0))
+        .anchor(egui::Align2::LEFT_TOP, corner)
         .show(ctx, |ui| {
             egui::Frame {
                 corner_radius: egui::CornerRadius::same(8),
@@ -625,7 +634,7 @@ pub fn render_wallet_hud(ctx: &egui::Context, cx: &mut MainMenuUIContext) {
                     1.0,
                     egui::Color32::from_rgba_unmultiplied(255, 255, 255, 30),
                 ),
-                inner_margin: egui::Margin::symmetric(16, 12),
+                inner_margin: padding,
                 ..egui::Frame::NONE
             }
             .show(ui, |ui| {

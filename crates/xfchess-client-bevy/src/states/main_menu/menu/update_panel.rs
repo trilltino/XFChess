@@ -9,7 +9,7 @@ pub(super) fn render_updates_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
             .add(
                 egui::Button::new(
                     egui::RichText::new("< Back")
-                        .size(10.0)
+                        .size(crate::ui::responsive::small(10.0))
                         .color(egui::Color32::from_rgba_unmultiplied(180, 180, 200, 160)),
                 )
                 .fill(egui::Color32::TRANSPARENT)
@@ -36,7 +36,7 @@ pub(super) fn render_updates_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
                 ui.spinner();
                 ui.label(
                     egui::RichText::new("Checking latest GitHub release...")
-                        .size(11.0)
+                        .size(crate::ui::responsive::small(11.0))
                         .color(egui::Color32::from_rgb(190, 200, 220)),
                 );
             });
@@ -48,13 +48,13 @@ pub(super) fn render_updates_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
                     release.version,
                     update_check::CURRENT_VERSION
                 ))
-                .size(11.0)
+                .size(crate::ui::responsive::small(11.0))
                 .color(egui::Color32::from_rgb(220, 235, 255)),
             );
             if let Some(date) = release.published_date() {
                 ui.label(
                     egui::RichText::new(format!("Published {date}"))
-                        .size(9.5)
+                        .size(crate::ui::responsive::small(9.5))
                         .color(egui::Color32::from_rgb(150, 165, 190)),
                 );
             }
@@ -65,33 +65,33 @@ pub(super) fn render_updates_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
                     "You are on the latest release: {}.",
                     update_check::CURRENT_VERSION
                 ))
-                .size(11.0)
+                .size(crate::ui::responsive::small(11.0))
                 .color(egui::Color32::from_rgb(170, 225, 180)),
             );
         }
         UpdateStatus::Failed(reason) => {
             ui.label(
                 egui::RichText::new("Could not check GitHub releases.")
-                    .size(11.0)
+                    .size(crate::ui::responsive::small(11.0))
                     .color(egui::Color32::from_rgb(235, 175, 150)),
             );
             ui.label(
                 egui::RichText::new(reason)
-                    .size(9.4)
+                    .size(crate::ui::responsive::small(9.4))
                     .color(egui::Color32::from_rgb(180, 185, 205)),
             );
         }
         UpdateStatus::Idle if cx.update_check.store_managed => {
             ui.label(
                 egui::RichText::new("Updates for this copy come from the Solana dApp Store.")
-                    .size(11.0)
+                    .size(crate::ui::responsive::small(11.0))
                     .color(egui::Color32::from_rgb(190, 200, 220)),
             );
         }
         UpdateStatus::Idle => {
             ui.label(
                 egui::RichText::new("Check the latest release and download XFChess.")
-                    .size(11.0)
+                    .size(crate::ui::responsive::small(11.0))
                     .color(egui::Color32::from_rgb(190, 200, 220)),
             );
         }
@@ -109,7 +109,7 @@ pub(super) fn render_updates_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
                     } else {
                         "Check Again"
                     })
-                    .size(10.4)
+                    .size(crate::ui::responsive::small(10.4))
                     .color(egui::Color32::WHITE),
                 )
                 .fill(egui::Color32::from_rgba_unmultiplied(60, 110, 190, 90))
@@ -126,7 +126,7 @@ pub(super) fn render_updates_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
                     [button_width, 28.0],
                     egui::Button::new(
                         egui::RichText::new("Skip This Version")
-                            .size(10.0)
+                            .size(crate::ui::responsive::small(10.0))
                             .color(egui::Color32::from_rgb(190, 200, 220)),
                     )
                     .fill(egui::Color32::from_rgba_unmultiplied(255, 255, 255, 14))
@@ -218,7 +218,7 @@ pub(super) fn render_platform_download(
                 );
                 ui.label(
                     egui::RichText::new(platform.kind())
-                        .size(10.5)
+                        .size(crate::ui::responsive::small(10.5))
                         .color(egui::Color32::from_rgb(150, 165, 195)),
                 );
                 ui.add(
@@ -228,7 +228,7 @@ pub(super) fn render_platform_download(
                         } else {
                             format!("{asset_name} - {size_label}")
                         })
-                        .size(9.5)
+                        .size(crate::ui::responsive::small(9.5))
                         .color(egui::Color32::from_rgb(120, 130, 150)),
                     )
                     .truncate(),

@@ -164,7 +164,11 @@ pub(crate) fn render_compact_user_row(
             } else {
                 ("●", egui::Color32::from_gray(70))
             };
-            ui.label(egui::RichText::new(dot).size(9.0).color(col));
+            ui.label(
+                egui::RichText::new(dot)
+                    .size(crate::ui::responsive::small(9.0))
+                    .color(col),
+            );
         }
         // Identicon badge via Frame — avoids allocate+painter cursor bug
         let ic_color = identicon_color(display_name);
@@ -182,7 +186,7 @@ pub(crate) fn render_compact_user_row(
             .show(ui, |ui| {
                 ui.label(
                     egui::RichText::new(initial.to_string())
-                        .size(11.0)
+                        .size(crate::ui::responsive::small(11.0))
                         .color(egui::Color32::WHITE)
                         .strong(),
                 );

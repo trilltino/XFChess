@@ -234,7 +234,7 @@ pub fn render_player_bar(ui: &mut egui::Ui, data: &PlayerBarData) {
                     );
                     ui.label(
                         egui::RichText::new(&data.status_line)
-                            .size(11.5)
+                            .size(crate::ui::responsive::small(11.5))
                             .color(UiColors::TEXT_SECONDARY),
                     );
                     // Reserve capture-row height from the start so the board does not shrink after a capture.
@@ -251,7 +251,7 @@ pub fn render_player_bar(ui: &mut egui::Ui, data: &PlayerBarData) {
                                     if data.capture_delta > 0 {
                                         ui.label(
                                             egui::RichText::new(format!("+{}", data.capture_delta))
-                                                .size(11.0)
+                                                .size(crate::ui::responsive::small(11.0))
                                                 .color(UiColors::TEXT_TERTIARY),
                                         );
                                     }
@@ -272,6 +272,56 @@ pub fn render_player_bar(ui: &mut egui::Ui, data: &PlayerBarData) {
                                 data.pulse_alpha,
                             );
                         });
+                    }
+                });
+            });
+        });
+}
+
+/// One player in the phone's side column: name and clock on one row, captures under it.
+pub fn render_compact_player(ui: &mut egui::Ui, data: &PlayerBarData) {
+    use crate::ui::game::game_ui::{
+        format_time, render_captured_pieces_tray, render_compact_user_row,
+    };
+    StyledPanel::sidebar_card()
+        .inner_margin(egui::Margin::symmetric(8, 4))
+        .show(ui, |ui| {
+            ui.spacing_mut().interact_size.y = 24.0;
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if let Some(secs) = data.clock_secs {
+                    let color = if data.clock_flagged {
+                        egui::Color32::from_rgb(255, 130, 0)
+                    } else if data.clock_active && secs < 10.0 {
+                        egui::Color32::from_rgb(255, 90, 90)
+                    } else if data.clock_active {
+                        egui::Color32::from_gray(240)
+                    } else {
+                        egui::Color32::from_gray(120)
+                    };
+                    ui.label(
+                        egui::RichText::new(format_time(secs))
+                            .size(20.0)
+                            .strong()
+                            .color(color),
+                    );
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    // A long name is cut off at the clock.
+                    ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
+                    render_compact_user_row(ui, &data.name, &data.elo, data.online);
+                });
+            });
+            // The row is always there, so a capture does not move the buttons below.
+            ui.allocate_ui(egui::vec2(ui.available_width(), 18.0), |ui| {
+                ui.set_min_height(18.0);
+                ui.horizontal(|ui| {
+                    render_captured_pieces_tray(ui, &data.captures, data.is_dark_captures);
+                    if data.capture_delta > 0 {
+                        ui.label(
+                            egui::RichText::new(format!("+{}", data.capture_delta))
+                                .size(12.0)
+                                .color(UiColors::TEXT_TERTIARY),
+                        );
                     }
                 });
             });

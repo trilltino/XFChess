@@ -76,19 +76,19 @@ pub(in super::super) fn render_spectator_popup(
                                     } else {
                                         type_badge.to_string()
                                     };
-                                    ui.label(egui::RichText::new(&stake_str).size(11.0).color(egui::Color32::LIGHT_GRAY));
+                                    ui.label(egui::RichText::new(&stake_str).size(crate::ui::responsive::small(11.0)).color(egui::Color32::LIGHT_GRAY));
                                     let tc_label = if game.base_time_seconds > 0 {
                                         let m = game.base_time_seconds / 60;
                                         let s = game.base_time_seconds % 60;
                                         if s == 0 { format!("? {}+{}", m, game.increment_seconds) }
                                         else { format!("? {}s+{}", game.base_time_seconds, game.increment_seconds) }
                                     } else { "? 8".to_string() };
-                                    ui.label(egui::RichText::new(tc_label).size(10.0).color(egui::Color32::GRAY));
+                                    ui.label(egui::RichText::new(tc_label).size(crate::ui::responsive::small(10.0)).color(egui::Color32::GRAY));
                                 });
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     let game_id = game.game_id.clone();
                                     if ui.add_sized([60.0, 28.0], egui::Button::new(
-                                        egui::RichText::new("Watch").size(11.0).color(egui::Color32::WHITE).strong()
+                                        egui::RichText::new("Watch").size(crate::ui::responsive::small(11.0)).color(egui::Color32::WHITE).strong()
                                     ).fill(egui::Color32::from_rgb(60, 100, 160)).corner_radius(4.0)).clicked() {
                                         if let Some(ref mut w) = spectate_writer {
                                             w.write(crate::multiplayer::spectator::SpectateViaLinkEvent {

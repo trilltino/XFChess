@@ -104,7 +104,7 @@ pub(crate) fn render_clock_bar(
         });
 }
 
-pub(super) fn format_time(seconds: f32) -> String {
+pub(crate) fn format_time(seconds: f32) -> String {
     let total_seconds = seconds.max(0.0) as u32;
     let minutes = total_seconds / 60;
     let secs = total_seconds % 60;

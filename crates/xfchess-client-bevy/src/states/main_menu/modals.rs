@@ -92,7 +92,7 @@ pub(super) fn render_ai_setup_modal(
                     crate::game::ai::resource::AIDifficulty::from_u8(competitive.ai_difficulty)
                         .description(),
                 )
-                .size(11.0)
+                .size(crate::ui::responsive::small(11.0))
                 .color(egui::Color32::from_rgb(150, 150, 150)),
             );
         });
@@ -297,7 +297,7 @@ pub(super) fn render_pgn_input_modal(
         ui.add_space(10.0);
         ui.label(
             egui::RichText::new("Paste PGN below and click Load to replay the game.")
-                .size(11.0)
+                .size(crate::ui::responsive::small(11.0))
                 .color(egui::Color32::from_rgb(160, 170, 190)),
         );
         ui.add_space(8.0);
@@ -317,7 +317,7 @@ pub(super) fn render_pgn_input_modal(
             ui.add_space(4.0);
             ui.label(
                 egui::RichText::new(format!("Error: {}", err))
-                    .size(10.5)
+                    .size(crate::ui::responsive::small(10.5))
                     .color(egui::Color32::from_rgb(230, 100, 80)),
             );
         }

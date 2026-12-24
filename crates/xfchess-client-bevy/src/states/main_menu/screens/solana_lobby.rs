@@ -328,7 +328,7 @@ pub(in super::super) fn ui_solana_lobby(ui: &mut egui::Ui, ctx: &mut MainMenuUIC
                     ui.label(
                         egui::RichText::new(format!("⚠ {}", warning))
                             .color(egui::Color32::from_rgb(230, 180, 60))
-                            .size(11.0),
+                            .size(crate::ui::responsive::small(11.0)),
                     );
                 }
 

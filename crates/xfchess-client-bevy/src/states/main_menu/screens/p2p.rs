@@ -225,7 +225,7 @@ pub(in super::super) fn render_host_p2p_config_screen(
             if !node_id_ready {
                 ui.label(
                     egui::RichText::new("Wait for P2P initialization…")
-                        .size(11.0)
+                        .size(crate::ui::responsive::small(11.0))
                         .color(egui::Color32::RED),
                 );
             }
@@ -342,7 +342,7 @@ pub(in super::super) fn render_p2p_waiting_screen(ui: &mut egui::Ui, ctx: &mut M
             // This screen is always the casual relay flow, without a wallet-backed wager.
             ui.label(
                 egui::RichText::new("(local)")
-                    .size(11.0)
+                    .size(crate::ui::responsive::small(11.0))
                     .color(egui::Color32::from_rgb(160, 160, 175)),
             );
             if joiner.elo_str != "—" {

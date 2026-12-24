@@ -59,6 +59,22 @@ class MainActivity : GameActivity() {
     }
 
     /**
+     * Pixels the camera cutout covers at one screen edge (0 left, 1 top, 2 right, 3 bottom).
+     * Called by the game (platform/android/mod.rs cutout_insets) from its own thread.
+     */
+    @Keep
+    @Suppress("unused")
+    fun cutoutInset(edge: Int): Int {
+        val cutout = display?.cutout ?: return 0
+        return when (edge) {
+            0 -> cutout.safeInsetLeft
+            1 -> cutout.safeInsetTop
+            2 -> cutout.safeInsetRight
+            else -> cutout.safeInsetBottom
+        }
+    }
+
+    /**
      * Called by the game (platform/android/mod.rs wallet_request) from a background
      * thread; blocks until the wallet answers. See WalletReplies for the reply format.
      */

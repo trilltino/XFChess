@@ -194,6 +194,7 @@ pub fn profile_view_ui(
         .resizable(true)
         .default_width(480.0)
         .default_height(520.0)
+        .vscroll(crate::ui::responsive::is_compact(ctx))
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .frame(
             egui::Frame::window(&ctx.global_style())
@@ -233,7 +234,7 @@ pub fn profile_view_ui(
                         egui::RichText::new(format!("{}…{}", &s[..6], &s[s.len() - 4..]))
                             .color(egui::Color32::GRAY)
                             .monospace()
-                            .size(11.0),
+                            .size(crate::ui::responsive::small(11.0)),
                     );
                 }
 
@@ -308,7 +309,7 @@ pub fn profile_view_ui(
                                     result_color,
                                     egui::RichText::new(result_text)
                                         .monospace()
-                                        .size(11.0)
+                                        .size(crate::ui::responsive::small(11.0))
                                         .strong(),
                                 );
                                 ui.add_space(6.0);
@@ -321,7 +322,7 @@ pub fn profile_view_ui(
                                 ui.label(
                                     egui::RichText::new(format!("vs {}", short_opp))
                                         .color(egui::Color32::LIGHT_GRAY)
-                                        .size(11.0),
+                                        .size(crate::ui::responsive::small(11.0)),
                                 );
                                 if entry.stake_amount > 0.0 {
                                     ui.add_space(4.0);
@@ -331,7 +332,7 @@ pub fn profile_view_ui(
                                             entry.stake_amount
                                         ))
                                         .color(egui::Color32::from_rgb(230, 57, 70))
-                                        .size(10.0),
+                                        .size(crate::ui::responsive::small(10.0)),
                                     );
                                 }
                                 ui.with_layout(
@@ -341,7 +342,8 @@ pub fn profile_view_ui(
                                             .add_sized(
                                                 [50.0, 20.0],
                                                 egui::Button::new(
-                                                    egui::RichText::new("Replay").size(10.0),
+                                                    egui::RichText::new("Replay")
+                                                        .size(crate::ui::responsive::small(10.0)),
                                                 ),
                                             )
                                             .clicked()
@@ -382,7 +384,7 @@ fn stat_card(ui: &mut egui::Ui, label: &str, value: u32, color: egui::Color32) {
             ui.label(
                 egui::RichText::new(label)
                     .color(egui::Color32::GRAY)
-                    .size(11.0),
+                    .size(crate::ui::responsive::small(11.0)),
             );
         });
     });

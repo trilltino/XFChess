@@ -173,17 +173,28 @@ pub fn menu_music_widget(
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
+    let compact = crate::ui::responsive::is_compact(ctx);
     let title = music.titles.get(music.index).copied().unwrap_or("");
 
     egui::Area::new("menu_music_widget".into())
         .enabled(!dialogs.is_open())
         .order(egui::Order::Foreground)
-        .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-20.0, 20.0))
+        .anchor(
+            egui::Align2::RIGHT_TOP,
+            if compact {
+                egui::vec2(-12.0, 8.0)
+            } else {
+                egui::vec2(-20.0, 20.0)
+            },
+        )
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 // Paint the speaker so it works with the menu's limited font glyphs.
-                let (icon, resp) =
-                    ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::click());
+                let touch = crate::ui::responsive::touch_ui();
+                let hit = if touch { 44.0 } else { 24.0 };
+                let (area, resp) =
+                    ui.allocate_exact_size(egui::Vec2::splat(hit), egui::Sense::click());
+                let icon = egui::Rect::from_center_size(area.center(), egui::vec2(24.0, 24.0));
                 let color = if music.muted {
                     egui::Color32::from_rgb(120, 120, 130)
                 } else {
@@ -237,14 +248,16 @@ pub fn menu_music_widget(
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
 
-                ui.add_space(6.0);
-                ui.label(
-                    egui::RichText::new(title)
-                        .size(11.0)
-                        .color(egui::Color32::from_rgba_unmultiplied(205, 205, 215, 140)),
-                );
-
-                ui.add_space(4.0);
+                // No room for the track's name beside the title on a phone.
+                if !compact {
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new(title)
+                            .size(crate::ui::responsive::small(11.0))
+                            .color(egui::Color32::from_rgba_unmultiplied(205, 205, 215, 140)),
+                    );
+                    ui.add_space(4.0);
+                }
                 // Skip → next track (chevron renders fine in OpenSans).
                 let next = ui.add(
                     egui::Button::new(
@@ -253,7 +266,12 @@ pub fn menu_music_widget(
                             .color(egui::Color32::from_rgba_unmultiplied(205, 205, 215, 160)),
                     )
                     .fill(egui::Color32::TRANSPARENT)
-                    .stroke(egui::Stroke::NONE),
+                    .stroke(egui::Stroke::NONE)
+                    .min_size(if touch {
+                        egui::vec2(44.0, 44.0)
+                    } else {
+                        egui::Vec2::ZERO
+                    }),
                 );
                 if next.clicked() {
                     music.skip_requested = true;
@@ -262,12 +280,15 @@ pub fn menu_music_widget(
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
 
+                if compact {
+                    return;
+                }
                 ui.add_space(2.0);
                 // Close → hide the widget for the session (music keeps playing).
                 let close = ui.add(
                     egui::Button::new(
                         egui::RichText::new("X")
-                            .size(11.0)
+                            .size(crate::ui::responsive::small(11.0))
                             .color(egui::Color32::from_rgba_unmultiplied(205, 205, 215, 120)),
                     )
                     .fill(egui::Color32::TRANSPARENT)

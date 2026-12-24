@@ -206,7 +206,7 @@ fn render_popups(
                                 &ct[..ct.len().min(6)],
                                 &ct[ct.len().saturating_sub(4)..]
                             ))
-                            .size(11.0)
+                            .size(crate::ui::responsive::small(11.0))
                             .color(egui::Color32::from_rgba_unmultiplied(
                                 160,
                                 160,
@@ -216,7 +216,10 @@ fn render_popups(
                             .monospace(),
                         );
                         if ui
-                            .small_button(egui::RichText::new("Copy").size(11.0))
+                            .small_button(
+                                egui::RichText::new("Copy")
+                                    .size(crate::ui::responsive::small(11.0)),
+                            )
                             .on_hover_text("Copy address")
                             .clicked()
                         {

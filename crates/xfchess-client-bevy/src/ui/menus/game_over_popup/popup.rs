@@ -1,12 +1,12 @@
 use super::*;
 
 pub(super) fn paint_black_backdrop(ctx: &egui::Context) {
-    egui::CentralPanel::default()
-        .frame(egui::Frame::default().fill(egui::Color32::BLACK))
-        .show(
-            &mut crate::ui::egui_ext::viewport_ui(ctx, "game_over_popup_root"),
-            |_ui| {},
-        );
+    // The whole screen, camera cutout included.
+    ctx.layer_painter(egui::LayerId::background()).rect_filled(
+        ctx.viewport_rect(),
+        0.0,
+        egui::Color32::BLACK,
+    );
 }
 
 pub fn game_over_popup_system(
@@ -73,7 +73,8 @@ pub fn game_over_popup_system(
         .resizable(false)
         .collapsible(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .fixed_size([380.0, 340.0])
+        .fixed_size([380.0, crate::ui::modal::fitted_height(ctx, 340.0, &frame)])
+        .vscroll(crate::ui::responsive::is_compact(ctx))
         .frame(frame)
         .show(ctx, |ui| {
             ui.set_width(348.0);
@@ -106,7 +107,11 @@ pub fn game_over_popup_system(
                         } else {
                             "Practice game — no rating change"
                         };
-                        ui.label(egui::RichText::new(note).size(11.0).color(text_secondary));
+                        ui.label(
+                            egui::RichText::new(note)
+                                .size(crate::ui::responsive::small(11.0))
+                                .color(text_secondary),
+                        );
                     } else {
                         let delta = info.elo_delta();
                         if info.elo_before > 0 {
@@ -141,7 +146,7 @@ pub fn game_over_popup_system(
                                                     "{}-game streak!",
                                                     info.win_streak
                                                 ))
-                                                .size(11.0)
+                                                .size(crate::ui::responsive::small(11.0))
                                                 .color(text_gold),
                                             );
                                         },
@@ -194,7 +199,9 @@ pub fn game_over_popup_system(
                         for (label, lamports, is_positive) in rows {
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    egui::RichText::new(*label).size(11.0).color(text_secondary),
+                                    egui::RichText::new(*label)
+                                        .size(crate::ui::responsive::small(11.0))
+                                        .color(text_secondary),
                                 );
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
@@ -208,7 +215,7 @@ pub fn game_over_popup_system(
                                         );
                                         ui.label(
                                             egui::RichText::new(format!("{}{}", sign, sol))
-                                                .size(11.0)
+                                                .size(crate::ui::responsive::small(11.0))
                                                 .color(color),
                                         );
                                     },
@@ -273,7 +280,7 @@ pub fn game_over_popup_system(
                                         "Both players receive: {}",
                                         usdc_fmt
                                     ))
-                                    .size(11.0)
+                                    .size(crate::ui::responsive::small(11.0))
                                     .italics()
                                     .color(text_secondary),
                                 );
@@ -286,7 +293,7 @@ pub fn game_over_popup_system(
                                             usd_per_sol
                                         )
                                     ))
-                                    .size(11.0)
+                                    .size(crate::ui::responsive::small(11.0))
                                     .italics()
                                     .color(text_secondary),
                                 );
@@ -312,7 +319,7 @@ pub fn game_over_popup_system(
                                             if ui
                                                 .link(
                                                     egui::RichText::new(short)
-                                                        .size(11.0)
+                                                        .size(crate::ui::responsive::small(11.0))
                                                         .color(text_secondary),
                                                 )
                                                 .clicked()
@@ -326,7 +333,7 @@ pub fn game_over_popup_system(
                         } else if let Some(reason) = &info.settlement_pending_reason {
                             ui.label(
                                 egui::RichText::new(format!("Settlement pending: {reason}."))
-                                    .size(11.0)
+                                    .size(crate::ui::responsive::small(11.0))
                                     .italics()
                                     .color(text_secondary),
                             );
@@ -343,7 +350,7 @@ pub fn game_over_popup_system(
                                         "Settling on-chain{} ({}s)",
                                         dots, elapsed
                                     ))
-                                    .size(11.0)
+                                    .size(crate::ui::responsive::small(11.0))
                                     .italics()
                                     .color(text_secondary),
                                 );
@@ -356,14 +363,14 @@ pub fn game_over_popup_system(
                                 ui.horizontal(|ui| {
                                     ui.label(
                                         egui::RichText::new("Taking longer than expected — ")
-                                            .size(11.0)
+                                            .size(crate::ui::responsive::small(11.0))
                                             .color(text_red),
                                     );
                                     if !url.is_empty()
                                         && ui
                                             .link(
                                                 egui::RichText::new("check Solscan")
-                                                    .size(11.0)
+                                                    .size(crate::ui::responsive::small(11.0))
                                                     .color(text_blue),
                                             )
                                             .clicked()
@@ -378,7 +385,7 @@ pub fn game_over_popup_system(
                         ui.add_space(6.0);
                         ui.label(
                             egui::RichText::new("Free game — network costs covered by XFChess")
-                                .size(11.0)
+                                .size(crate::ui::responsive::small(11.0))
                                 .italics()
                                 .color(text_secondary),
                         );
@@ -413,7 +420,11 @@ pub fn game_over_popup_system(
 
                         let resp_save = ui.add_sized(
                             [btn_w, 26.0],
-                            egui::Button::new(egui::RichText::new(save_label).size(11.0)).fill(dim),
+                            egui::Button::new(
+                                egui::RichText::new(save_label)
+                                    .size(crate::ui::responsive::small(11.0)),
+                            )
+                            .fill(dim),
                         );
                         if pgn_loading {
                             resp_save.on_hover_text("Fetching authoritative game record…");
@@ -426,9 +437,12 @@ pub fn game_over_popup_system(
                             let (label, hover, enabled) = report.button();
                             let resp = ui.add_enabled(
                                 enabled,
-                                egui::Button::new(egui::RichText::new(label).size(11.0))
-                                    .fill(dark_btn)
-                                    .min_size(egui::vec2(btn_w, 26.0)),
+                                egui::Button::new(
+                                    egui::RichText::new(label)
+                                        .size(crate::ui::responsive::small(11.0)),
+                                )
+                                .fill(dark_btn)
+                                .min_size(egui::vec2(btn_w, 26.0)),
                             );
                             if resp
                                 .on_hover_text(hover)
@@ -695,7 +709,7 @@ pub fn spectator_game_over_overlay(
                 ui.add_space(6.0);
                 ui.label(
                     egui::RichText::new(format!("Result: {}", pgn_result))
-                        .size(10.0)
+                        .size(crate::ui::responsive::small(10.0))
                         .color(text_g),
                 );
             });

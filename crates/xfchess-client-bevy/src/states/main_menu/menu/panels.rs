@@ -28,7 +28,10 @@ pub(super) fn render_welcome_panel(
         .collapsible(false)
         .movable(false)
         .anchor(egui::Align2::RIGHT_CENTER, egui::vec2(-20.0, 0.0))
-        .fixed_size([300.0, 380.0])
+        .fixed_size([
+            300.0,
+            crate::ui::modal::fitted_height(ctx, 380.0, &panel_frame),
+        ])
         .frame(panel_frame)
         .show(ctx, |ui| {
             // Header: title + close button.
@@ -66,7 +69,7 @@ pub(super) fn render_welcome_panel(
 
             // Scrollable body so longer copy (and images) never overflow the card.
             egui::ScrollArea::vertical()
-                .max_height(270.0)
+                .max_height(crate::ui::modal::fitted_height(ctx, 380.0, &panel_frame) - 110.0)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     // A few short welcome paragraphs. `para` is a small local helper
@@ -124,27 +127,30 @@ pub(super) fn render_main_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext) {
     }
 
     const W: f32 = 280.0;
-    const SP: f32 = 6.0;
+    let compact = crate::ui::responsive::is_compact(ui.ctx());
+    let sp = if compact { 0.0 } else { 6.0 };
 
-    // Section heading
-    ui.label(
-        egui::RichText::new("MAIN MENU")
-            .size(12.0)
-            .color(egui::Color32::from_rgba_unmultiplied(180, 180, 200, 160))
-            .family(egui::FontFamily::Proportional)
-            .strong(),
-    );
-    let sep_rect = ui.available_rect_before_wrap();
-    let sep_y = ui.cursor().top() + 3.0;
-    ui.painter().hline(
-        sep_rect.left()..=sep_rect.left() + W,
-        sep_y,
-        egui::Stroke::new(
-            1.0,
-            egui::Color32::from_rgba_unmultiplied(220, 220, 240, 60),
-        ),
-    );
-    ui.add_space(10.0);
+    // Section heading; a phone needs the height for the buttons.
+    if !compact {
+        ui.label(
+            egui::RichText::new("MAIN MENU")
+                .size(12.0)
+                .color(egui::Color32::from_rgba_unmultiplied(180, 180, 200, 160))
+                .family(egui::FontFamily::Proportional)
+                .strong(),
+        );
+        let sep_rect = ui.available_rect_before_wrap();
+        let sep_y = ui.cursor().top() + 3.0;
+        ui.painter().hline(
+            sep_rect.left()..=sep_rect.left() + W,
+            sep_y,
+            egui::Stroke::new(
+                1.0,
+                egui::Color32::from_rgba_unmultiplied(220, 220, 240, 60),
+            ),
+        );
+        ui.add_space(10.0);
+    }
 
     // Live online-player count (refreshed every ~15s by the social subsystem).
     let online = cx.online_players.count;
@@ -156,7 +162,7 @@ pub(super) fn render_main_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext) {
             .circle_filled(dot.center(), 4.0, egui::Color32::from_rgb(120, 220, 140));
         ui.label(
             egui::RichText::new(format!("{online} online"))
-                .size(11.0)
+                .size(crate::ui::responsive::small(11.0))
                 .color(egui::Color32::from_rgb(200, 220, 210))
                 .family(egui::FontFamily::Proportional),
         );
@@ -171,7 +177,7 @@ pub(super) fn render_main_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext) {
     ) {
         cx.competitive_menu.try_open_modal(MainMenuModal::AiSetup);
     }
-    ui.add_space(SP);
+    ui.add_space(sp);
 
     if item_expandable_tip(
         ui,
@@ -181,7 +187,7 @@ pub(super) fn render_main_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext) {
     ) {
         *cx.menu_panel = MenuPanel::PlayOnline;
     }
-    ui.add_space(SP);
+    ui.add_space(sp);
 
     if item_expandable_tip(
         ui,
@@ -199,7 +205,7 @@ pub(super) fn render_main_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext) {
         cx.friends.refresh();
         cx.competitive_menu.try_open_modal(MainMenuModal::Friends);
     }
-    ui.add_space(SP);
+    ui.add_space(sp);
 
     if item_expandable_tip(
         ui,
@@ -209,7 +215,15 @@ pub(super) fn render_main_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext) {
     ) {
         *cx.menu_panel = MenuPanel::Extras;
     }
-    ui.add_space(SP);
+    ui.add_space(sp);
+
+    // Desktop opens settings with a key; a touch screen has none.
+    if crate::ui::responsive::touch_ui() {
+        if item_expandable_tip(ui, "Settings", "Graphics and account.", W) {
+            *cx.menu_panel = MenuPanel::Settings;
+        }
+        ui.add_space(sp);
+    }
 
     // TempleOS tribute mode — dev builds only (`--features templeos`).
     #[cfg(feature = "templeos")]
@@ -224,7 +238,7 @@ pub(super) fn render_main_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext) {
             *cx.core_mode = GameMode::SinglePlayer;
             cx.next_state.set(GameState::InGame);
         }
-        ui.add_space(SP);
+        ui.add_space(sp);
     }
 }
 
@@ -234,9 +248,11 @@ pub(super) fn render_extras_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext)
     ui.horizontal(|ui| {
         if ui
             .add(
-                egui::Button::new(egui::RichText::new("< Back").size(10.0))
-                    .fill(egui::Color32::TRANSPARENT)
-                    .stroke(egui::Stroke::NONE),
+                egui::Button::new(
+                    egui::RichText::new("< Back").size(crate::ui::responsive::small(10.0)),
+                )
+                .fill(egui::Color32::TRANSPARENT)
+                .stroke(egui::Stroke::NONE),
             )
             .clicked()
         {
@@ -307,9 +323,11 @@ pub(super) fn render_fair_play_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIConte
     ui.horizontal(|ui| {
         if ui
             .add(
-                egui::Button::new(egui::RichText::new("< Back").size(10.0))
-                    .fill(egui::Color32::TRANSPARENT)
-                    .stroke(egui::Stroke::NONE),
+                egui::Button::new(
+                    egui::RichText::new("< Back").size(crate::ui::responsive::small(10.0)),
+                )
+                .fill(egui::Color32::TRANSPARENT)
+                .stroke(egui::Stroke::NONE),
             )
             .clicked()
         {
@@ -325,7 +343,10 @@ pub(super) fn render_fair_play_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIConte
     };
     let inbox = &mut *cx.fair_play;
     if let Some(error) = &inbox.error {
-        ui.label(egui::RichText::new(format!("Could not load: {error}")).size(11.0));
+        ui.label(
+            egui::RichText::new(format!("Could not load: {error}"))
+                .size(crate::ui::responsive::small(11.0)),
+        );
     }
     if inbox.loaded && inbox.reviews.is_empty() {
         ui.label(egui::RichText::new("Nothing of yours is under review.").size(12.0));
@@ -341,14 +362,20 @@ pub(super) fn render_fair_play_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIConte
             for review in &inbox.reviews {
                 ui.separator();
                 ui.label(egui::RichText::new(&review.title).strong().size(13.0));
-                ui.label(egui::RichText::new(review.state_line()).size(11.0));
+                ui.label(
+                    egui::RichText::new(review.state_line())
+                        .size(crate::ui::responsive::small(11.0)),
+                );
                 for m in &review.messages {
                     let who = if m.author == "player" {
                         "You"
                     } else {
                         "XFChess"
                     };
-                    ui.label(egui::RichText::new(format!("{who}: {}", m.body)).size(10.5));
+                    ui.label(
+                        egui::RichText::new(format!("{who}: {}", m.body))
+                            .size(crate::ui::responsive::small(10.5)),
+                    );
                 }
                 if review.can_explain || review.can_appeal {
                     let draft = inbox.drafts.entry(review.subject.clone()).or_default();
@@ -375,7 +402,7 @@ pub(super) fn render_fair_play_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIConte
     }
     if let Some(notice) = &inbox.notice {
         ui.add_space(6.0);
-        ui.label(egui::RichText::new(notice).size(11.0));
+        ui.label(egui::RichText::new(notice).size(crate::ui::responsive::small(11.0)));
     }
 }
 
@@ -417,7 +444,7 @@ pub(super) fn render_play_online_panel(ui: &mut egui::Ui, cx: &mut MainMenuUICon
             .add(
                 egui::Button::new(
                     egui::RichText::new("‹ Back")
-                        .size(10.0)
+                        .size(crate::ui::responsive::small(10.0))
                         .color(egui::Color32::from_rgba_unmultiplied(180, 180, 200, 160)),
                 )
                 .fill(egui::Color32::TRANSPARENT)
@@ -429,7 +456,7 @@ pub(super) fn render_play_online_panel(ui: &mut egui::Ui, cx: &mut MainMenuUICon
         }
         ui.label(
             egui::RichText::new("Play Online")
-                .size(10.0)
+                .size(crate::ui::responsive::small(10.0))
                 .color(egui::Color32::from_rgba_unmultiplied(180, 180, 200, 160))
                 .family(egui::FontFamily::Proportional)
                 .strong(),
@@ -476,7 +503,7 @@ pub(super) fn render_multiplayer_panel(ui: &mut egui::Ui, cx: &mut MainMenuUICon
             .add(
                 egui::Button::new(
                     egui::RichText::new("‹ Back")
-                        .size(10.0)
+                        .size(crate::ui::responsive::small(10.0))
                         .color(egui::Color32::from_rgba_unmultiplied(180, 180, 200, 160)),
                 )
                 .fill(egui::Color32::TRANSPARENT)
@@ -488,7 +515,7 @@ pub(super) fn render_multiplayer_panel(ui: &mut egui::Ui, cx: &mut MainMenuUICon
         }
         ui.label(
             egui::RichText::new("Multiplayer")
-                .size(10.0)
+                .size(crate::ui::responsive::small(10.0))
                 .color(egui::Color32::from_rgba_unmultiplied(180, 180, 200, 160))
                 .family(egui::FontFamily::Proportional)
                 .strong(),
@@ -551,7 +578,7 @@ pub(super) fn render_direct_connection_panel(ui: &mut egui::Ui, cx: &mut MainMen
             .add(
                 egui::Button::new(
                     egui::RichText::new("‹ Back")
-                        .size(10.0)
+                        .size(crate::ui::responsive::small(10.0))
                         .color(egui::Color32::from_rgba_unmultiplied(180, 180, 200, 160)),
                 )
                 .fill(egui::Color32::TRANSPARENT)
@@ -563,7 +590,7 @@ pub(super) fn render_direct_connection_panel(ui: &mut egui::Ui, cx: &mut MainMen
         }
         ui.label(
             egui::RichText::new("Direct Connection")
-                .size(10.0)
+                .size(crate::ui::responsive::small(10.0))
                 .color(egui::Color32::from_rgba_unmultiplied(180, 180, 200, 160))
                 .family(egui::FontFamily::Proportional)
                 .strong(),
@@ -573,14 +600,14 @@ pub(super) fn render_direct_connection_panel(ui: &mut egui::Ui, cx: &mut MainMen
 
     ui.label(
         egui::RichText::new("HOST")
-            .size(11.0)
+            .size(crate::ui::responsive::small(11.0))
             .color(egui::Color32::from_rgb(120, 220, 140))
             .strong(),
     );
     ui.add_space(4.0);
     ui.label(
         egui::RichText::new("Start a game and get an ID to send to your friend.")
-            .size(11.0)
+            .size(crate::ui::responsive::small(11.0))
             .color(egui::Color32::from_rgb(160, 160, 175)),
     );
     ui.add_space(6.0);
@@ -592,14 +619,14 @@ pub(super) fn render_direct_connection_panel(ui: &mut egui::Ui, cx: &mut MainMen
     ui.add_space(20.0);
     ui.label(
         egui::RichText::new("JOIN")
-            .size(11.0)
+            .size(crate::ui::responsive::small(11.0))
             .color(egui::Color32::from_rgb(120, 180, 255))
             .strong(),
     );
     ui.add_space(4.0);
     ui.label(
         egui::RichText::new("Paste the ID your friend sent you.")
-            .size(11.0)
+            .size(crate::ui::responsive::small(11.0))
             .color(egui::Color32::from_rgb(160, 160, 175)),
     );
     ui.add_space(6.0);
@@ -615,7 +642,7 @@ pub(super) fn render_direct_connection_panel(ui: &mut egui::Ui, cx: &mut MainMen
         if let Some(err) = &p2p_ui.error_message {
             ui.label(
                 egui::RichText::new(err)
-                    .size(11.0)
+                    .size(crate::ui::responsive::small(11.0))
                     .color(egui::Color32::from_rgb(240, 120, 120)),
             );
             ui.add_space(6.0);
@@ -674,7 +701,7 @@ pub(super) fn render_puzzles_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
             .add(
                 egui::Button::new(
                     egui::RichText::new("‹ Back")
-                        .size(10.0)
+                        .size(crate::ui::responsive::small(10.0))
                         .color(egui::Color32::from_rgba_unmultiplied(180, 180, 200, 160)),
                 )
                 .fill(egui::Color32::TRANSPARENT)
@@ -686,7 +713,7 @@ pub(super) fn render_puzzles_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
         }
         ui.label(
             egui::RichText::new("Puzzles")
-                .size(10.0)
+                .size(crate::ui::responsive::small(10.0))
                 .color(egui::Color32::from_rgba_unmultiplied(180, 180, 200, 160))
                 .family(egui::FontFamily::Proportional)
                 .strong(),
@@ -727,7 +754,7 @@ pub(super) fn render_tournaments_panel(ui: &mut egui::Ui, cx: &mut MainMenuUICon
             .add(
                 egui::Button::new(
                     egui::RichText::new("‹ Back")
-                        .size(10.0)
+                        .size(crate::ui::responsive::small(10.0))
                         .color(egui::Color32::from_rgba_unmultiplied(180, 180, 200, 160)),
                 )
                 .fill(egui::Color32::TRANSPARENT)
@@ -739,7 +766,7 @@ pub(super) fn render_tournaments_panel(ui: &mut egui::Ui, cx: &mut MainMenuUICon
         }
         ui.label(
             egui::RichText::new("Tournaments")
-                .size(10.0)
+                .size(crate::ui::responsive::small(10.0))
                 .color(egui::Color32::from_rgba_unmultiplied(180, 180, 200, 160))
                 .family(egui::FontFamily::Proportional)
                 .strong(),
@@ -777,7 +804,7 @@ pub(super) fn render_settings_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContex
             .add(
                 egui::Button::new(
                     egui::RichText::new("‹ Back")
-                        .size(10.0)
+                        .size(crate::ui::responsive::small(10.0))
                         .color(egui::Color32::from_rgba_unmultiplied(180, 180, 200, 160)),
                 )
                 .fill(egui::Color32::TRANSPARENT)
@@ -800,13 +827,15 @@ pub(super) fn render_settings_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContex
 
     const W: f32 = 280.0;
 
-    section(ui, "Controls");
+    if !crate::ui::responsive::touch_ui() {
+        section(ui, "Controls");
 
-    if item(ui, "Keyboard Shortcuts", W) {
-        cx.competitive_menu.try_open_modal(MainMenuModal::Controls);
+        if item(ui, "Keyboard Shortcuts", W) {
+            cx.competitive_menu.try_open_modal(MainMenuModal::Controls);
+        }
+
+        ui.add_space(14.0);
     }
-
-    ui.add_space(14.0);
     render_preferences(ui, cx);
 
     #[cfg(not(target_os = "android"))]
@@ -824,7 +853,7 @@ pub(super) fn render_settings_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContex
                 [W, 34.0],
                 egui::Button::new(
                     egui::RichText::new("Logout")
-                        .size(10.8)
+                        .size(crate::ui::responsive::small(10.8))
                         .color(egui::Color32::WHITE)
                         .family(egui::FontFamily::Proportional),
                 )

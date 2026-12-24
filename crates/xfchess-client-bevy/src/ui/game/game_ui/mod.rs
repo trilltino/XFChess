@@ -74,7 +74,9 @@ pub fn game_status_ui(mut params: GameUIParams) {
         crate::ui::game::player_bar::build_player_bar_data(&params);
     params.player_bars_cache.top = top_bar_data.clone();
     params.player_bars_cache.bottom = bottom_bar_data.clone();
-    if *params.view_mode != crate::game::view_mode::ViewMode::Standard2D {
+    // A phone shows both players in the side column.
+    let compact = crate::ui::responsive::is_compact(&ctx);
+    if !compact && *params.view_mode != crate::game::view_mode::ViewMode::Standard2D {
         crate::ui::game::player_bar::render_center_player_bars_3d(
             &ctx,
             &top_bar_data,
@@ -169,91 +171,109 @@ pub fn game_status_ui(mut params: GameUIParams) {
     egui::Panel::left("game_info_panel")
         .resizable(false)
         .show_separator_line(false)
-        .exact_size(Layout::SIDE_PANEL_WIDTH)
+        .exact_size(if compact {
+            crate::ui::game::board_area::COMPACT_SIDE_WIDTH
+        } else {
+            Layout::SIDE_PANEL_WIDTH
+        })
         .frame(
             egui::Frame::NONE
-                .inner_margin(egui::Margin::symmetric(8, 10))
+                .inner_margin(if compact {
+                    egui::Margin::same(6)
+                } else {
+                    egui::Margin::symmetric(8, 10)
+                })
                 .stroke(egui::Stroke::NONE),
         )
         .show(
             &mut crate::ui::egui_ext::viewport_ui(&ctx, "game_info_panel"),
             |ui| {
-                crate::ui::game::left_panel::render_game_left_panel(ui, &mut params);
+                if compact {
+                    crate::ui::game::left_panel::render_compact_panel(ui, &mut params);
+                } else {
+                    crate::ui::game::left_panel::render_game_left_panel(ui, &mut params);
+                }
             },
         );
 
     // Declare the Solana sidebar first to place it rightmost; game_panel stays beside the board.
 
     #[cfg(feature = "solana")]
-    if *params.game_mode == GameMode::MultiplayerCompetitive {
-        if let (Some(ref mut wallet), Some(ref mut sync), Some(ref mut comp), Some(profile)) = (
-            params.solana_wallet.as_mut(),
-            params.solana_sync.as_mut(),
-            params.competitive_match.as_mut(),
-            params.solana_profile.as_ref(),
-        ) {
-            let solana_integration = params.solana_integration.as_ref();
-            let profile_view = params.profile_view.as_mut();
-            egui::Panel::right("solana_sidebar")
-                .resizable(true)
-                .default_size(250.0)
-                .show_separator_line(false)
-                .show(
-                    &mut crate::ui::egui_ext::viewport_ui(&ctx, "solana_sidebar"),
-                    |ui| {
-                        let sol_usd_rate = params
-                            .sol_usd_rate
-                            .as_ref()
-                            .and_then(|r| r.snapshot())
-                            .map(|s| s.usd_per_sol);
-                        egui::ScrollArea::vertical()
-                            .max_height(f32::INFINITY)
-                            .show(ui, |ui| {
-                                if let Some(si) = solana_integration {
-                                    let mut pv_open =
-                                        profile_view.as_ref().map(|pv| pv.open).unwrap_or(false);
-                                    #[cfg(feature = "solana")]
-                                    let gs = params.global_session_active.as_deref();
-                                    #[cfg(not(feature = "solana"))]
-                                    let gs = None;
-                                    #[cfg(feature = "solana")]
-                                    let gs_pending = params.global_session_pending.is_some();
-                                    #[cfg(not(feature = "solana"))]
-                                    let gs_pending = false;
-                                    crate::ui::solana_panel::render_solana_panel(
-                                        ui,
-                                        wallet,
-                                        sync,
-                                        comp,
-                                        profile,
-                                        si,
-                                        &mut pv_open,
-                                        gs,
-                                        gs_pending,
-                                        sol_usd_rate,
-                                        params.solana_session.as_deref(),
-                                    );
-                                    if let Some(pv) = profile_view {
-                                        pv.open = pv_open;
-                                    }
-                                } else {
-                                    crate::ui::solana_panel::render_solana_panel(
-                                        ui,
-                                        wallet,
-                                        sync,
-                                        comp,
-                                        profile,
-                                        &Default::default(),
-                                        &mut false,
-                                        None,
-                                        false,
-                                        sol_usd_rate,
-                                        params.solana_session.as_deref(),
-                                    );
-                                }
-                            });
-                    },
-                );
+    if !compact && has_solana_sidebar(&params) {
+        egui::Panel::right("solana_sidebar")
+            .resizable(true)
+            .default_size(250.0)
+            .show_separator_line(false)
+            .show(
+                &mut crate::ui::egui_ext::viewport_ui(&ctx, "solana_sidebar"),
+                |ui| {
+                    egui::ScrollArea::vertical()
+                        .max_height(f32::INFINITY)
+                        .show(ui, |ui| render_solana_sidebar(ui, &mut params));
+                },
+            );
+    }
+}
+
+#[cfg(feature = "solana")]
+pub(crate) fn has_solana_sidebar(params: &GameUIParams) -> bool {
+    *params.game_mode == GameMode::MultiplayerCompetitive
+        && params.solana_wallet.is_some()
+        && params.solana_sync.is_some()
+        && params.competitive_match.is_some()
+        && params.solana_profile.is_some()
+}
+
+/// Wager and wallet details: a right-hand panel, or the end of the phone's side column.
+#[cfg(feature = "solana")]
+pub(crate) fn render_solana_sidebar(ui: &mut egui::Ui, params: &mut GameUIParams) {
+    if let (Some(ref mut wallet), Some(ref mut sync), Some(ref mut comp), Some(profile)) = (
+        params.solana_wallet.as_mut(),
+        params.solana_sync.as_mut(),
+        params.competitive_match.as_mut(),
+        params.solana_profile.as_ref(),
+    ) {
+        let solana_integration = params.solana_integration.as_ref();
+        let profile_view = params.profile_view.as_mut();
+        let sol_usd_rate = params
+            .sol_usd_rate
+            .as_ref()
+            .and_then(|r| r.snapshot())
+            .map(|s| s.usd_per_sol);
+        if let Some(si) = solana_integration {
+            let mut pv_open = profile_view.as_ref().map(|pv| pv.open).unwrap_or(false);
+            let gs = params.global_session_active.as_deref();
+            let gs_pending = params.global_session_pending.is_some();
+            crate::ui::solana_panel::render_solana_panel(
+                ui,
+                wallet,
+                sync,
+                comp,
+                profile,
+                si,
+                &mut pv_open,
+                gs,
+                gs_pending,
+                sol_usd_rate,
+                params.solana_session.as_deref(),
+            );
+            if let Some(pv) = profile_view {
+                pv.open = pv_open;
+            }
+        } else {
+            crate::ui::solana_panel::render_solana_panel(
+                ui,
+                wallet,
+                sync,
+                comp,
+                profile,
+                &Default::default(),
+                &mut false,
+                None,
+                false,
+                sol_usd_rate,
+                params.solana_session.as_deref(),
+            );
         }
     }
 }

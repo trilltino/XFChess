@@ -25,10 +25,8 @@ fn split_panel_height(available: f32, is_online: bool) -> (f32, f32) {
     (moves, chat)
 }
 
-pub fn render_game_left_panel(
-    ui: &mut egui::Ui,
-    params: &mut crate::ui::system_params::game_ui::GameUIParams,
-) {
+/// The local player's colour and the opponent's.
+fn seats(params: &crate::ui::system_params::game_ui::GameUIParams) -> (PieceColor, PieceColor) {
     let local_color = if *params.game_mode == GameMode::SinglePlayer {
         match params.ai_params.ai_config.mode.ai_color() {
             PieceColor::White => PieceColor::Black,
@@ -45,11 +43,16 @@ pub fn render_game_left_panel(
         PieceColor::White => PieceColor::Black,
         PieceColor::Black => PieceColor::White,
     };
+    (local_color, opp_color)
+}
+
+pub fn render_game_left_panel(
+    ui: &mut egui::Ui,
+    params: &mut crate::ui::system_params::game_ui::GameUIParams,
+) {
+    let (local_color, opp_color) = seats(params);
     let is_spectating = *params.game_mode == GameMode::Spectator;
-    let is_online = matches!(
-        *params.game_mode,
-        GameMode::OnlineMultiplayer | GameMode::MultiplayerCompetitive
-    );
+    let is_online = plays_online(params);
 
     // Match-info card and moves/controls are both pinned to the top of the
     // panel, just below the top HUD bar — not vertically centered.
@@ -60,34 +63,98 @@ pub fn render_game_left_panel(
 
     if is_online {
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-            StyledPanel::sidebar_card()
-                .fill(UiColors::BG_MID)
-                .inner_margin(egui::Margin::symmetric(12, 8))
-                .show(ui, |ui| {
-                    ui.set_height(chat_height);
-                    let player_name = params
-                        .player_identity
-                        .as_ref()
-                        .map(|p| p.display_name().to_string())
-                        .unwrap_or_else(|| "me".to_string());
-                    let opponent_name = params
-                        .p2p_conn
-                        .as_ref()
-                        .and_then(|conn| conn.opponent_display_name.clone());
-                    // The card sits in a bottom-up layout; its contents read top to bottom.
-                    ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                        crate::ui::game::chat_ui::render_chat_section(
-                            ui,
-                            &mut params.chat_state,
-                            &mut params.chat_writer,
-                            &player_name,
-                            opponent_name.as_deref(),
-                            (chat_height - 90.0).max(60.0),
-                        );
-                    });
-                });
+            render_chat_card(ui, params, chat_height);
         });
     }
+}
+
+/// The phone's side column: both players stay in view, the rest scrolls under them.
+pub fn render_compact_panel(
+    ui: &mut egui::Ui,
+    params: &mut crate::ui::system_params::game_ui::GameUIParams,
+) {
+    use crate::ui::game::player_bar::render_compact_player;
+
+    const COMPACT_MOVES_HEIGHT: f32 = 84.0;
+    ui.spacing_mut().item_spacing.y = 4.0;
+    render_compact_player(ui, &params.player_bars_cache.top);
+    render_compact_player(ui, &params.player_bars_cache.bottom);
+    let (local_color, opp_color) = seats(params);
+    let is_spectating = *params.game_mode == GameMode::Spectator;
+    let is_online = plays_online(params);
+    egui::ScrollArea::vertical()
+        .id_salt("compact_game_panel")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            render_first_move_deadline(ui, params);
+            crate::ui::game::game_ui::render_moves_and_controls(ui, params, COMPACT_MOVES_HEIGHT);
+            if is_online {
+                ui.add_space(6.0);
+                render_chat_card(ui, params, CHAT_CARD_MIN_HEIGHT);
+            }
+            ui.add_space(6.0);
+            render_match_info_card(ui, params, local_color, opp_color, is_spectating);
+            #[cfg(feature = "solana")]
+            if crate::ui::game::game_ui::has_solana_sidebar(params) {
+                crate::ui::game::game_ui::render_solana_sidebar(ui, params);
+            }
+        });
+}
+
+fn render_first_move_deadline(
+    ui: &mut egui::Ui,
+    params: &crate::ui::system_params::game_ui::GameUIParams,
+) {
+    if params.first_move_deadline.active {
+        ui.label(
+            egui::RichText::new(format!(
+                "{} seconds to play the first move",
+                params.first_move_deadline.remaining.ceil().max(0.0) as u32
+            ))
+            .size(12.0)
+            .color(UiColors::SUCCESS),
+        );
+    }
+}
+
+fn plays_online(params: &crate::ui::system_params::game_ui::GameUIParams) -> bool {
+    matches!(
+        *params.game_mode,
+        GameMode::OnlineMultiplayer | GameMode::MultiplayerCompetitive
+    )
+}
+
+fn render_chat_card(
+    ui: &mut egui::Ui,
+    params: &mut crate::ui::system_params::game_ui::GameUIParams,
+    chat_height: f32,
+) {
+    StyledPanel::sidebar_card()
+        .fill(UiColors::BG_MID)
+        .inner_margin(egui::Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            ui.set_height(chat_height);
+            let player_name = params
+                .player_identity
+                .as_ref()
+                .map(|p| p.display_name().to_string())
+                .unwrap_or_else(|| "me".to_string());
+            let opponent_name = params
+                .p2p_conn
+                .as_ref()
+                .and_then(|conn| conn.opponent_display_name.clone());
+            // The card sits in a bottom-up layout; its contents read top to bottom.
+            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                crate::ui::game::chat_ui::render_chat_section(
+                    ui,
+                    &mut params.chat_state,
+                    &mut params.chat_writer,
+                    &player_name,
+                    opponent_name.as_deref(),
+                    (chat_height - 90.0).max(60.0),
+                );
+            });
+        });
 }
 
 /// The program moves ratings only for games staked at `MIN_RATED_WAGER_LAMPORTS` or more;
@@ -196,16 +263,10 @@ fn render_match_info_card(
                 local_label,
             );
 
-            if params.first_move_deadline.active {
+            // A phone shows it above the move list instead.
+            if params.first_move_deadline.active && !crate::ui::responsive::is_compact(ui.ctx()) {
                 ui.add_space(10.0);
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{} seconds to play the first move",
-                        params.first_move_deadline.remaining.ceil().max(0.0) as u32
-                    ))
-                    .size(12.0)
-                    .color(UiColors::SUCCESS),
-                );
+                render_first_move_deadline(ui, params);
             }
         });
 }

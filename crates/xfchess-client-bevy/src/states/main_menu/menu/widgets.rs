@@ -47,6 +47,15 @@ pub(in super::super) fn menu_click_sound(
     }
 }
 
+/// Menu rows are finger-sized on touch screens.
+fn row_height() -> f32 {
+    if crate::ui::responsive::touch_ui() {
+        44.0
+    } else {
+        40.0
+    }
+}
+
 pub(super) fn section(ui: &mut egui::Ui, title: &str) {
     section_sized(ui, title, 10.1);
 }
@@ -83,7 +92,7 @@ pub(super) fn item_expandable_tip(ui: &mut egui::Ui, label: &str, tip: &str, wid
         )
         .fill(egui::Color32::TRANSPARENT)
         .stroke(egui::Stroke::NONE)
-        .min_size(egui::vec2(width, 40.0)),
+        .min_size(egui::vec2(width, row_height())),
     );
 
     let r = resp.rect;
@@ -143,7 +152,7 @@ pub(super) fn item_tip(ui: &mut egui::Ui, label: &str, tip: &str, width: f32) ->
         )
         .fill(egui::Color32::TRANSPARENT)
         .stroke(egui::Stroke::NONE)
-        .min_size(egui::vec2(width, 40.0)),
+        .min_size(egui::vec2(width, row_height())),
     );
 
     let r = resp.rect;

@@ -78,7 +78,7 @@ pub fn wallet_connect_overlay_system(
             ui.add_space(12.0);
             ui.label(
                 egui::RichText::new(message)
-                    .size(11.0)
+                    .size(crate::ui::responsive::small(11.0))
                     .color(egui::Color32::from_rgb(160, 170, 200))
                     .family(egui::FontFamily::Proportional),
             );
@@ -86,7 +86,7 @@ pub fn wallet_connect_overlay_system(
             if let Some(err) = &poller.bridge_status_error {
                 ui.label(
                     egui::RichText::new(err)
-                        .size(10.0)
+                        .size(crate::ui::responsive::small(10.0))
                         .color(egui::Color32::from_rgb(220, 120, 120))
                         .family(egui::FontFamily::Proportional),
                 );
@@ -99,7 +99,7 @@ pub fn wallet_connect_overlay_system(
                             [120.0, 34.0],
                             egui::Button::new(
                                 egui::RichText::new(button_text)
-                                    .size(11.0)
+                                    .size(crate::ui::responsive::small(11.0))
                                     .color(egui::Color32::from_rgb(180, 180, 200)),
                             )
                             .fill(egui::Color32::from_rgba_unmultiplied(255, 255, 255, 14))
@@ -123,7 +123,7 @@ pub fn wallet_connect_overlay_system(
                                 [120.0, 34.0],
                                 egui::Button::new(
                                     egui::RichText::new("Cancel")
-                                        .size(11.0)
+                                        .size(crate::ui::responsive::small(11.0))
                                         .color(egui::Color32::from_rgb(180, 180, 200)),
                                 )
                                 .fill(egui::Color32::from_rgba_unmultiplied(255, 255, 255, 14))
@@ -228,7 +228,7 @@ fn native_connect_body(ui: &mut egui::Ui, cancelled: &mut bool, retry: &mut bool
                 if let ConnectProgress::Failed(error) = &progress {
                     ui.label(
                         egui::RichText::new(error)
-                            .size(11.0)
+                            .size(crate::ui::responsive::small(11.0))
                             .color(egui::Color32::from_rgb(220, 120, 120)),
                     );
                     ui.add_space(10.0);
@@ -238,7 +238,7 @@ fn native_connect_body(ui: &mut egui::Ui, cancelled: &mut bool, retry: &mut bool
                         egui::RichText::new(
                             "No Solana wallet app is installed. Install one, then try again.",
                         )
-                        .size(11.0)
+                        .size(crate::ui::responsive::small(11.0))
                         .color(egui::Color32::from_rgb(220, 170, 120)),
                     );
                     ui.add_space(8.0);

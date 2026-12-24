@@ -44,7 +44,7 @@ pub fn tournament_sidebar_widget(
             ui.set_max_width(180.0);
             ui.label(
                 egui::RichText::new("TOURNAMENT")
-                    .size(10.0)
+                    .size(crate::ui::responsive::small(10.0))
                     .strong()
                     .color(egui::Color32::GOLD),
             );
@@ -53,7 +53,7 @@ pub fn tournament_sidebar_widget(
             if tc.waiting_for_next_match {
                 ui.label(
                     egui::RichText::new("Waiting for next round…")
-                        .size(11.0)
+                        .size(crate::ui::responsive::small(11.0))
                         .italics()
                         .color(egui::Color32::from_rgb(100, 200, 255)),
                 );
@@ -62,7 +62,7 @@ pub fn tournament_sidebar_widget(
                 ui.horizontal(|ui| {
                     ui.label(
                         egui::RichText::new("Last result:")
-                            .size(10.0)
+                            .size(crate::ui::responsive::small(10.0))
                             .color(egui::Color32::from_gray(160)),
                     );
                     let col = match result.as_str() {
@@ -70,13 +70,18 @@ pub fn tournament_sidebar_widget(
                         "0-1" => egui::Color32::from_rgb(220, 100, 100),
                         _ => egui::Color32::from_rgb(220, 200, 100),
                     };
-                    ui.label(egui::RichText::new(result).size(11.0).strong().color(col));
+                    ui.label(
+                        egui::RichText::new(result)
+                            .size(crate::ui::responsive::small(11.0))
+                            .strong()
+                            .color(col),
+                    );
                 });
             }
             if let Some(slot) = tc.my_slot {
                 ui.label(
                     egui::RichText::new(format!("Slot {}", slot + 1))
-                        .size(10.0)
+                        .size(crate::ui::responsive::small(10.0))
                         .color(egui::Color32::from_gray(140)),
                 );
             }
@@ -84,7 +89,7 @@ pub fn tournament_sidebar_widget(
                 ui.add_space(2.0);
                 ui.label(
                     egui::RichText::new(&tc.status_message)
-                        .size(10.0)
+                        .size(crate::ui::responsive::small(10.0))
                         .color(egui::Color32::from_gray(180))
                         .italics(),
                 );
@@ -107,7 +112,7 @@ pub fn tournament_sidebar_widget(
                         };
                         ui.label(
                             egui::RichText::new(round_label)
-                                .size(10.0)
+                                .size(crate::ui::responsive::small(10.0))
                                 .strong()
                                 .color(egui::Color32::from_gray(200)),
                         );
@@ -118,17 +123,17 @@ pub fn tournament_sidebar_widget(
                             .show(ui, |ui| {
                                 ui.label(
                                     egui::RichText::new("Player")
-                                        .size(9.0)
+                                        .size(crate::ui::responsive::small(9.0))
                                         .color(egui::Color32::from_gray(140)),
                                 );
                                 ui.label(
                                     egui::RichText::new("Pts")
-                                        .size(9.0)
+                                        .size(crate::ui::responsive::small(9.0))
                                         .color(egui::Color32::from_gray(140)),
                                 );
                                 ui.label(
                                     egui::RichText::new("BH")
-                                        .size(9.0)
+                                        .size(crate::ui::responsive::small(9.0))
                                         .color(egui::Color32::from_gray(140)),
                                 );
                                 ui.end_row();
@@ -149,12 +154,12 @@ pub fn tournament_sidebar_widget(
                                             rank + 1,
                                             name_short
                                         ))
-                                        .size(9.0)
+                                        .size(crate::ui::responsive::small(9.0))
                                         .color(row_col),
                                     );
                                     ui.label(
                                         egui::RichText::new(format!("{:.1}", s.score as f32 / 2.0))
-                                            .size(9.0)
+                                            .size(crate::ui::responsive::small(9.0))
                                             .color(row_col),
                                     );
                                     ui.label(
@@ -162,7 +167,7 @@ pub fn tournament_sidebar_widget(
                                             "{:.1}",
                                             s.buchholz as f32 / 10.0
                                         ))
-                                        .size(9.0)
+                                        .size(crate::ui::responsive::small(9.0))
                                         .color(egui::Color32::from_gray(150)),
                                     );
                                     ui.end_row();

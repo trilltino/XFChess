@@ -87,7 +87,7 @@ pub(crate) fn render_claim_controls(
     if !prospective.is_empty() && !current.repetition && !current.fifty_moves {
         ui.label(
             egui::RichText::new("Claim by declaring a move")
-                .size(11.0)
+                .size(crate::ui::responsive::small(11.0))
                 .color(UiColors::TEXT_TERTIARY),
         );
         for uci in &prospective {
@@ -115,7 +115,7 @@ pub(crate) fn render_claim_controls(
             "A correct claim ends the game without your opponent's agreement. \
              Reaching 100 half-moves alone does not end it.",
         )
-        .size(10.0)
+        .size(crate::ui::responsive::small(10.0))
         .color(UiColors::TEXT_TERTIARY),
     );
     show_status(ui, &params.claim_ui.status);
@@ -141,5 +141,9 @@ fn show_status(ui: &mut egui::Ui, status: &ClaimStatus) {
             UiColors::DANGER,
         ),
     };
-    ui.label(egui::RichText::new(text).size(11.0).color(color));
+    ui.label(
+        egui::RichText::new(text)
+            .size(crate::ui::responsive::small(11.0))
+            .color(color),
+    );
 }

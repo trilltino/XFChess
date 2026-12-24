@@ -6,13 +6,13 @@
 
 use bevy_egui::egui;
 
-/// A background-layer `Ui` covering the whole viewport, to show panels in.
+/// A background-layer `Ui` covering the viewport, minus any camera cutout, to show panels in.
 pub fn viewport_ui(ctx: &egui::Context, id: &'static str) -> egui::Ui {
     egui::Ui::new(
         ctx.clone(),
         id.into(),
         egui::UiBuilder::new()
             .layer_id(egui::LayerId::background())
-            .max_rect(ctx.viewport_rect()),
+            .max_rect(ctx.content_rect()),
     )
 }

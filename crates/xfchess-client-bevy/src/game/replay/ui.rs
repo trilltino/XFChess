@@ -157,7 +157,7 @@ pub fn replay_ui_system(
                     ui.add_space(4.0);
                     ui.label(
                         egui::RichText::new(format!("Error: {}", err))
-                            .size(10.5)
+                            .size(crate::ui::responsive::small(10.5))
                             .color(egui::Color32::from_rgb(230, 100, 80)),
                     );
                 }
@@ -381,9 +381,15 @@ pub fn replay_ui_system(
     // Show the full PGN move list without puzzle gating.
     let visible_total = total;
 
+    let compact = crate::ui::responsive::is_compact(ctx);
+    let list_width = if compact {
+        crate::ui::game::board_area::COMPACT_REPLAY_LIST_WIDTH
+    } else {
+        crate::ui::game::board_area::REPLAY_LIST_WIDTH
+    };
     egui::Panel::right("replay_move_list")
-        .min_size(300.0)
-        .max_size(380.0)
+        .min_size(list_width)
+        .max_size(if compact { list_width } else { 380.0 })
         .frame(egui::Frame {
             fill: egui::Color32::from_rgba_unmultiplied(18, 18, 24, 230),
             inner_margin: egui::Margin::symmetric(12, 10),

@@ -96,7 +96,7 @@ pub fn spectator_hud_system(
                             .unwrap_or_default();
                         ui.label(
                             egui::RichText::new(format!("{}{}", tname, round_str))
-                                .size(11.0)
+                                .size(crate::ui::responsive::small(11.0))
                                 .color(egui::Color32::from_rgb(255, 200, 100))
                                 .italics(),
                         );
@@ -112,7 +112,7 @@ pub fn spectator_hud_system(
                     };
                     ui.label(
                         egui::RichText::new(badge)
-                            .size(11.0)
+                            .size(crate::ui::responsive::small(11.0))
                             .color(badge_color)
                             .strong(),
                     );
@@ -244,13 +244,13 @@ pub fn spectator_hud_system(
                         ui.horizontal(|ui| {
                             ui.label(
                                 egui::RichText::new(format!("{}:", player))
-                                    .size(11.0)
+                                    .size(crate::ui::responsive::small(11.0))
                                     .color(egui::Color32::from_rgb(120, 180, 255))
                                     .strong(),
                             );
                             ui.label(
                                 egui::RichText::new(text)
-                                    .size(11.0)
+                                    .size(crate::ui::responsive::small(11.0))
                                     .color(egui::Color32::LIGHT_GRAY),
                             );
                         });

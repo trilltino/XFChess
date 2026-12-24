@@ -24,7 +24,7 @@ pub fn pill(ui: &mut egui::Ui, text: &str, fill: egui::Color32, text_color: egui
         .show(ui, |ui| {
             ui.label(
                 egui::RichText::new(text)
-                    .size(11.0)
+                    .size(crate::ui::responsive::small(11.0))
                     .strong()
                     .color(text_color),
             );
@@ -41,7 +41,7 @@ pub fn stat_row(ui: &mut egui::Ui, value: &str, caption: &str) {
         );
         ui.label(
             egui::RichText::new(caption.to_uppercase())
-                .size(10.5)
+                .size(crate::ui::responsive::small(10.5))
                 .color(UiColors::TEXT_TERTIARY),
         );
     });

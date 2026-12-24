@@ -237,8 +237,20 @@ pub fn spawn_menu_bg_lights(
 
 pub fn setup_menu_fog(_commands: Commands, _cam: Res<crate::PersistentEguiCamera>) {}
 
+/// How much closer the camera comes on a phone, where the board shares the screen with the
+/// menu instead of sitting behind it.
+const COMPACT_CLOSER: f32 = 1.3;
+
+/// Sideways camera travel, in world units, that moves the board right by `shift` of the
+/// window's height when it is `distance` away.
+fn sideways_for(shift: f32, distance: f32) -> f32 {
+    shift * 2.0 * distance * (std::f32::consts::FRAC_PI_4 / 2.0).tan()
+}
+
 pub fn orbit_camera_system(
     time: Res<Time>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    zoom: Res<crate::ui::responsive::UiZoom>,
     keyboard: Res<ButtonInput<KeyCode>>,
     dialogs: Res<super::super::dialogs::MenuDialogs>,
     mut orbit: ResMut<MenuCameraOrbit>,
@@ -279,10 +291,46 @@ pub fn orbit_camera_system(
         *proj = Projection::default();
     }
     orbit.angle += orbit.speed * time.delta_secs();
-    let x = BOARD_CENTER.x + orbit.radius * orbit.angle.cos();
-    let z = BOARD_CENTER.z + orbit.radius * orbit.angle.sin();
+    let compact_height = windows
+        .single()
+        .map(Window::height)
+        .ok()
+        .filter(|height| crate::ui::responsive::is_compact_window(*height));
+    let closer = if compact_height.is_some() {
+        COMPACT_CLOSER
+    } else {
+        1.0
+    };
+    let offset = Vec3::new(
+        orbit.radius * orbit.angle.cos(),
+        orbit.height,
+        orbit.radius * orbit.angle.sin(),
+    ) / closer;
     // Look at the true board centre so the board is horizontally centred on
     // screen, symmetric with the centred title.
-    *t = Transform::from_translation(Vec3::new(x, orbit.height, z))
-        .looking_at(BOARD_CENTER, Vec3::Y);
+    *t = Transform::from_translation(BOARD_CENTER + offset).looking_at(BOARD_CENTER, Vec3::Y);
+    if let Some(height) = compact_height {
+        // On a phone, centre it in the space right of the menu instead.
+        let shift = super::frame::COMPACT_MENU_WIDTH / 2.0 * zoom.0 / height;
+        let left = t.left() * sideways_for(shift, offset.length());
+        t.translation += left;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_board_moves_right_by_the_asked_share_of_the_window() {
+        let mut camera = Transform::from_translation(BOARD_CENTER + Vec3::new(0.0, 10.0, 12.0))
+            .looking_at(BOARD_CENTER, Vec3::Y);
+        let distance = (camera.translation - BOARD_CENTER).length();
+        let left = camera.left() * sideways_for(0.4, distance);
+        camera.translation += left;
+        let seen = camera.to_matrix().inverse().transform_point3(BOARD_CENTER);
+        // Half the window's height is tan(22.5 degrees) at unit depth.
+        let on_screen = seen.x / -seen.z / (std::f32::consts::FRAC_PI_8.tan() * 2.0);
+        assert!((on_screen - 0.4).abs() < 1e-4, "{on_screen}");
+    }
 }

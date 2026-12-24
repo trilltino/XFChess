@@ -52,7 +52,16 @@ pub fn render_2d_board(
     // Match the normal board footprint so switching 2D/3D views preserves alignment.
     egui::CentralPanel::default().frame(egui::Frame::NONE).show(
         &mut crate::ui::egui_ext::viewport_ui(ctx, "game_2d_root"),
-        |ui| draw_board_with_bars(ui, &view, &mut extras, &mut board_layout, &mut input),
+        |ui| {
+            draw_board_with_bars(
+                ui,
+                *game_mode,
+                &view,
+                &mut extras,
+                &mut board_layout,
+                &mut input,
+            )
+        },
     );
 
     apply_input(&mut input_params, &mut extras, &view, input);
@@ -270,9 +279,11 @@ fn piece_textures(
     textures
 }
 
-/// Player bars above and below, the board between them.
+/// Player bars above and below, the board between them. A phone shows the players in the
+/// side column instead, and the board gets the whole height.
 fn draw_board_with_bars(
     ui: &mut egui::Ui,
+    game_mode: GameMode,
     view: &BoardView,
     extras: &mut Board2DExtras,
     board_layout: &mut Board2DLayout,
@@ -283,8 +294,19 @@ fn draw_board_with_bars(
     const BAR_HEADROOM: f32 = 8.0;
     let bars_h =
         extras.bar_layout.top_h + extras.bar_layout.bottom_h + BAR_HEADROOM * 2.0 + BAR_GAP * 2.0;
-    let board_size = available.x.min((available.y - bars_h).max(0.0));
-    let x_offset = (available.x - board_size) / 2.0;
+    let compact = crate::ui::responsive::is_compact(ui.ctx());
+    let reserved = crate::ui::game::board_area::reserved(game_mode, compact);
+    let (x_offset, y_offset, board_size) =
+        crate::ui::game::board_area::place_2d(available, reserved, bars_h, compact);
+    if compact {
+        ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+        ui.add_space(y_offset);
+        ui.horizontal(|ui| {
+            ui.add_space(x_offset);
+            draw_board(ui, board_size, view, extras, board_layout, input);
+        });
+        return;
+    }
 
     let top_bar = ui.horizontal(|ui| {
         ui.add_space(x_offset);

@@ -364,27 +364,27 @@ pub(in super::super) fn render_braid_lobby_screen(ui: &mut egui::Ui, ctx: &mut M
                             ui.horizontal(|ui| {
                                 ui.label(egui::RichText::new(name).size(14.0).color(egui::Color32::WHITE).strong());
                                 if game.is_private {
-                                    ui.label(egui::RichText::new("🔒").size(11.0).color(egui::Color32::GRAY));
+                                    ui.label(egui::RichText::new("🔒").size(crate::ui::responsive::small(11.0)).color(egui::Color32::GRAY));
                                 }
                                 // Capacity badge
-                                ui.label(egui::RichText::new(&capacity_str).size(10.0).color(capacity_color));
+                                ui.label(egui::RichText::new(&capacity_str).size(crate::ui::responsive::small(10.0)).color(capacity_color));
                             });
                             ui.add_space(2.0);
                             ui.horizontal(|ui| {
-                                ui.label(egui::RichText::new(&time_str).size(11.5).color(egui::Color32::from_rgb(160, 190, 255)));
-                                ui.label(egui::RichText::new("·").size(11.5).color(egui::Color32::GRAY));
-                                ui.label(egui::RichText::new(&stake_str).size(11.5).color(stake_color));
+                                ui.label(egui::RichText::new(&time_str).size(crate::ui::responsive::small(11.5)).color(egui::Color32::from_rgb(160, 190, 255)));
+                                ui.label(egui::RichText::new("·").size(crate::ui::responsive::small(11.5)).color(egui::Color32::GRAY));
+                                ui.label(egui::RichText::new(&stake_str).size(crate::ui::responsive::small(11.5)).color(stake_color));
                                 if let Some(elo) = game.elo {
-                                    ui.label(egui::RichText::new("·").size(11.5).color(egui::Color32::GRAY));
-                                    ui.label(egui::RichText::new(format!("{} ELO", elo)).size(11.5).color(egui::Color32::from_rgb(200, 160, 255)));
+                                    ui.label(egui::RichText::new("·").size(crate::ui::responsive::small(11.5)).color(egui::Color32::GRAY));
+                                    ui.label(egui::RichText::new(format!("{} ELO", elo)).size(crate::ui::responsive::small(11.5)).color(egui::Color32::from_rgb(200, 160, 255)));
                                 }
                                 if !region_str.is_empty() {
-                                    ui.label(egui::RichText::new("·").size(11.5).color(egui::Color32::GRAY));
-                                    ui.label(egui::RichText::new(&region_str).size(10.5).color(region_color));
+                                    ui.label(egui::RichText::new("·").size(crate::ui::responsive::small(11.5)).color(egui::Color32::GRAY));
+                                    ui.label(egui::RichText::new(&region_str).size(crate::ui::responsive::small(10.5)).color(region_color));
                                 }
                                 if !ttl_str.is_empty() {
-                                    ui.label(egui::RichText::new("·").size(11.5).color(egui::Color32::GRAY));
-                                    ui.label(egui::RichText::new(format!("expires {}", ttl_str)).size(10.5).color(egui::Color32::from_rgb(180, 140, 80)));
+                                    ui.label(egui::RichText::new("·").size(crate::ui::responsive::small(11.5)).color(egui::Color32::GRAY));
+                                    ui.label(egui::RichText::new(format!("expires {}", ttl_str)).size(crate::ui::responsive::small(10.5)).color(egui::Color32::from_rgb(180, 140, 80)));
                                 }
                             });
                         });

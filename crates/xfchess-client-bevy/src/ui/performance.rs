@@ -93,19 +93,29 @@ fn draw_monitor(
         None => UiColors::TEXT_SECONDARY,
     };
 
+    // On a touch screen only the number, in the free bottom corner: the top corner holds the
+    // player's name and there is no F3 key.
+    let touch = crate::ui::responsive::touch_ui();
+    let (anchor, offset) = if touch {
+        (egui::Align2::RIGHT_BOTTOM, [-12.0, -2.0])
+    } else {
+        // Keep the strip above the menu's wallet HUD, which starts at y=20.
+        (egui::Align2::LEFT_TOP, [20.0, 0.0])
+    };
+
     egui::Area::new("performance_monitor".into())
         .order(egui::Order::Foreground)
         .movable(false)
         .interactable(false)
-        .constrain_to(ctx.viewport_rect())
-        // Keep the strip above the menu's wallet HUD, which starts at y=20.
-        .anchor(egui::Align2::LEFT_TOP, [20.0, 0.0])
+        .constrain_to(ctx.content_rect())
+        .anchor(anchor, offset)
         .show(ctx, |ui| {
             egui::Frame::NONE
                 .fill(egui::Color32::from_rgba_unmultiplied(20, 20, 25, 210))
                 .corner_radius(3.0)
                 .inner_margin(egui::Margin::symmetric(6, 0))
                 .show(ui, |ui| {
+                    ui.spacing_mut().interact_size.y = 14.0;
                     ui.horizontal(|ui| {
                         ui.label(
                             egui::RichText::new(
@@ -115,6 +125,9 @@ fn draw_monitor(
                             .size(12.0)
                             .color(color),
                         );
+                        if touch {
+                            return;
+                        }
                         ui.label(
                             egui::RichText::new(
                                 frame_ms

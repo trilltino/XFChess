@@ -123,7 +123,7 @@ pub(super) fn render_create_tab(
                 } else {
                     "(USD rate loading — showing SOL for now)"
                 })
-                .size(10.0)
+                .size(crate::ui::responsive::small(10.0))
                 .color(egui::Color32::from_rgb(160, 130, 80))
                 .italics(),
             );
@@ -131,7 +131,7 @@ pub(super) fn render_create_tab(
     } else {
         ui.label(
             egui::RichText::new("(Connect wallet to add a wager)")
-                .size(11.0)
+                .size(crate::ui::responsive::small(11.0))
                 .color(egui::Color32::from_rgb(160, 130, 80))
                 .italics(),
         );
@@ -145,7 +145,7 @@ pub(super) fn render_create_tab(
                 "Unrated below {:.3} SOL: the result is recorded, ratings do not change.",
                 min_rated as f64 / 1_000_000_000.0
             ))
-            .size(11.0)
+            .size(crate::ui::responsive::small(11.0))
             .color(egui::Color32::from_rgb(160, 130, 80))
             .italics(),
         );
@@ -607,12 +607,12 @@ pub(super) fn render_solana_browse_tab(
                         ui.vertical(|ui| {
                             ui.label(egui::RichText::new(name).size(13.0).color(egui::Color32::WHITE).strong());
                             ui.horizontal(|ui| {
-                                ui.label(egui::RichText::new(&time_str).size(11.0).color(egui::Color32::from_rgb(160, 190, 255)));
-                                ui.label(egui::RichText::new("·").size(11.0).color(egui::Color32::GRAY));
-                                ui.label(egui::RichText::new(&stake_str).size(11.0).color(stake_color));
+                                ui.label(egui::RichText::new(&time_str).size(crate::ui::responsive::small(11.0)).color(egui::Color32::from_rgb(160, 190, 255)));
+                                ui.label(egui::RichText::new("·").size(crate::ui::responsive::small(11.0)).color(egui::Color32::GRAY));
+                                ui.label(egui::RichText::new(&stake_str).size(crate::ui::responsive::small(11.0)).color(stake_color));
                                 if let Some(elo) = game.elo {
-                                    ui.label(egui::RichText::new("·").size(11.0).color(egui::Color32::GRAY));
-                                    ui.label(egui::RichText::new(format!("{} ELO", elo)).size(11.0).color(egui::Color32::from_rgb(200, 160, 255)));
+                                    ui.label(egui::RichText::new("·").size(crate::ui::responsive::small(11.0)).color(egui::Color32::GRAY));
+                                    ui.label(egui::RichText::new(format!("{} ELO", elo)).size(crate::ui::responsive::small(11.0)).color(egui::Color32::from_rgb(200, 160, 255)));
                                 }
                             });
                         });
@@ -752,12 +752,12 @@ pub(super) fn render_solana_tournament_tab(
                                 ui.horizontal(|ui| {
                                     ui.label(
                                         egui::RichText::new(format!("Round {}", game.round + 1))
-                                            .size(11.0)
+                                            .size(crate::ui::responsive::small(11.0))
                                             .color(egui::Color32::from_rgb(160, 190, 255)),
                                     );
                                     ui.label(
                                         egui::RichText::new("·")
-                                            .size(11.0)
+                                            .size(crate::ui::responsive::small(11.0))
                                             .color(egui::Color32::GRAY),
                                     );
                                     ui.label(
@@ -766,17 +766,17 @@ pub(super) fn render_solana_tournament_tab(
                                             game.white_label(),
                                             game.black_label()
                                         ))
-                                        .size(11.0)
+                                        .size(crate::ui::responsive::small(11.0))
                                         .color(egui::Color32::LIGHT_GRAY),
                                     );
                                     ui.label(
                                         egui::RichText::new("·")
-                                            .size(11.0)
+                                            .size(crate::ui::responsive::small(11.0))
                                             .color(egui::Color32::GRAY),
                                     );
                                     ui.label(
                                         egui::RichText::new(format!("Game {}", game.game_id))
-                                            .size(11.0)
+                                            .size(crate::ui::responsive::small(11.0))
                                             .color(egui::Color32::from_rgb(200, 160, 255)),
                                     );
                                 });
@@ -821,7 +821,7 @@ pub(super) fn render_solana_tournament_tab(
                             }
                             ui.label(
                                 egui::RichText::new(&game.status)
-                                    .size(11.0)
+                                    .size(crate::ui::responsive::small(11.0))
                                     .color(status_color)
                                     .strong(),
                             );

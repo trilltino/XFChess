@@ -82,12 +82,12 @@ fn render_browser(
                 "Backend: {}",
                 crate::multiplayer::network::vps::vps_base()
             ))
-            .size(10.0)
+            .size(crate::ui::responsive::small(10.0))
             .color(egui::Color32::from_gray(120)),
         );
         ui.label(
             egui::RichText::new(format!("Fetched: {}", tournaments.len()))
-                .size(10.0)
+                .size(crate::ui::responsive::small(10.0))
                 .color(if tournaments.is_empty() {
                     egui::Color32::from_rgb(230, 160, 80)
                 } else {
@@ -147,7 +147,7 @@ fn render_browser(
                 filter_key.as_deref().unwrap_or("all"),
                 last_error
             ))
-            .size(10.5)
+            .size(crate::ui::responsive::small(10.5))
             .color(egui::Color32::from_gray(120)),
         );
         return;
@@ -176,14 +176,14 @@ fn render_status_bar(ui: &mut egui::Ui, ctx: &mut MainMenuUIContext) {
         if is_refreshing {
             ui.label(
                 egui::RichText::new("Refreshing...")
-                    .size(11.0)
+                    .size(crate::ui::responsive::small(11.0))
                     .color(egui::Color32::from_rgb(100, 200, 255))
                     .italics(),
             );
         } else if let Some(secs) = last_poll_age {
             ui.label(
                 egui::RichText::new(format!("Updated {}s ago", secs))
-                    .size(11.0)
+                    .size(crate::ui::responsive::small(11.0))
                     .color(egui::Color32::from_gray(140))
                     .italics(),
             );
@@ -192,8 +192,11 @@ fn render_status_bar(ui: &mut egui::Ui, ctx: &mut MainMenuUIContext) {
             if !is_refreshing
                 && ui
                     .add(
-                        egui::Button::new(egui::RichText::new("⟳ Refresh").size(11.0))
-                            .fill(egui::Color32::from_rgba_unmultiplied(40, 60, 90, 200)),
+                        egui::Button::new(
+                            egui::RichText::new("⟳ Refresh")
+                                .size(crate::ui::responsive::small(11.0)),
+                        )
+                        .fill(egui::Color32::from_rgba_unmultiplied(40, 60, 90, 200)),
                     )
                     .clicked()
             {
@@ -202,7 +205,7 @@ fn render_status_bar(ui: &mut egui::Ui, ctx: &mut MainMenuUIContext) {
             if let Some(err) = &tc.last_poll_error {
                 ui.label(
                     egui::RichText::new(format!("Failed: {}", err))
-                        .size(11.0)
+                        .size(crate::ui::responsive::small(11.0))
                         .color(egui::Color32::from_rgb(230, 80, 80)),
                 );
             }
@@ -274,7 +277,7 @@ fn render_my_progress(ui: &mut egui::Ui, tc: &mut TournamentClientState) {
                     egui::RichText::new(
                         "The next round will begin automatically when all matches finish.",
                     )
-                    .size(11.0)
+                    .size(crate::ui::responsive::small(11.0))
                     .color(egui::Color32::GRAY),
                 );
             });
@@ -317,7 +320,7 @@ fn render_my_progress(ui: &mut egui::Ui, tc: &mut TournamentClientState) {
                 );
                 ui.label(
                     egui::RichText::new("Paid out automatically — no claim needed.")
-                        .size(11.0)
+                        .size(crate::ui::responsive::small(11.0))
                         .color(egui::Color32::GRAY),
                 );
             }
@@ -409,7 +412,7 @@ fn render_card_summary(ui: &mut egui::Ui, t: &TournamentSummary) {
             ui.add(
                 egui::Button::new(
                     egui::RichText::new(badge_text)
-                        .size(9.0)
+                        .size(crate::ui::responsive::small(9.0))
                         .color(egui::Color32::BLACK)
                         .strong(),
                 )
@@ -436,7 +439,7 @@ fn render_card_summary(ui: &mut egui::Ui, t: &TournamentSummary) {
             ui.add_space(6.0);
             ui.label(
                 egui::RichText::new(status_label)
-                    .size(10.0)
+                    .size(crate::ui::responsive::small(10.0))
                     .color(status_col)
                     .strong(),
             );
@@ -449,14 +452,14 @@ fn render_card_summary(ui: &mut egui::Ui, t: &TournamentSummary) {
             };
             ui.label(
                 egui::RichText::new(entry)
-                    .size(11.0)
+                    .size(crate::ui::responsive::small(11.0))
                     .color(egui::Color32::from_rgb(150, 200, 150)),
             );
             if t.prize_pool > 0 {
                 ui.add_space(8.0);
                 ui.label(
                     egui::RichText::new(format!("Prize: {}", prize_text(t)))
-                        .size(11.0)
+                        .size(crate::ui::responsive::small(11.0))
                         .color(egui::Color32::GOLD),
                 );
             }
@@ -468,7 +471,7 @@ fn render_card_summary(ui: &mut egui::Ui, t: &TournamentSummary) {
         };
         ui.label(
             egui::RichText::new(registered_text)
-                .size(10.0)
+                .size(crate::ui::responsive::small(10.0))
                 .color(egui::Color32::from_gray(160)),
         );
     });
@@ -517,7 +520,7 @@ fn render_card_actions(
         .add(
             egui::Button::new(
                 egui::RichText::new(expand_icon)
-                    .size(11.0)
+                    .size(crate::ui::responsive::small(11.0))
                     .color(egui::Color32::from_gray(180)),
             )
             .fill(egui::Color32::TRANSPARENT)
@@ -540,7 +543,7 @@ fn render_card_actions(
             .add(
                 egui::Button::new(
                     egui::RichText::new("Remove")
-                        .size(10.5)
+                        .size(crate::ui::responsive::small(10.5))
                         .color(egui::Color32::from_gray(180)),
                 )
                 .fill(egui::Color32::TRANSPARENT)
@@ -630,7 +633,7 @@ fn render_card_details(
         if t.prize_pool > 0 {
             ui.label(
                 egui::RichText::new(format!("Prize pool: {}", prize_text(t)))
-                    .size(11.0)
+                    .size(crate::ui::responsive::small(11.0))
                     .color(egui::Color32::GOLD),
             );
         }
@@ -647,7 +650,7 @@ fn render_card_details(
         };
         ui.label(
             egui::RichText::new(format!("Format: {}", kind))
-                .size(11.0)
+                .size(crate::ui::responsive::small(11.0))
                 .color(egui::Color32::from_gray(190)),
         );
         let status_text = match t.status.to_lowercase().as_str() {
@@ -662,13 +665,13 @@ fn render_card_details(
         };
         ui.label(
             egui::RichText::new(status_text)
-                .size(11.0)
+                .size(crate::ui::responsive::small(11.0))
                 .color(egui::Color32::from_rgb(100, 200, 255)),
         );
         if t.max_players > 0 {
             ui.label(
                 egui::RichText::new(format!("{}/{} players", t.registered, t.max_players))
-                    .size(11.0)
+                    .size(crate::ui::responsive::small(11.0))
                     .color(egui::Color32::from_gray(160)),
             );
         }
@@ -681,7 +684,7 @@ fn render_card_details(
             ui.spacing_mut().item_spacing.x = 6.0;
             ui.label(
                 egui::RichText::new("ELO:")
-                    .size(11.0)
+                    .size(crate::ui::responsive::small(11.0))
                     .color(egui::Color32::from_gray(140)),
             );
             let range = if t.min_elo > 0 && has_max_elo {
@@ -693,7 +696,7 @@ fn render_card_details(
             };
             ui.label(
                 egui::RichText::new(range)
-                    .size(11.0)
+                    .size(crate::ui::responsive::small(11.0))
                     .color(egui::Color32::from_rgb(200, 180, 100)),
             );
         });
@@ -736,7 +739,7 @@ fn render_round_timer(ui: &mut egui::Ui, t: &TournamentSummary) {
             remaining / 60,
             remaining % 60
         ))
-        .size(11.0)
+        .size(crate::ui::responsive::small(11.0))
         .color(chip_color),
     );
 }
@@ -774,7 +777,7 @@ fn render_games_list(
                 .add(
                     egui::Button::new(
                         egui::RichText::new(format!("{label} ({})", count(state)))
-                            .size(11.0)
+                            .size(crate::ui::responsive::small(11.0))
                             .color(egui::Color32::WHITE)
                             .strong(),
                     )
@@ -817,7 +820,7 @@ fn render_games_list(
         };
         ui.label(
             egui::RichText::new(empty)
-                .size(11.0)
+                .size(crate::ui::responsive::small(11.0))
                 .color(egui::Color32::from_gray(140))
                 .italics(),
         );
@@ -833,28 +836,28 @@ fn render_games_list(
                     game.white_label(),
                     game.black_label(),
                 ))
-                .size(11.0)
+                .size(crate::ui::responsive::small(11.0))
                 .color(egui::Color32::from_gray(200)),
             );
             // Result for finished games, liveness for running ones.
             if let Some(r) = &game.result {
                 ui.label(
                     egui::RichText::new(r)
-                        .size(11.0)
+                        .size(crate::ui::responsive::small(11.0))
                         .color(egui::Color32::from_rgb(244, 187, 68))
                         .strong(),
                 );
             } else if let Some(label) = game.last_move_label() {
                 ui.label(
                     egui::RichText::new(label)
-                        .size(10.0)
+                        .size(crate::ui::responsive::small(10.0))
                         .color(egui::Color32::from_gray(150)),
                 );
             }
             if game.move_count > 0 {
                 ui.label(
                     egui::RichText::new(format!("{} moves", game.move_count))
-                        .size(10.0)
+                        .size(crate::ui::responsive::small(10.0))
                         .color(egui::Color32::from_gray(130)),
                 );
             }
@@ -865,7 +868,7 @@ fn render_games_list(
                         .add(
                             egui::Button::new(
                                 egui::RichText::new("Replay")
-                                    .size(11.0)
+                                    .size(crate::ui::responsive::small(11.0))
                                     .color(egui::Color32::WHITE)
                                     .strong(),
                             )
@@ -886,7 +889,7 @@ fn render_games_list(
                     game.watchable,
                     egui::Button::new(
                         egui::RichText::new("Watch")
-                            .size(11.0)
+                            .size(crate::ui::responsive::small(11.0))
                             .color(egui::Color32::WHITE)
                             .strong(),
                     )
@@ -924,7 +927,7 @@ fn render_games_list(
             if let Some(reason) = game.not_watchable_reason.as_deref() {
                 ui.label(
                     egui::RichText::new(format!("   {reason}"))
-                        .size(10.0)
+                        .size(crate::ui::responsive::small(10.0))
                         .color(egui::Color32::from_gray(130))
                         .italics(),
                 );
@@ -997,7 +1000,7 @@ fn render_register_button(
             };
             ui.label(
                 egui::RichText::new(format!("Cost: {:.3} SOL  (bal: {:.3})", entry_sol, balance))
-                    .size(10.0)
+                    .size(crate::ui::responsive::small(10.0))
                     .color(bal_col),
             );
         }
@@ -1017,7 +1020,7 @@ fn render_waiting_room(
     ui.add_space(4.0);
     ui.label(
         egui::RichText::new("WAITING ROOM")
-            .size(11.0)
+            .size(crate::ui::responsive::small(11.0))
             .strong()
             .color(egui::Color32::from_rgb(100, 200, 255)),
     );
@@ -1039,7 +1042,7 @@ fn render_waiting_room(
         };
         ui.label(
             egui::RichText::new(format!("{}. {}", idx + 1, label))
-                .size(10.0)
+                .size(crate::ui::responsive::small(10.0))
                 .color(col),
         );
     }
@@ -1049,7 +1052,7 @@ fn render_waiting_room(
         .add(
             egui::Button::new(
                 egui::RichText::new("Leave")
-                    .size(11.0)
+                    .size(crate::ui::responsive::small(11.0))
                     .color(egui::Color32::WHITE),
             )
             .fill(egui::Color32::from_rgb(100, 40, 40)),
@@ -1214,7 +1217,7 @@ fn render_password_prompt(
     if let Some(err) = &tc.password_error {
         ui.label(
             egui::RichText::new(err)
-                .size(11.0)
+                .size(crate::ui::responsive::small(11.0))
                 .color(egui::Color32::from_rgb(255, 100, 100)),
         );
     }
@@ -1283,7 +1286,7 @@ fn render_private_code_join(ui: &mut egui::Ui, tc: &mut TournamentClientState) {
     if let Some(err) = &tc.private_code_error {
         ui.label(
             egui::RichText::new(err)
-                .size(11.0)
+                .size(crate::ui::responsive::small(11.0))
                 .color(egui::Color32::from_rgb(255, 100, 100)),
         );
     }

@@ -96,6 +96,40 @@ pub fn wallet_request(op: i32, provider: i32, payload: &[u8]) -> Result<Vec<u8>,
     .map_err(|e| format!("Wallet request failed: {e}"))
 }
 
+/// Pixels at the left, top, right and bottom screen edges hidden by a camera cutout, from
+/// `MainActivity.cutoutInset(edge)`.
+pub fn cutout_insets() -> Result<[i32; 4], String> {
+    let app = android_app()?;
+    let vm = java_vm(app);
+    let activity_raw = app.activity_as_ptr() as jni::sys::jobject;
+
+    vm.attach_current_thread(|env| -> Result<[i32; 4], jni::errors::Error> {
+        // SAFETY: `app` outlives this callback and owns the borrowed global reference.
+        let activity = unsafe { env.as_cast_raw::<Global<JObject>>(&activity_raw)? };
+        let mut insets = [0; 4];
+        for (edge, inset) in (0..).zip(&mut insets) {
+            let value = env.call_method(
+                &activity,
+                jni::jni_str!("cutoutInset"),
+                jni::jni_sig!("(I)I"),
+                &[jni::JValue::Int(edge)],
+            );
+            *inset = match value {
+                Ok(value) => value.i()?,
+                Err(error) => {
+                    // Never leave an exception pending on the game's thread.
+                    if env.exception_check() {
+                        env.exception_clear();
+                    }
+                    return Err(error);
+                }
+            };
+        }
+        Ok(insets)
+    })
+    .map_err(|e| format!("cutoutInset failed: {e}"))
+}
+
 /// The package that installed this app (`PackageManager.getInstallSourceInfo`, API 30+),
 /// e.g. the dApp Store's, or `None` for `adb install` and on any lookup failure.
 pub fn installer_package() -> Option<String> {

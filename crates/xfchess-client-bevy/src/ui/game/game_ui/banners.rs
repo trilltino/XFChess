@@ -192,7 +192,7 @@ pub fn ping_chip_ui(
                     .circle_filled(dot_rect.center(), 5.0, dot_color);
                 ui.label(
                     egui::RichText::new(label)
-                        .size(10.5)
+                        .size(crate::ui::responsive::small(10.5))
                         .color(egui::Color32::from_gray(200)),
                 );
             });

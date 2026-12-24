@@ -143,7 +143,7 @@ pub fn render_chat_section(
             if chat_state.history.is_empty() {
                 ui.label(
                     egui::RichText::new("No messages yet.")
-                        .size(11.5)
+                        .size(crate::ui::responsive::small(11.5))
                         .color(egui::Color32::GRAY),
                 );
             }
@@ -157,13 +157,13 @@ pub fn render_chat_section(
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
                         egui::RichText::new(format!("{name}:"))
-                            .size(11.0)
+                            .size(crate::ui::responsive::small(11.0))
                             .color(color)
                             .strong(),
                     );
                     ui.label(
                         egui::RichText::new(&entry.text)
-                            .size(11.5)
+                            .size(crate::ui::responsive::small(11.5))
                             .color(egui::Color32::WHITE),
                     );
                 });
@@ -191,7 +191,7 @@ pub fn render_chat_section(
                 can_send,
                 egui::Button::new(
                     egui::RichText::new("Send")
-                        .size(11.5)
+                        .size(crate::ui::responsive::small(11.5))
                         .color(egui::Color32::WHITE),
                 )
                 .fill(egui::Color32::from_rgb(40, 120, 60))

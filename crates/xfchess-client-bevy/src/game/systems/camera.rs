@@ -472,6 +472,15 @@ const MAX_FOV: f32 = 1.75;
 /// the board would be cut off, so the view is zoomed out just enough to fit. Height
 /// needs no help: the board scales with it already. Sizes are logical pixels.
 pub fn fov_to_fit(window_width: f32, window_height: f32, panel_width: f32) -> f32 {
+    fov_within(window_width, window_height, panel_width, 1.0)
+}
+
+/// How far a phone may zoom in past the designed view: its board area has no player bars
+/// above and below, so the board can fill it.
+const COMPACT_GROWTH: f32 = 1.5;
+
+/// [`fov_to_fit`], but also zooming in up to `growth` times when there is room.
+fn fov_within(window_width: f32, window_height: f32, panel_width: f32, growth: f32) -> f32 {
     if !(window_width > 0.0 && window_height > 0.0) {
         return BASE_FOV;
     }
@@ -486,24 +495,69 @@ pub fn fov_to_fit(window_width: f32, window_height: f32, panel_width: f32) -> f3
     let free_width = (window_width - 2.0 * panel_width).max(window_width * 0.3);
     let shrink = (free_width / board_width)
         .min(0.95 * window_height / board_height)
-        .min(1.0);
+        .min(growth);
     (2.0 * (half_tan / shrink).atan()).min(MAX_FOV)
+}
+
+/// The part of a phone screen the 3D board is drawn in, in logical pixels: what the side
+/// column, the buttons and the camera cutout leave free.
+fn compact_board_rect(
+    window: Vec2,
+    safe: crate::ui::responsive::SafeArea,
+    reserved: crate::ui::game::board_area::Reserved,
+    zoom: f32,
+) -> Rect {
+    let min = Vec2::new(safe.left + reserved.left * zoom, safe.top);
+    let max = window
+        - Vec2::new(
+            safe.right + reserved.right * zoom,
+            safe.bottom + reserved.bottom * zoom,
+        );
+    Rect::from_corners(min, max.max(min + Vec2::ONE))
 }
 
 /// Keep the 3D board in view as the window changes shape.
 pub fn fit_board_camera(
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     zoom: Res<crate::ui::responsive::UiZoom>,
-    mut cameras: Query<(&mut Projection, &Camera), With<BoardCamera>>,
+    safe: Res<crate::ui::responsive::SafeArea>,
+    game_mode: Res<GameMode>,
+    mut cameras: Query<(&mut Projection, &mut Camera), With<BoardCamera>>,
 ) {
     let Ok(window) = windows.single() else {
         return;
     };
-    let panel = crate::ui::styles::Layout::SIDE_PANEL_WIDTH * zoom.0;
-    let fov = fov_to_fit(window.width(), window.height(), panel);
-    for (mut projection, camera) in &mut cameras {
+    let compact = crate::ui::responsive::is_compact_window(window.height());
+    let (fov, viewport) = if compact {
+        let reserved = crate::ui::game::board_area::reserved(*game_mode, true);
+        let area = compact_board_rect(window.size(), *safe, reserved, zoom.0);
+        let scale = window.scale_factor();
+        (
+            fov_within(area.width(), area.height(), 0.0, COMPACT_GROWTH),
+            Some(bevy::camera::Viewport {
+                physical_position: (area.min * scale).as_uvec2(),
+                physical_size: (area.size() * scale).as_uvec2().max(UVec2::ONE),
+                ..default()
+            }),
+        )
+    } else {
+        let panel = crate::ui::styles::Layout::SIDE_PANEL_WIDTH * zoom.0;
+        (fov_to_fit(window.width(), window.height(), panel), None)
+    };
+    for (mut projection, mut camera) in &mut cameras {
         if !camera.is_active {
             continue;
+        }
+        let same_area = |a: &bevy::camera::Viewport, b: &bevy::camera::Viewport| {
+            a.physical_position == b.physical_position && a.physical_size == b.physical_size
+        };
+        let unchanged = match (&camera.viewport, &viewport) {
+            (None, None) => true,
+            (Some(current), Some(wanted)) => same_area(current, wanted),
+            _ => false,
+        };
+        if !unchanged {
+            camera.viewport = viewport.clone();
         }
         let needs_update = match &*projection {
             Projection::Perspective(perspective) => (perspective.fov - fov).abs() > 1e-4,
@@ -946,6 +1000,39 @@ mod fit_tests {
         let distance = DESIGN_HEIGHT.hypot(DESIGN_BEHIND);
         let pixels_per_unit = 900.0 / (2.0 * distance * (fov / 2.0).tan());
         assert!(8.0 * pixels_per_unit * 1.25 <= 900.0 - 2.0 * 208.0 + 1.0);
+    }
+
+    #[test]
+    fn a_phone_board_fills_its_area_without_leaving_it() {
+        use crate::ui::game::board_area::reserved;
+        use crate::ui::responsive::{touch_zoom_for, SafeArea};
+        let safe = SafeArea {
+            left: 30.0,
+            ..default()
+        };
+        for (width, height) in [
+            (640.0, 360.0),
+            (780.0, 360.0),
+            (890.0, 400.0),
+            (923.0, 411.0),
+        ] {
+            let zoom = touch_zoom_for(width, height);
+            let area = compact_board_rect(
+                Vec2::new(width, height),
+                safe,
+                reserved(GameMode::SinglePlayer, true),
+                zoom,
+            );
+            assert!(area.min.x > safe.left && area.max.x < width);
+            let fov = fov_within(area.width(), area.height(), 0.0, COMPACT_GROWTH);
+            let distance = DESIGN_HEIGHT.hypot(DESIGN_BEHIND);
+            let board = 8.0 * 1.25 * area.height() / (2.0 * distance * (fov / 2.0).tan());
+            assert!(board <= area.width() + 1.0, "{width}x{height}: {board}");
+            assert!(
+                board >= 0.85 * area.width().min(area.height()),
+                "{width}x{height}: {board}"
+            );
+        }
     }
 
     #[test]
