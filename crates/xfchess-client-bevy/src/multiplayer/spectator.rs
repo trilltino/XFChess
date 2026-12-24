@@ -29,16 +29,6 @@ pub struct SpectateViaLinkEvent {
     pub playlist: Vec<SpectatorPlaylistEntry>,
 }
 
-pub fn parse_spectate_link(url: &str) -> Option<String> {
-    url.strip_prefix("xfchess://spectate/")
-        .filter(|id| !id.is_empty())
-        .map(|id| id.to_string())
-}
-
-pub fn make_spectate_link(game_id: &str) -> String {
-    format!("xfchess://spectate/{}", game_id)
-}
-
 pub fn feed_is_delayed(delay_secs: u64) -> bool {
     delay_secs > 0
 }
@@ -591,27 +581,6 @@ fn toggle_clock_side_on_move(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn parses_valid_spectate_link() {
-        assert_eq!(
-            parse_spectate_link("xfchess://spectate/12345"),
-            Some("12345".to_string())
-        );
-    }
-
-    #[test]
-    fn rejects_wrong_scheme_and_empty_id() {
-        assert_eq!(parse_spectate_link("https://spectate/12345"), None);
-        assert_eq!(parse_spectate_link("xfchess://spectate/"), None);
-        assert_eq!(parse_spectate_link("garbage"), None);
-    }
-
-    #[test]
-    fn spectate_link_round_trips() {
-        let link = make_spectate_link("777");
-        assert_eq!(parse_spectate_link(&link), Some("777".to_string()));
-    }
 
     #[test]
     fn delay_decision_gates_live_gossip() {

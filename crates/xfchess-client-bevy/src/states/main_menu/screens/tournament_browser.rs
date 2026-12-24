@@ -375,9 +375,8 @@ fn render_tournament_card(
             render_card_details(ui, ctx, t, wallet, is_password_prompt, replay_request);
         }
         if is_waiting {
-            let player = ctx.player_identity.display_name().to_string();
             if let Some(tc) = ctx.tournament_client.as_deref_mut() {
-                render_waiting_room(ui, tc, t, wallet, &player);
+                render_waiting_room(ui, tc, t, wallet);
             }
         }
         if is_password_prompt {
@@ -1005,14 +1004,13 @@ fn render_register_button(
     });
 }
 
-/// After registering: how full the field is, who's in, a chat, and Leave.
+/// After registering: how full the field is, who's in, and Leave.
 #[cfg(feature = "solana")]
 fn render_waiting_room(
     ui: &mut egui::Ui,
     tc: &mut TournamentClientState,
     t: &TournamentSummary,
     wallet: Option<&str>,
-    player_name: &str,
 ) {
     ui.add_space(6.0);
     ui.separator();
@@ -1046,66 +1044,6 @@ fn render_waiting_room(
         );
     }
     ui.add_space(6.0);
-
-    // Waiting-room chat.
-    tc.drain_chat();
-    if tc.chat_rx.is_none() {
-        tc.start_chat(t.tournament_id, player_name.to_string());
-    }
-    ui.separator();
-    ui.label(
-        egui::RichText::new("CHAT")
-            .size(10.0)
-            .strong()
-            .color(egui::Color32::from_rgb(180, 180, 220)),
-    );
-    egui::ScrollArea::vertical()
-        .id_salt("tournament_chat_scroll")
-        .max_height(80.0)
-        .stick_to_bottom(true)
-        .show(ui, |ui| {
-            for (sender, text) in &tc.chat_messages {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        egui::RichText::new(format!("{}:", sender))
-                            .size(10.0)
-                            .color(egui::Color32::from_rgb(150, 200, 255))
-                            .strong(),
-                    );
-                    ui.label(
-                        egui::RichText::new(text)
-                            .size(10.0)
-                            .color(egui::Color32::WHITE),
-                    );
-                });
-            }
-        });
-    ui.horizontal(|ui| {
-        ui.add(
-            egui::TextEdit::singleline(&mut tc.chat_input)
-                .desired_width(100.0)
-                .hint_text("Message…")
-                .font(egui::TextStyle::Small),
-        );
-        let can_send = !tc.chat_input.trim().is_empty();
-        if ui
-            .add_enabled(
-                can_send,
-                egui::Button::new(egui::RichText::new("Send").size(10.0))
-                    .fill(egui::Color32::from_rgb(40, 100, 60)),
-            )
-            .clicked()
-        {
-            let text = tc.chat_input.trim().to_string();
-            tc.chat_messages
-                .push((player_name.to_string(), text.clone()));
-            if let Some(tx) = &tc.chat_tx {
-                let _ = tx.send((player_name.to_string(), text));
-            }
-            tc.chat_input.clear();
-        }
-    });
-    ui.add_space(4.0);
 
     if ui
         .add(

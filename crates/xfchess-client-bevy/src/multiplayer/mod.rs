@@ -8,7 +8,6 @@ use tokio::runtime::Runtime;
 
 pub mod casual_resume;
 pub mod error;
-pub mod join_link;
 pub mod monitoring;
 pub mod social;
 pub mod systems;
@@ -30,7 +29,6 @@ pub mod solana;
 pub mod spectator;
 #[cfg(test)]
 mod start_handshake_sim;
-pub mod tournament;
 pub mod ui;
 #[cfg(feature = "solana")]
 pub mod wager_state;
@@ -72,7 +70,6 @@ impl Plugin for MultiplayerPlugin {
             network::online_game_session::OnlineGameSessionPlugin,
             network::braid_transport::BraidTransportPlugin,
             social::SocialPlugin,
-            join_link::JoinLinkPlugin,
             spectator::SpectatorPlugin,
             ui::spectator_overlay::SpectatorOverlayPlugin,
             telemetry::FocusTelemetryPlugin,

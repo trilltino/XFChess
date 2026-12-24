@@ -31,7 +31,6 @@ pub(super) fn poll_tournament_tasks(
                 tournament.active_tournament_id = None;
                 tournament.registered_players.clear();
                 tournament.status_message = "Left tournament.".to_string();
-                tournament.stop_chat();
             }
             Ok(Err(e)) => {
                 crate::multiplayer::network::vps::emit_client_event(
@@ -287,24 +286,6 @@ pub(super) fn poll_tournament_games_list(
             Err(e) => warn!("[TOURNAMENT] list_tournament_games failed: {}", e),
         }
     });
-}
-
-pub(super) fn poll_bracket_fired(mut tournament: ResMut<TournamentClientState>) {
-    let Some(ref rx) = tournament.bracket_fired_rx else {
-        return;
-    };
-    if let Ok(event) = rx.try_recv() {
-        info!(
-            "[TOURNAMENT] BracketFired received: tournament {} — {} players",
-            event.tournament_id, event.player_count
-        );
-        tournament.bracket_ready = true;
-        tournament.status_message = format!(
-            "Bracket fired! {} players entered. Fetching your match…",
-            event.player_count,
-        );
-        tournament.bracket_fired_rx = None;
-    }
 }
 
 pub(super) const MY_STATUS_POLL_SECS: f32 = 3.0;
