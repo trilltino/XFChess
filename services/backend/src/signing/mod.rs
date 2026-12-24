@@ -302,6 +302,9 @@ impl AppState {
             interval.tick().await; // skip the immediate first tick
             while state.shutdown.tick(&mut interval).await {
                 state.presence.sweep_stale();
+                if let Err(e) = p2p_relay::rematch::sweep(&state.store.pool()).await {
+                    tracing::warn!("[sweep] old rematches: {e}");
+                }
 
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)

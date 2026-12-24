@@ -246,6 +246,9 @@ Runtime Axum inventory, including mounted aliases and explicit methods. `ANY` de
 | POST | `/p2p/leave` | gap | gap |
 | POST | `/p2p/message` | gap | gap |
 | POST | `/p2p/poll` | gap | gap |
+| POST | `/p2p/rematch` | `services/backend/tests/rematch.rs::both_asking_starts_one_game_with_the_sides_swapped` | `services/backend/tests/rematch.rs::only_the_two_players_of_a_recent_free_game_can_ask` |
+| POST | `/p2p/rematch/cancel` | `services/backend/tests/rematch.rs::a_wish_taken_back_or_a_player_gone_starts_nothing` | `services/backend/tests/rematch.rs::only_the_two_players_of_a_recent_free_game_can_ask` |
+| POST | `/p2p/rematch/status` | `services/backend/tests/rematch.rs::both_asking_starts_one_game_with_the_sides_swapped` | `services/backend/tests/rematch.rs::only_the_two_players_of_a_recent_free_game_can_ask` |
 | POST | `/puzzle/hint` | gap | gap |
 | POST | `/puzzle/move` | gap | gap |
 | POST | `/ratings/update` | gap | gap |

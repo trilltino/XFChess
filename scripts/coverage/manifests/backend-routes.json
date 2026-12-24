@@ -1723,6 +1723,36 @@
   },
   {
     "method": "POST",
+    "path": "/p2p/rematch",
+    "success": [
+      "services/backend/tests/rematch.rs::both_asking_starts_one_game_with_the_sides_swapped"
+    ],
+    "failure": [
+      "services/backend/tests/rematch.rs::only_the_two_players_of_a_recent_free_game_can_ask"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/p2p/rematch/cancel",
+    "success": [
+      "services/backend/tests/rematch.rs::a_wish_taken_back_or_a_player_gone_starts_nothing"
+    ],
+    "failure": [
+      "services/backend/tests/rematch.rs::only_the_two_players_of_a_recent_free_game_can_ask"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/p2p/rematch/status",
+    "success": [
+      "services/backend/tests/rematch.rs::both_asking_starts_one_game_with_the_sides_swapped"
+    ],
+    "failure": [
+      "services/backend/tests/rematch.rs::only_the_two_players_of_a_recent_free_game_can_ask"
+    ]
+  },
+  {
+    "method": "POST",
     "path": "/puzzle/hint",
     "success": [],
     "failure": [],

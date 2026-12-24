@@ -38,6 +38,7 @@ pub fn p2p_routes() -> Router<AppState> {
         .route("/p2p/leave", post(leave_game))
         .route("/p2p/heartbeat", post(heartbeat_game))
         .route("/p2p/poll", post(poll_messages))
+        .merge(super::rematch::rematch_routes())
         .layer(axum::middleware::from_fn(attach_node_identity));
     Router::new()
         .route("/p2p/games", get(list_games))
@@ -306,6 +307,10 @@ pub async fn accept_join(
         })?
         .then_some(())
         .ok_or(StatusCode::CONFLICT)?;
+    // The game itself is unaffected if this fails; it just cannot be rematched.
+    if let Err(e) = super::rematch::remember(&state.store.pool(), &saved).await {
+        tracing::warn!("[rematch] could not remember game {}: {e}", req.game_id);
+    }
 
     Ok(AxumJson(AnnounceGameResponse { success: true }))
 }

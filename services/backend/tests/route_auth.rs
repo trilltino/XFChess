@@ -206,6 +206,10 @@ fn table() -> Vec<(String, String, Class)> {
         ("POST", "/p2p/join", Node),
         ("POST", "/p2p/leave", Node),
         ("POST", "/p2p/poll", Node),
+        // The game's players are looked up; another node gets 403 (tests/rematch.rs).
+        ("POST", "/p2p/rematch", Node),
+        ("POST", "/p2p/rematch/status", Node),
+        ("POST", "/p2p/rematch/cancel", Node),
         // The sender must prove the identity it writes as (wallet token or node token).
         ("PUT", "/game/{game_id}/chat", Handler),
         ("PUT", "/game/{game_id}/moves", Handler),
