@@ -26,6 +26,8 @@ jobs:
       - run: node scripts/coverage/instructions.mjs --check
       - run: node scripts/coverage/ipc.mjs --check
       - run: node scripts/coverage/ignored.mjs --check
+      - name: Every call has a server route, and every route has a caller or a reason
+        run: node scripts/coverage/callers.mjs
       - run: node scripts/coverage/check-surfaces.mjs
         env:
           COVERAGE_BASE_REF: ${{ github.event.pull_request.base.sha }}

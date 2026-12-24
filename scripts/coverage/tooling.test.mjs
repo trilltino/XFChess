@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rustSummary } from './collect.mjs';
 import { decreases } from './ratchet.mjs';
+import { callsIn, check } from './callers.mjs';
 
 test('attributes files to the deepest package and excludes test/dependency sources', () => {
   const f = (filename, covered, count) => ({filename, summary: {lines: {covered, count}, branches: {covered: 0, count: 0}}});
@@ -16,4 +17,30 @@ test('ratchet catches denominator growth and lost branch data without rounded-pe
   const baseline = {packages:{a:{state:'measured', lines:row(9000, 10000), branches:row(2,4)}}};
   assert.equal(decreases(baseline, {packages:{a:{state:'measured', lines:row(9000,10001)}}}).length, 2);
   assert.deepEqual(decreases(baseline, {packages:{a:{state:'measured', lines:row(99,100), branches:row(3,4)}}}), []);
+});
+
+test('a call is checked with its method, and comments, tests and other sites are left out', () => {
+  const rust = callsIn(`
+    // .get(format!("{}/gone", base))
+    client.post(format!("{}/dispute/{}", vps_base(), id)).send();
+    let url = format!("{}/games/{}/pgn?raw=1", base, id);
+    client.get(&url).send();
+    client.get("https://api.example.com/v3/price");
+#[cfg(test)]
+mod tests {
+    fn t() { client.get("/only/in/tests"); }
+}
+fn after() { helper(Method::DELETE, "/friends/1"); }
+`, true).map(({ path, method }) => [method, path.replaceAll('\u0000', '{}')]);
+  assert.deepEqual(rust, [['POST', '/dispute/{}'], ['GET', '/games/{}/pgn'], ['DELETE', '/friends/1']]);
+  const admin = callsIn('this.request<any>(`/admin/tournament/${encodeURIComponent(id)}/start`, { method: "POST" })', false);
+  assert.equal(admin[0].method, 'POST');
+});
+
+test('a wrong method, a missing route, an unused route and a stale reason all fail', () => {
+  const routes = [{ method: 'GET', path: '/dispute/{game_id}' }, { method: 'GET', path: '/games' }, { method: 'GET', path: '/metrics' }];
+  const call = (method, path) => ({ method, path, file: 'a.rs', line: 1 });
+  const { errors } = check(routes, [call('POST', '/dispute/submit'), call('GET', '/games/7/chat'), call('GET', '/metrics')], { 'GET /metrics': 'Monitoring.' });
+  assert.equal(errors.length, 5, errors.join('\n'));
+  assert.deepEqual(check(routes.slice(1), [call('GET', '/games')], { 'GET /metrics': 'Monitoring.' }).errors, []);
 });
