@@ -70,9 +70,14 @@ class WalletBridge(private val context: Context, private val sender: ActivityRes
     // ---- Mobile Wallet Adapter (Phantom, Solflare, Seed Vault, ...) ----
 
     private suspend fun mwaRequest(op: Int, payload: ByteArray): ByteArray {
+        // Connecting asks the wallet afresh. A saved token the wallet no longer accepts
+        // would otherwise fail every attempt, with no way out but reinstalling.
+        if (op == WalletOps.CONNECT) forgetMwaToken()
+        val hadToken = mwa.authToken != null
         val reply = mwaOnce(op, payload)
         // A wallet that forgot this app refuses the saved token; start over once.
-        if (reply.first() == WalletReplies.REJECTED.toByte() && mwa.authToken != null && op != WalletOps.CONNECT) {
+        if (reply.first() == WalletReplies.NOT_AUTHORIZED.toByte() && hadToken) {
+            Log.i(TAG, "Saved wallet authorization refused; asking again")
             forgetMwaToken()
             return mwaOnce(op, payload)
         }
@@ -121,7 +126,11 @@ class WalletBridge(private val context: Context, private val sender: ActivityRes
         }
         is TransactionResult.NoWalletFound ->
             WalletReplies.failure(WalletReplies.NO_WALLET, "No Mobile Wallet Adapter wallet is installed")
-        is TransactionResult.Failure -> classifyMwaFailure(result.message, result.e)
+        is TransactionResult.Failure -> {
+            // The wallet's own words: the game shows a friendlier text.
+            Log.w(TAG, "Wallet app answered with a failure: ${result.message}", result.e)
+            classifyMwaFailure(result.message, result.e)
+        }
     }
 
     private fun saveMwaToken(token: String) {
@@ -198,8 +207,12 @@ class WalletBridge(private val context: Context, private val sender: ActivityRes
             while (cause != null) {
                 if (cause is JsonRpc20Client.JsonRpc20RemoteException) {
                     return when (cause.code) {
-                        ProtocolContract.ERROR_AUTHORIZATION_FAILED, ProtocolContract.ERROR_NOT_SIGNED ->
+                        ProtocolContract.ERROR_NOT_SIGNED ->
                             WalletReplies.failure(WalletReplies.REJECTED, "Declined in the wallet")
+                        // Sent when the person declines, but also when the wallet itself
+                        // refuses, so do not claim that they declined.
+                        ProtocolContract.ERROR_AUTHORIZATION_FAILED ->
+                            WalletReplies.failure(WalletReplies.NOT_AUTHORIZED, NOT_AUTHORIZED_TEXT)
                         ProtocolContract.ERROR_CLUSTER_NOT_SUPPORTED ->
                             WalletReplies.failure(
                                 WalletReplies.UNSUPPORTED,
@@ -225,6 +238,9 @@ class WalletBridge(private val context: Context, private val sender: ActivityRes
         }
 
         private const val JSON_RPC_METHOD_NOT_FOUND = -32601
+        private const val NOT_AUTHORIZED_TEXT =
+            "The wallet did not authorize XFChess. If you did not decline, unlock the wallet, " +
+                "switch it to devnet (Phantom: Settings > Developer settings > Testnet mode) and try again."
     }
 }
 

@@ -12,6 +12,9 @@ object WalletReplies {
     const val ERROR = 4
     const val TIMEOUT = 5
 
+    /** The wallet refused to authorize the app; the game shows the message as it is. */
+    const val NOT_AUTHORIZED = 6
+
     private const val KIND_BYTES: Byte = 0
     private const val KIND_TEXT: Byte = 1
 

@@ -34,6 +34,13 @@ class WalletRepliesTest {
     }
 
     @Test
+    fun a_refused_authorization_is_not_called_a_decline() {
+        val refused = JsonRpc20Client.JsonRpc20RemoteException(ProtocolContract.ERROR_AUTHORIZATION_FAILED, "no", null)
+        val reply = WalletBridge.classifyMwaFailure("Auth token invalid", ExecutionException(refused))
+        assertEquals(WalletReplies.NOT_AUTHORIZED.toByte(), reply[0])
+    }
+
+    @Test
     fun a_wallet_without_devnet_or_a_method_is_unsupported() {
         val cluster = JsonRpc20Client.JsonRpc20RemoteException(ProtocolContract.ERROR_CLUSTER_NOT_SUPPORTED, "no", null)
         assertEquals(WalletReplies.UNSUPPORTED.toByte(), WalletBridge.classifyMwaFailure(null, cluster)[0])
