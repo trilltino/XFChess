@@ -120,11 +120,37 @@ androidComponents {
     }
 }
 
+// Android Studio only packages libxfchess_app.so; on its own it would keep installing an old
+// game after the Rust code changed. So a Build or Run from Android Studio first builds the
+// library for the selected device (cargo returns quickly when nothing changed). Command-line
+// and CI builds make the library themselves; -Pxfchess.buildNative=true/false overrides both.
+val onWindows = System.getProperty("os.name").startsWith("Windows")
+val fromStudio = providers.gradleProperty("android.injected.invoked.from.ide").map { it == "true" }.orElse(false)
+val buildNative =
+    onWindows && providers.gradleProperty("xfchess.buildNative").map { it == "true" }.orElse(fromStudio).get()
+if (buildNative) {
+    val deviceAbi = providers.gradleProperty("android.injected.build.abi").orNull?.substringBefore(',')
+    val repoRoot = rootDir.resolve("../..").canonicalFile
+    val buildGameLibrary = tasks.register<Exec>("buildGameLibrary") {
+        group = "build"
+        description = "Builds libxfchess_app.so from the current Rust sources."
+        workingDir = repoRoot
+        commandLine(
+            "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
+            "-File", repoRoot.resolve("scripts/build/android.ps1").path,
+            "build", "-Abi", if (deviceAbi == "x86_64") "x86_64" else "arm64", "-Release",
+        )
+    }
+    // Only packaging needs it, so a project sync or a unit test does not start a Rust build.
+    tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }
+        .configureEach { dependsOn(buildGameLibrary) }
+}
+
 // An APK without the game library installs fine and then dies in
 // System.loadLibrary. Refuse to build one. Pass -Pxfchess.allowMissingNative=true
 // to compile only the Kotlin side (CI's Gradle check does this).
 val jniLibsDir = layout.projectDirectory.dir("src/main/jniLibs")
-val allowMissingNative = providers.gradleProperty("xfchess.allowMissingNative").map { it == "true" }.orElse(false)
+val allowMissingNative = providers.gradleProperty("xfchess.allowMissingNative").map { it == "true" }.orElse(buildNative)
 tasks.named("preBuild") {
     val dir = jniLibsDir.asFile
     val allow = allowMissingNative
