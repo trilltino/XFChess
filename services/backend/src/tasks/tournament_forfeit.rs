@@ -10,7 +10,8 @@ const FORFEIT_TICK: Duration = Duration::from_secs(10);
 const FORFEIT_GRACE: Duration = Duration::from_secs(180);
 
 pub fn spawn_tournament_forfeit_watcher(state: Arc<AppState>) {
-    tokio::spawn(async move {
+    let shutdown = state.shutdown.clone();
+    shutdown.spawn(async move {
         info!(
             "[tournament-forfeit] auto-forfeit watcher started ({}s interval, {}s grace)",
             FORFEIT_TICK.as_secs(),
@@ -23,8 +24,7 @@ pub fn spawn_tournament_forfeit_watcher(state: Arc<AppState>) {
         // reconnected players and resolved matches drop out.
         let mut offline_since: HashMap<(u64, String), Instant> = HashMap::new();
 
-        loop {
-            ticker.tick().await;
+        while state.shutdown.tick(&mut ticker).await {
             offline_since = run_tick(&state, offline_since).await;
         }
     });

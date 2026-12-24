@@ -122,11 +122,13 @@ impl TournamentScheduler {
         });
     }
 
-    pub async fn run(mut self) {
+    pub async fn run(mut self, shutdown: crate::infrastructure::shutdown::Shutdown) {
         info!("[tournament-scheduler] Async-fill scheduler started");
         let mut reconciliation = tokio::time::interval(Duration::from_secs(30));
         loop {
             let trigger = tokio::select! {
+                biased;
+                () = shutdown.wait_for_request() => break,
                 trigger = self.trigger_rx.recv() => match trigger { Some(trigger) => trigger, None => break },
                 _ = reconciliation.tick() => {
                     if let Some(service) = self.cancellation_service() {
@@ -573,6 +575,7 @@ pub fn spawn_tournament_scheduler(
     braid_hub: Option<Arc<ResourceHub>>,
     swiss: Option<Arc<SwissService>>,
     on_chain: Option<(String, String, Arc<Keypair>)>,
+    shutdown: &crate::infrastructure::shutdown::Shutdown,
 ) -> mpsc::Sender<TournamentTrigger> {
     let (mut scheduler, trigger_tx) = TournamentScheduler::new(store.clone());
     if let Some(hub) = braid_hub {
@@ -584,7 +587,7 @@ pub fn spawn_tournament_scheduler(
     if let Some((program_id, rpc_url, authority)) = on_chain {
         scheduler.set_on_chain(program_id, rpc_url, authority);
     }
-    tokio::spawn(scheduler.run());
+    shutdown.spawn(scheduler.run(shutdown.clone()));
     spawn_scheduled_start_ticker(store, trigger_tx.clone());
     trigger_tx
 }
@@ -602,6 +605,7 @@ pub fn spawn_prize_distributor(
     store: TournamentStore,
     pool: sqlx::SqlitePool,
     on_chain: Option<(String, String, Arc<Keypair>)>,
+    shutdown: &crate::infrastructure::shutdown::Shutdown,
 ) {
     use crate::telemetry::worker_metrics;
     use std::sync::atomic::Ordering;
@@ -610,7 +614,8 @@ pub fn spawn_prize_distributor(
         info!("[prize-distributor] No on-chain config — distributor not started");
         return;
     };
-    tokio::spawn(async move {
+    let stop = shutdown.clone();
+    shutdown.spawn(async move {
         info!(
             "[prize-distributor] Auto prize distribution: {}s interval",
             PRIZE_DISTRIBUTION_TICK.as_secs()
@@ -618,8 +623,7 @@ pub fn spawn_prize_distributor(
         let mut ticker = tokio::time::interval(PRIZE_DISTRIBUTION_TICK);
         ticker.tick().await; // skip immediate first tick
 
-        loop {
-            ticker.tick().await;
+        while stop.tick(&mut ticker).await {
             worker_metrics::PRIZE_DISTRIBUTOR_LAST_TICK_UNIX.store(
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -628,6 +632,9 @@ pub fn spawn_prize_distributor(
                 Ordering::Relaxed,
             );
             for t in store.awaiting_prizes().await {
+                if stop.requested() {
+                    return;
+                }
                 // The event only finishes on chain once the fair play checks release it,
                 // so this is normally already true. Checked again so that nothing is
                 // pushed out for an event an admin has since chosen to keep holding.

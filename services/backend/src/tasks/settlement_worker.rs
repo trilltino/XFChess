@@ -222,7 +222,8 @@ async fn fetch_accounts_batched(
 }
 
 pub fn spawn_settlement_worker(state: Arc<AppState>) {
-    tokio::spawn(async move {
+    let shutdown = state.shutdown.clone();
+    shutdown.spawn(async move {
         info!(
             "[settlement] Auto-settlement worker started ({}s interval)",
             SETTLEMENT_TICK.as_secs()
@@ -241,8 +242,7 @@ pub fn spawn_settlement_worker(state: Arc<AppState>) {
         let mut discovered = BTreeSet::new();
         let mut last_discovery: Option<std::time::Instant> = None;
 
-        loop {
-            ticker.tick().await;
+        while state.shutdown.tick(&mut ticker).await {
             let started = std::time::Instant::now();
             use std::sync::atomic::Ordering;
             worker_metrics::SETTLEMENT_LAST_TICK_UNIX.store(
@@ -399,6 +399,10 @@ async fn run_games(
     let mut missing: Vec<u64> = Vec::new();
 
     for (i, f) in fetched.iter().enumerate() {
+        // The next start picks up the games left over.
+        if state.shutdown.requested() {
+            break;
+        }
         let game_id = game_ids[i];
         match f {
             Fetched::Unknown => {}
@@ -1175,6 +1179,10 @@ async fn wager_fair_play(
         enqueue_game_analysis(state, finalized_game(game_id, snap)).await;
     }
     let decided = wager_hold::decided(&pool, game_id).await.unwrap_or(false);
+    // Unreadable reports count as one: that only skips the early payout.
+    let reported = crate::signing::player_reports::has_report(&pool, game_id)
+        .await
+        .unwrap_or(true);
     let review = wager_hold::review_keypair().filter(|key| wait.review == Some(key.pubkey()));
     let step = wager_hold::wager_step(
         &wait,
@@ -1182,6 +1190,7 @@ async fn wager_fair_play(
         snap.updated_at,
         now,
         &check,
+        reported,
         decided,
         review.is_some(),
     );

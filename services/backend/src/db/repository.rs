@@ -658,22 +658,6 @@ impl DisputeRepository {
         Self { pool }
     }
 
-    pub async fn insert(&self, game_id: i64, challenger: &str, reason: &str) -> Result<()> {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_secs() as i64;
-        sqlx::query(
-            "INSERT OR IGNORE INTO disputes (game_id, challenger, reason, notified_at) VALUES (?, ?, ?, ?)"
-        )
-        .bind(game_id)
-        .bind(challenger)
-        .bind(reason)
-        .bind(now)
-        .execute(&self.pool)
-        .await?;
-        Ok(())
-    }
-
     pub async fn get(&self, game_id: i64) -> Result<Option<DisputeRecord>> {
         let rec = sqlx::query_as::<_, DisputeRecord>("SELECT * FROM disputes WHERE game_id = ?")
             .bind(game_id)
@@ -693,13 +677,17 @@ impl DisputeRepository {
             .duration_since(std::time::UNIX_EPOCH)?
             .as_secs() as i64;
         sqlx::query(
-            "UPDATE disputes SET status = 'resolved', decision = ?, resolution_text = ?, tx_sig = ?, resolved_at = ? WHERE game_id = ?"
+            "INSERT INTO disputes (game_id, challenger, reason, status, decision, resolution_text, tx_sig, notified_at, resolved_at)
+             VALUES (?1, '', '', 'resolved', ?2, ?3, ?4, ?5, ?5)
+             ON CONFLICT(game_id) DO UPDATE SET status = 'resolved', decision = excluded.decision,
+             resolution_text = excluded.resolution_text, tx_sig = excluded.tx_sig,
+             resolved_at = excluded.resolved_at",
         )
+        .bind(game_id)
         .bind(decision)
         .bind(resolution_text)
         .bind(tx_sig)
         .bind(now)
-        .bind(game_id)
         .execute(&self.pool)
         .await?;
         Ok(())

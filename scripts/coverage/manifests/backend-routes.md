@@ -28,7 +28,6 @@ Runtime Axum inventory, including mounted aliases and explicit methods. `ANY` de
 | GET | `/admin/debug/games/{game_id}/transactions` | gap | gap |
 | GET | `/admin/debug/tx/{signature}` | gap | gap |
 | GET | `/admin/feepayer-balance` | gap | gap |
-| GET | `/admin/logs/stream` | gap | gap |
 | GET | `/admin/metrics/summary` | gap | gap |
 | GET | `/admin/moderation/ip-bans` | gap | gap |
 | GET | `/admin/money-actions/by-scope` | gap | gap |
@@ -150,7 +149,6 @@ Runtime Axum inventory, including mounted aliases and explicit methods. `ANY` de
 | POST | `/admin/dispute/resolve` | gap | gap |
 | POST | `/admin/disputes/{game_id}/assign` | gap | gap |
 | POST | `/admin/games/{game_id}/flag` | gap | gap |
-| POST | `/admin/games/{game_id}/force-resign` | gap | gap |
 | POST | `/admin/moderation/ip-ban` | gap | gap |
 | POST | `/admin/money-actions/{id}/mark-review` | gap | gap |
 | POST | `/admin/money-actions/{id}/retry-reconcile` | gap | gap |
@@ -228,7 +226,6 @@ Runtime Axum inventory, including mounted aliases and explicit methods. `ANY` de
 | POST | `/api/tournament/{id}/session-create-game` | gap | gap |
 | POST | `/api/tournament/{id}/session-join-game` | gap | gap |
 | POST | `/api/tournament/{id}/subscribe-node` | gap | gap |
-| POST | `/dispute/notify` | gap | gap |
 | POST | `/friends/blocks` | gap | gap |
 | POST | `/friends/invite` | gap | gap |
 | POST | `/friends/requests` | gap | gap |

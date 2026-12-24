@@ -186,7 +186,6 @@ fn table() -> Vec<(String, String, Class)> {
         ("POST", "/api/external-elo/link/confirm", Wallet),
         ("POST", "/api/external-elo/sync", Wallet),
         ("POST", "/api/client-events", Node),
-        ("POST", "/dispute/notify", Wallet),
         ("GET", "/friends", Node),
         ("GET", "/friends/blocks", Node),
         ("POST", "/friends/blocks", Node),
@@ -554,15 +553,6 @@ async fn routes_naming_a_wallet_in_the_body_reject_other_wallets() -> anyhow::Re
         (
             "/api/external-elo/sync",
             serde_json::json!({ "pubkey": WALLET_A }),
-        ),
-        (
-            "/dispute/notify",
-            serde_json::json!({
-                "game_id": 1,
-                "challenger_wallet": WALLET_A,
-                "reason": "x",
-                "tx_signature": "sig",
-            }),
         ),
         (
             "/api/tournament/1/subscribe-node",

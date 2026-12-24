@@ -175,13 +175,6 @@
   },
   {
     "method": "GET",
-    "path": "/admin/logs/stream",
-    "success": [],
-    "failure": [],
-    "legacy_gap": true
-  },
-  {
-    "method": "GET",
     "path": "/admin/metrics/summary",
     "success": [],
     "failure": [],
@@ -1040,13 +1033,6 @@
   },
   {
     "method": "POST",
-    "path": "/admin/games/{game_id}/force-resign",
-    "success": [],
-    "failure": [],
-    "legacy_gap": true
-  },
-  {
-    "method": "POST",
     "path": "/admin/moderation/ip-ban",
     "success": [],
     "failure": [],
@@ -1591,13 +1577,6 @@
   {
     "method": "POST",
     "path": "/api/tournament/{id}/subscribe-node",
-    "success": [],
-    "failure": [],
-    "legacy_gap": true
-  },
-  {
-    "method": "POST",
-    "path": "/dispute/notify",
     "success": [],
     "failure": [],
     "legacy_gap": true

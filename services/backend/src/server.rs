@@ -6,6 +6,10 @@ use tracing::info;
 use tracing_subscriber::EnvFilter;
 use xfchess_braid_server::resource::protocol::BraidUpdate;
 
+/// How long open requests, and then the background workers, get to finish. Twice this
+/// stays under the 45 s after which systemd kills the process.
+const STOP_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
+
 const PID_FILE: &str = ".backend.pid";
 
 fn write_pid_file() {
@@ -107,6 +111,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
             rpc_url: config.solana_rpc_url.clone(),
             authority: state.vps_authority.clone(),
         }),
+        &state.shutdown,
     );
     state.orchestrator_tx = Some(orchestrator_tx);
 
@@ -182,16 +187,35 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     // Use the socket peer address for RPC rate limiting; caller-supplied headers
     // cannot establish client identity.
-    axum::serve(
+    let shutdown = state.shutdown.clone();
+    let signal = {
+        let shutdown = shutdown.clone();
+        async move {
+            shutdown_signal().await;
+            shutdown.begin();
+        }
+    };
+    let serve = axum::serve(
         listener,
         app.with_state(state.clone())
             .into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
-    .with_graceful_shutdown(shutdown_signal())
-    .await
-    .map_err(|e| anyhow::anyhow!("HTTP server error: {}", e))?;
-
-    info!("[signing-server] Graceful shutdown complete");
+    .with_graceful_shutdown(signal);
+    let requests_overdue = async {
+        shutdown.wait_for_request().await;
+        tokio::time::sleep(STOP_LIMIT).await;
+    };
+    tokio::select! {
+        served = serve => served.map_err(|e| anyhow::anyhow!("HTTP server error: {}", e))?,
+        () = requests_overdue => {
+            tracing::warn!("[signing-server] Some requests did not finish in time");
+        }
+    }
+    if shutdown.finish(STOP_LIMIT).await {
+        info!("[signing-server] Graceful shutdown complete");
+    } else {
+        tracing::warn!("[signing-server] A background worker did not finish in time");
+    }
     if manage_pid_file {
         remove_pid_file();
     }

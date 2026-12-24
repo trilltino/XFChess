@@ -60,15 +60,17 @@ fn key_use(game: Option<&Account>, program_id: &Pubkey) -> KeyUse {
 }
 
 pub fn spawn_session_reclaim(state: Arc<AppState>) {
-    tokio::spawn(async move {
+    let shutdown = state.shutdown.clone();
+    shutdown.spawn(async move {
         info!(
             "[session_reclaim] started ({}s interval)",
             PASS_INTERVAL.as_secs()
         );
-        tokio::time::sleep(FIRST_PASS_DELAY).await;
+        if !state.shutdown.sleep(FIRST_PASS_DELAY).await {
+            return;
+        }
         let mut ticker = tokio::time::interval(PASS_INTERVAL);
-        loop {
-            ticker.tick().await;
+        while state.shutdown.tick(&mut ticker).await {
             if let Err(e) = reclaim_pass(&state).await {
                 warn!(
                     "[session_reclaim] pass failed: {}",
@@ -126,6 +128,9 @@ async fn reclaim_pass(state: &AppState) -> anyhow::Result<()> {
 
     let mut summary = PassSummary::default();
     for (game_id, game) in candidates.into_iter().zip(games) {
+        if state.shutdown.requested() {
+            break;
+        }
         if summary.transfers >= MAX_TRANSFERS_PER_PASS {
             break;
         }

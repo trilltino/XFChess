@@ -191,11 +191,12 @@ impl QueueWorker {
         self
     }
 
-    pub fn spawn(self, pool: SqlitePool) {
+    pub fn spawn(self, pool: SqlitePool, shutdown: &crate::infrastructure::shutdown::Shutdown) {
         let handlers = Arc::new(self.handlers);
-        tokio::spawn(async move {
+        let stop = shutdown.clone();
+        shutdown.spawn(async move {
             info!("[queue] worker started ({} handler(s))", handlers.len());
-            loop {
+            while !stop.requested() {
                 match claim_next(&pool).await {
                     Ok(Some(job)) => {
                         let outcome = match handlers.get(&job.kind) {
@@ -215,7 +216,9 @@ impl QueueWorker {
                     Ok(None) => {}
                     Err(e) => error!("[queue] claim error: {}", e),
                 }
-                tokio::time::sleep(POLL_INTERVAL).await;
+                if !stop.sleep(POLL_INTERVAL).await {
+                    break;
+                }
             }
         });
     }

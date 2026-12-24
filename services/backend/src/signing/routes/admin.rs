@@ -112,11 +112,6 @@ struct BanReq {
 }
 
 #[derive(Deserialize)]
-struct ForceResignReq {
-    winner: String,
-}
-
-#[derive(Deserialize)]
 struct FlagGameReq {
     reason: String,
 }
@@ -371,7 +366,6 @@ pub fn admin_routes() -> Router<AppState> {
             "/admin/anti-cheat/player/{pubkey}",
             get(crate::signing::routes::anticheat::get_player_stats),
         )
-        .route("/admin/games/{game_id}/force-resign", post(force_resign))
         .route("/admin/games/{game_id}/flag", post(flag_game))
         .route("/admin/audit-log", get(get_audit_log))
         // Tournament templates
@@ -383,7 +377,6 @@ pub fn admin_routes() -> Router<AppState> {
             "/admin/tournament-templates/{name}",
             axum::routing::delete(delete_template),
         )
-        .route("/admin/logs/stream", get(logs_stream))
         .route("/admin/treasury/payouts", get(treasury_payouts))
         .route("/admin/treasury/fee-report", get(treasury_fee_report))
         .route("/admin/treasury/refund", post(treasury_refund))
@@ -1394,34 +1387,6 @@ async fn get_wallet_balances(
     })))
 }
 
-async fn force_resign(
-    Path(game_id): Path<u64>,
-    Json(req): Json<ForceResignReq>,
-) -> (StatusCode, Json<serde_json::Value>) {
-    // Force resign requires an on-chain instruction builder. Resolve disputed
-    // outcomes through /admin/dispute/resolve until that path is implemented.
-    add_audit(
-        None,
-        "force_resign_attempt",
-        &format!("game_{}", game_id),
-        &format!("winner={} (rejected: not implemented)", req.winner),
-    )
-    .await;
-    warn!(
-        "[admin] force_resign game {} rejected — no on-chain resign builder; use /admin/dispute/resolve",
-        game_id
-    );
-    (
-        StatusCode::NOT_IMPLEMENTED,
-        Json(json!({
-            "ok": false,
-            "error": "not_implemented",
-            "detail": "Forcing a game outcome on-chain is not wired up. Use POST /admin/dispute/resolve to resolve a disputed game (dispute_authority). A direct admin resign instruction requires Phase 5 on-chain work.",
-            "game_id": game_id,
-        })),
-    )
-}
-
 async fn flag_game(
     State(state): State<AppState>,
     Path(game_id): Path<u64>,
@@ -1514,14 +1479,6 @@ async fn get_audit_log(
     };
     let total = entries.as_array().map(|a| a.len()).unwrap_or(0);
     Ok(Json(json!({ "entries": entries, "total": total })))
-}
-
-async fn logs_stream() -> Result<Json<serde_json::Value>, StatusCode> {
-    // Return an empty stream until a real tracing or journald log source is connected.
-    Ok(Json(json!({
-        "lines": [],
-        "note": "in-app log streaming not wired; tail journald via the Hetzner SSH panel or `journalctl -u xfchess-backend -f`",
-    })))
 }
 
 async fn treasury_payouts(

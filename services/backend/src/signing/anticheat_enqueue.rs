@@ -199,15 +199,15 @@ pub fn spawn_reingest_sweep(state: std::sync::Arc<AppState>) {
         return;
     };
     let max_attempts = i64::from(queue.config().max_attempts);
-    tokio::spawn(async move {
+    let shutdown = state.shutdown.clone();
+    shutdown.spawn(async move {
         info!(
             "[anticheat] re-ingest sweep started ({}s interval)",
             REINGEST_INTERVAL.as_secs()
         );
         let mut ticker = tokio::time::interval(REINGEST_INTERVAL);
         ticker.tick().await; // skip immediate first tick
-        loop {
-            ticker.tick().await;
+        while state.shutdown.tick(&mut ticker).await {
             sweep_once(&state, max_attempts).await;
         }
     });

@@ -27,6 +27,7 @@ pub fn spawn_background_tasks(
         braid_hub,
         Some(state.swiss_service.clone()),
         on_chain,
+        &state.shutdown,
     );
     info!("[Tasks] Tournament scheduler spawned with async-fill and Braid publication");
 
@@ -38,13 +39,14 @@ pub fn spawn_background_tasks(
             config.solana_rpc_url,
             state.vps_authority.clone(),
         )),
+        &state.shutdown,
     );
     info!("[Tasks] Prize distributor spawned");
 
     let pool = state.store.pool();
-    tokio::spawn(async move {
-        archiver::run_archiver_service(pool).await;
-    });
+    state
+        .shutdown
+        .spawn(archiver::run_archiver_service(pool, state.shutdown.clone()));
     info!("[Tasks] Game archiver service spawned");
 
     info!("[Tasks] Anti-cheat analysis workers spawned");
@@ -54,7 +56,7 @@ pub fn spawn_background_tasks(
             "email.send",
             crate::signing::routes::mailer::handle_email_job,
         )
-        .spawn(state.store.pool());
+        .spawn(state.store.pool(), &state.shutdown);
     info!("[Tasks] Durable job-queue worker spawned (email.send)");
 
     info!("[Tasks] All background tasks spawned successfully");

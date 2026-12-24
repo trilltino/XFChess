@@ -4,9 +4,7 @@ use crate::infrastructure::auth_middleware::{
 use crate::signing::routes::admin::admin_routes;
 use crate::signing::routes::archive::archive_routes;
 use crate::signing::routes::casual_games::casual_games_routes;
-use crate::signing::routes::dispute::{
-    admin_dispute_routes, dispute_notify_routes, dispute_routes,
-};
+use crate::signing::routes::dispute::{admin_dispute_routes, dispute_routes};
 use crate::signing::routes::game_log::routes as game_log_routes;
 use crate::signing::routes::history::history_routes;
 use crate::signing::routes::kyc::kyc_routes;
@@ -168,25 +166,15 @@ pub fn build_app_router(signing_state: AppState) -> Router<AppState> {
                 .layer(middleware::from_fn(require_admin)),
         );
 
-    let dispute_router = base
-        .clone()
-        .nest("/dispute", dispute_routes())
-        .nest(
-            "/dispute",
-            dispute_notify_routes().layer(middleware::from_fn_with_state(
+    let dispute_router = base.clone().nest("/dispute", dispute_routes()).nest(
+        "/admin/dispute",
+        admin_dispute_routes()
+            .layer(middleware::from_fn_with_state(
                 signing_state.clone(),
-                require_relay_or_jwt,
-            )),
-        )
-        .nest(
-            "/admin/dispute",
-            admin_dispute_routes()
-                .layer(middleware::from_fn_with_state(
-                    signing_state.clone(),
-                    persist_admin_request,
-                ))
-                .layer(middleware::from_fn(require_admin)),
-        );
+                persist_admin_request,
+            ))
+            .layer(middleware::from_fn(require_admin)),
+    );
 
     let metrics_router = base.route(
         "/metrics",
@@ -296,6 +284,10 @@ pub fn build_app_router(signing_state: AppState) -> Router<AppState> {
         .layer(middleware::from_fn_with_state(
             signing_state.clone(),
             crate::telemetry::telemetry_middleware,
+        ))
+        .layer(middleware::from_fn_with_state(
+            signing_state.shutdown.clone(),
+            crate::infrastructure::shutdown::end_streams,
         ))
         .layer(middleware::from_fn(scrub_error_bodies))
         // Cap caller-supplied transaction and JSON payloads at 1 MiB to bound allocation.

@@ -14,7 +14,7 @@ pub const MAX_REASON_CHARS: usize = 500;
 
 #[derive(Debug)]
 pub enum ReportError {
-    /// No finished game with that id has the reporter as a player.
+    /// No game with that id is known to have the reporter as a player.
     NotYourGame,
     TooMany,
     AlreadyReported,
@@ -24,7 +24,7 @@ pub enum ReportError {
 impl std::fmt::Display for ReportError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NotYourGame => f.write_str("not a finished game of the reporter"),
+            Self::NotYourGame => f.write_str("not a game of the reporter"),
             Self::TooMany => f.write_str("too many reports today"),
             Self::AlreadyReported => f.write_str("already reported"),
             Self::Db(e) => write!(f, "database: {e}"),
@@ -64,12 +64,14 @@ pub struct GameToCheck {
 }
 
 /// Records `reporter`'s report on `game_id` and returns the reported wallet: the other
-/// player of that game.
+/// player of that game. `on_chain` names the players (White, Black) of a game that is not
+/// in the games table yet.
 pub async fn file(
     pool: &SqlitePool,
     reporter: &str,
     game_id: &str,
     reason: &str,
+    on_chain: Option<(String, String)>,
 ) -> Result<String, ReportError> {
     let players: Option<(Option<String>, Option<String>)> = sqlx::query_as(
         "SELECT player_white, player_black FROM games WHERE id = ? AND status = 'completed'",
@@ -77,6 +79,7 @@ pub async fn file(
     .bind(game_id)
     .fetch_optional(pool)
     .await?;
+    let players = players.or(on_chain.map(|(white, black)| (Some(white), Some(black))));
     let reported = match players {
         Some((Some(white), Some(black))) if white == reporter && black != reporter => black,
         Some((Some(white), Some(black))) if black == reporter && white != reporter => white,
@@ -107,6 +110,14 @@ pub async fn file(
         return Err(ReportError::AlreadyReported);
     }
     Ok(reported)
+}
+
+/// Whether a player reported the opponent of this game.
+pub async fn has_report(pool: &SqlitePool, game_id: u64) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM player_reports WHERE game_id = ?)")
+        .bind(game_id.to_string())
+        .fetch_one(pool)
+        .await
 }
 
 /// The reported player's latest finished games that have not had a full check.
@@ -173,20 +184,35 @@ mod tests {
     async fn only_a_player_reports_the_other_once() -> anyhow::Result<()> {
         let pool = pool().await?;
         game(&pool, "1", "W", "B").await?;
-        assert_eq!(file(&pool, "W", "1", "too fast").await?, "B");
+        assert_eq!(file(&pool, "W", "1", "too fast", None).await?, "B");
         assert!(matches!(
-            file(&pool, "W", "1", "again").await,
+            file(&pool, "W", "1", "again", None).await,
             Err(ReportError::AlreadyReported)
         ));
-        assert_eq!(file(&pool, "B", "1", "").await?, "W");
+        assert_eq!(file(&pool, "B", "1", "", None).await?, "W");
         assert!(matches!(
-            file(&pool, "X", "1", "not mine").await,
+            file(&pool, "X", "1", "not mine", None).await,
             Err(ReportError::NotYourGame)
         ));
         assert!(matches!(
-            file(&pool, "W", "2", "no such game").await,
+            file(&pool, "W", "2", "no such game", None).await,
             Err(ReportError::NotYourGame)
         ));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_unpaid_game_is_reported_by_its_on_chain_players() -> anyhow::Result<()> {
+        let pool = pool().await?;
+        let players = Some(("W".to_string(), "B".to_string()));
+        assert!(!has_report(&pool, 9).await?);
+        assert!(matches!(
+            file(&pool, "X", "9", "", players.clone()).await,
+            Err(ReportError::NotYourGame)
+        ));
+        assert_eq!(file(&pool, "W", "9", "", players).await?, "B");
+        assert!(has_report(&pool, 9).await?);
+        assert!(!has_report(&pool, 90).await?);
         Ok(())
     }
 
@@ -197,10 +223,10 @@ mod tests {
             game(&pool, &n.to_string(), "W", &format!("B{n}")).await?;
         }
         for n in 0..MAX_REPORTS_PER_DAY {
-            file(&pool, "W", &n.to_string(), "").await?;
+            file(&pool, "W", &n.to_string(), "", None).await?;
         }
         assert!(matches!(
-            file(&pool, "W", &MAX_REPORTS_PER_DAY.to_string(), "").await,
+            file(&pool, "W", &MAX_REPORTS_PER_DAY.to_string(), "", None).await,
             Err(ReportError::TooMany)
         ));
         Ok(())
@@ -233,8 +259,8 @@ mod tests {
         ids.sort();
         assert_eq!(ids, ["1", "2"]);
 
-        file(&pool, "W", "1", "fast").await?;
-        file(&pool, "C", "2", "").await?;
+        file(&pool, "W", "1", "fast", None).await?;
+        file(&pool, "C", "2", "", None).await?;
         let reports = recent(&pool, 10).await?;
         assert_eq!(reports.len(), 2);
         assert!(reports

@@ -36,20 +36,23 @@ pub fn games_to_provision(t: &TournamentRecord) -> Vec<AssignedGame> {
 }
 
 pub fn spawn_tournament_game_provisioner(state: Arc<AppState>) {
-    tokio::spawn(async move {
+    let shutdown = state.shutdown.clone();
+    shutdown.spawn(async move {
         info!(
             "[tournament-games] provisioner started ({}s interval)",
             PROVISION_TICK.as_secs()
         );
         let mut ticker = tokio::time::interval(PROVISION_TICK);
-        loop {
-            ticker.tick().await;
+        while state.shutdown.tick(&mut ticker).await {
             let running = state
                 .tournament_store
                 .with_status(TournamentStatus::Active)
                 .await;
             for t in running {
                 for game in games_to_provision(&t) {
+                    if state.shutdown.requested() {
+                        return;
+                    }
                     if let Err(e) = provision(&state, &game, t.max_players).await {
                         warn!(
                             "[tournament-games] tournament {} game {}: {}",

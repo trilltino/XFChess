@@ -58,6 +58,8 @@ pub use xfchess_braid_server::ResourceHub;
 
 #[derive(Clone)]
 pub struct AppState {
+    /// Ends streams and workers when the server stops.
+    pub shutdown: crate::infrastructure::shutdown::Shutdown,
     pub config: Arc<SigningConfig>,
     pub store: Arc<SessionStore>,
     pub money_actions: Arc<storage::money_action::MoneyActionStore>,
@@ -287,17 +289,19 @@ impl AppState {
             friends,
             presence,
             siws_nonces: Arc::new(Mutex::new(HashMap::new())),
+            shutdown: crate::infrastructure::shutdown::Shutdown::default(),
         })
     }
 
     pub fn spawn_state_sweeps(state: AppState) {
         const SWEEP_INTERVAL: std::time::Duration = std::time::Duration::from_secs(300);
 
-        tokio::spawn(async move {
+        let shutdown = state.shutdown.clone();
+        shutdown.spawn(async move {
             let mut interval = tokio::time::interval(SWEEP_INTERVAL);
             interval.tick().await; // skip the immediate first tick
-            loop {
-                interval.tick().await;
+            while state.shutdown.tick(&mut interval).await {
+                state.presence.sweep_stale();
 
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)

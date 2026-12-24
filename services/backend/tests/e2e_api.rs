@@ -483,43 +483,24 @@ async fn completed_game_surfaces_in_history() -> anyhow::Result<()> {
     Ok(())
 }
 
+// A resolved dispute is readable by game id; players can no longer file one here.
 #[tokio::test]
-async fn dispute_notify_then_status() -> anyhow::Result<()> {
+async fn a_resolved_dispute_is_readable_and_none_can_be_filed() -> anyhow::Result<()> {
     let app = spawn_app().await?;
     let game_id = 5150;
-    let token = app.state.jwt.issue("WALLET_CHALLENGER")?;
-    let notice = json!({
-        "game_id": game_id,
-        "challenger_wallet": "WALLET_CHALLENGER",
-        "reason": "suspected engine use",
-        "tx_signature": "sig-abc"
-    });
-
-    // Filing requires the challenger's own token.
-    let (status, _) = app
-        .send_auth("POST", "/dispute/notify", None, Some(&notice))
+    backend::db::repository::DisputeRepository::new(app.state.store.pool())
+        .set_resolved(game_id, "DRAW", "looked at it", "sig-abc")
         .await?;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-    let other = app.state.jwt.issue("WALLET_OTHER")?;
-    let (status, _) = app
-        .send_auth("POST", "/dispute/notify", Some(&other), Some(&notice))
-        .await?;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-
-    let (status, body) = app
-        .send_auth("POST", "/dispute/notify", Some(&token), Some(&notice))
-        .await?;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["ok"], json!(true));
-    assert_eq!(body["case_id"], json!(format!("DISP-{game_id}")));
-
-    // The dispute is now queryable.
     let (status, body) = app.get(&format!("/dispute/{game_id}")).await?;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        body["game_id"].as_i64().context("test setup failed")?,
-        game_id
-    );
+    assert_eq!(body["game_id"], json!(game_id));
+    assert_eq!(body["decision"], json!("DRAW"));
+
+    let token = app.state.jwt.issue("WALLET_CHALLENGER")?;
+    let (status, _) = app
+        .send_auth("POST", "/dispute/notify", Some(&token), Some(&json!({})))
+        .await?;
+    assert!(status.is_client_error(), "filing is gone: {status}");
 
     // Unknown dispute → 404.
     let (status, _) = app.get("/dispute/999999").await?;
@@ -2090,5 +2071,37 @@ async fn valid_bearer_is_rejected_when_revocation_storage_is_unavailable() -> an
         )?))?;
     let (status, _) = app.send(request).await?;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    Ok(())
+}
+
+// Players hold a game stream open for the whole game. The server used to wait for those
+// streams on every restart until systemd killed it.
+#[tokio::test]
+async fn the_server_stops_promptly_with_a_game_stream_open() -> anyhow::Result<()> {
+    use std::time::Duration;
+    let app = spawn_app().await?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}/game/777/moves", listener.local_addr()?);
+    let shutdown = app.state.shutdown.clone();
+    let stop = shutdown.clone();
+    let router = app.router();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, router)
+            .with_graceful_shutdown(async move { stop.wait_for_request().await })
+            .await
+    });
+
+    let mut stream = reqwest::Client::new()
+        .get(&url)
+        .header("Subscribe", "true")
+        .send()
+        .await?;
+    assert_eq!(stream.status().as_u16(), 209);
+    assert!(stream.chunk().await?.is_some(), "the stream is live");
+
+    shutdown.begin();
+    tokio::time::timeout(Duration::from_secs(5), server).await???;
+    let rest = tokio::time::timeout(Duration::from_secs(5), stream.chunk()).await??;
+    assert!(rest.is_none(), "the stream ends cleanly, not with an error");
     Ok(())
 }

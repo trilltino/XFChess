@@ -3,6 +3,7 @@ pub mod auth_middleware;
 pub mod database;
 pub mod ngrok;
 pub mod router;
+pub mod shutdown;
 pub mod tasks;
 
 pub use auth_middleware::{require_admin, require_relay_or_jwt, require_relay_secret};

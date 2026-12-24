@@ -67,13 +67,16 @@ pub enum WagerStep {
 }
 
 /// The step for a finished wager. `decided` means an admin decided a hold on it, which
-/// makes the result final.
+/// makes the result final. `reported` means a player reported the opponent of this game: a
+/// clean check then no longer pays early, so a person can look before the wait ends.
+#[allow(clippy::too_many_arguments)]
 pub fn wager_step(
     wait: &WagerWait,
     wager_lamports: u64,
     finished_at: i64,
     now: i64,
     check: &GameCheck,
+    reported: bool,
     decided: bool,
     have_review_key: bool,
 ) -> WagerStep {
@@ -87,6 +90,7 @@ pub fn wager_step(
         return WagerStep::PayChecked;
     }
     match check {
+        GameCheck::Clean if reported => WagerStep::Wait,
         GameCheck::Clean => WagerStep::PayChecked,
         GameCheck::Review | GameCheck::Flag { .. } | GameCheck::Case { .. } => WagerStep::Hold,
         // Not checked yet, not checkable, or too short: paid when the wait ends.
@@ -263,7 +267,7 @@ mod tests {
     };
 
     fn step(check: GameCheck, now: i64) -> WagerStep {
-        wager_step(&WAIT, 1_000_000, 1_000, now, &check, false, true)
+        wager_step(&WAIT, 1_000_000, 1_000, now, &check, false, false, true)
     }
 
     #[test]
@@ -310,6 +314,7 @@ mod tests {
                 1_001,
                 &GameCheck::Review,
                 false,
+                false,
                 true
             ),
             WagerStep::Pay
@@ -322,6 +327,7 @@ mod tests {
                 1_100,
                 &GameCheck::Clean,
                 false,
+                false,
                 false
             ),
             WagerStep::Wait
@@ -333,10 +339,25 @@ mod tests {
                 1_000,
                 1_100,
                 &GameCheck::Flag { wallets: vec![] },
+                false,
                 true,
                 true
             ),
             WagerStep::PayChecked
+        );
+    }
+
+    #[test]
+    fn a_reported_clean_game_waits_but_never_past_the_wait() {
+        let step = |check: GameCheck, now: i64, decided: bool| {
+            wager_step(&WAIT, 1_000_000, 1_000, now, &check, true, decided, true)
+        };
+        assert_eq!(step(GameCheck::Clean, 1_100, false), WagerStep::Wait);
+        assert_eq!(step(GameCheck::Clean, 1_100, true), WagerStep::PayChecked);
+        assert_eq!(step(GameCheck::Review, 1_100, false), WagerStep::Hold);
+        assert_eq!(
+            step(GameCheck::Clean, 1_000 + 86_400, false),
+            WagerStep::Pay
         );
     }
 
@@ -353,6 +374,7 @@ mod tests {
                 1_000,
                 1_001,
                 &GameCheck::Review,
+                false,
                 false,
                 true
             ),

@@ -272,12 +272,6 @@ pub struct FreeRatedResultReq {
     pub black_pubkey: String,
 }
 
-#[derive(Deserialize, Serialize)]
-pub struct DisputeReq {
-    pub game_id: u64,
-    pub disputing_player: String,
-}
-
 #[derive(Serialize)]
 pub struct PlayerProfileResp {
     pub elo: u32,
@@ -430,14 +424,27 @@ async fn report_opponent(
     use crate::signing::anticheat_enqueue::{enqueue_game_analysis, FinalizedGame};
     use crate::signing::player_reports::{self, ReportError};
     let pool = state.store.pool();
-    let reported = match player_reports::file(&pool, &caller.0, &req.game_id, &req.reason).await {
+    let mut filed = player_reports::file(&pool, &caller.0, &req.game_id, &req.reason, None).await;
+    // A wager reaches the games table when it is paid. A report has to count before that,
+    // while the payout still waits, so its players are read from the chain.
+    if let (Err(ReportError::NotYourGame), Ok(game_id)) = (&filed, req.game_id.parse::<u64>()) {
+        if let Some((white, black)) = state.game_participants.get(game_id).await {
+            if black != Pubkey::default() {
+                let players = (white.to_string(), black.to_string());
+                let id = game_id.to_string();
+                filed =
+                    player_reports::file(&pool, &caller.0, &id, &req.reason, Some(players)).await;
+            }
+        }
+    }
+    let reported = match filed {
         Ok(reported) => reported,
         // Reporting the same game twice changes nothing.
         Err(ReportError::AlreadyReported) => return Ok(StatusCode::NO_CONTENT),
         Err(ReportError::NotYourGame) => {
             return Err((
                 StatusCode::FORBIDDEN,
-                "You can only report the opponent of a finished game you played".to_string(),
+                "You can only report the opponent of a game you played".to_string(),
             ))
         }
         Err(ReportError::TooMany) => {
@@ -2329,28 +2336,6 @@ pub async fn update_free_rated_result(
         req.game_id, req.winner
     );
     Ok(StatusCode::OK)
-}
-
-pub async fn submit_dispute(
-    State(_state): State<AppState>,
-    Json(req): Json<DisputeReq>,
-) -> (StatusCode, Json<serde_json::Value>) {
-    warn!(
-        "[dispute] rejected legacy /dispute/submit for game {} from {} — use /dispute/notify",
-        req.game_id, req.disputing_player
-    );
-    (
-        StatusCode::NOT_IMPLEMENTED,
-        Json(serde_json::json!({
-            "ok": false,
-            "error": "not_implemented",
-            "detail": "This endpoint never recorded anything. Submit the on-chain dispute_game \
-                       transaction, then POST /dispute/notify with its signature to open a real \
-                       case.",
-            "use_instead": "/dispute/notify",
-            "game_id": req.game_id,
-        })),
-    )
 }
 
 #[cfg(test)]

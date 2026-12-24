@@ -25,12 +25,6 @@ pub fn dispute_routes() -> Router<AppState> {
     Router::new().route("/{game_id}", get(get_dispute_status))
 }
 
-/// Filing a dispute names the challenger, so the caller must mount this behind
-/// `require_relay_or_jwt`; the handler also checks the token's wallet.
-pub fn dispute_notify_routes() -> Router<AppState> {
-    Router::new().route("/notify", post(notify_dispute))
-}
-
 pub fn admin_dispute_routes() -> Router<AppState> {
     Router::new()
         .route("/wagers/held", get(held_wagers))
@@ -178,20 +172,6 @@ async fn decide_wager(
 }
 
 #[derive(Deserialize)]
-pub struct NotifyDisputeReq {
-    pub game_id: i64,
-    pub challenger_wallet: String,
-    pub reason: String,
-    pub tx_signature: String,
-}
-
-#[derive(Serialize)]
-pub struct NotifyDisputeResp {
-    pub ok: bool,
-    pub case_id: String,
-}
-
-#[derive(Deserialize)]
 pub struct ResolveDisputeReq {
     pub game_id: i64,
     pub decision: String,
@@ -205,39 +185,6 @@ pub struct ResolveDisputeReq {
 pub struct ResolveDisputeResp {
     pub ok: bool,
     pub tx_sig: String,
-}
-
-pub async fn notify_dispute(
-    State(state): State<AppState>,
-    caller: crate::signing::auth::RequireWallet,
-    Json(req): Json<NotifyDisputeReq>,
-) -> Result<Json<NotifyDisputeResp>, StatusCode> {
-    // The row and the operator email name the challenger, so only that wallet may file it.
-    if caller.0 != req.challenger_wallet {
-        return Err(StatusCode::FORBIDDEN);
-    }
-    let pool = state.store.pool();
-    let disputes = DisputeRepository::new(pool.clone());
-
-    disputes
-        .insert(req.game_id, &req.challenger_wallet, &req.reason)
-        .await
-        .map_err(|e| {
-            error!("[dispute] DB insert failed: {e}");
-            StatusCode::INTERNAL_SERVER_ERROR
-        })?;
-
-    info!(
-        "[dispute] Game {} disputed by {} — tx {}",
-        req.game_id, req.challenger_wallet, req.tx_signature
-    );
-
-    send_dispute_notification_email(req.game_id, &req.challenger_wallet, &req.reason).await;
-
-    Ok(Json(NotifyDisputeResp {
-        ok: true,
-        case_id: format!("DISP-{}", req.game_id),
-    }))
 }
 
 pub async fn get_dispute_status(
@@ -452,30 +399,6 @@ async fn submit_resolve_dispute_tx(
 
     let sig = rpc.send_sdk_and_confirm_transaction(&tx).await?;
     Ok(sig.to_string())
-}
-
-async fn send_dispute_notification_email(game_id: i64, challenger: &str, reason: &str) {
-    let key = match env::var("SENDGRID_API_KEY") {
-        Ok(k) if !k.is_empty() => k,
-        _ => {
-            warn!("[dispute] SENDGRID_API_KEY not set — skipping email");
-            return;
-        }
-    };
-
-    let body = serde_json::json!({
-        "personalizations": [{ "to": [{ "email": DISPUTE_NOTIFY_EMAIL }] }],
-        "from": { "email": FROM_EMAIL, "name": "XFChess Fair Play" },
-        "subject": format!("[DISPUTE] Game #{game_id} — dispute raised"),
-        "content": [{
-            "type": "text/plain",
-            "value": format!(
-                "A dispute has been raised.\n\nGame ID: {game_id}\nChallenger wallet: {challenger}\nReason: {reason}\n\nResolve via:\nPOST /admin/dispute/resolve\n{{ \"game_id\": {game_id}, \"decision\": \"WHITE_WINS|BLACK_WINS|DRAW|DISMISS\", \"resolution_text\": \"...\", \"admin_token\": \"<token>\", \"white_wallet\": \"...\", \"black_wallet\": \"...\" }}"
-            )
-        }]
-    });
-
-    send_sendgrid(&key, body).await;
 }
 
 async fn send_resolution_email(

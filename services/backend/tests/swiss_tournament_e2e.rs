@@ -905,6 +905,7 @@ async fn swiss_tournament_runs_end_to_end_from_settled_games() -> anyhow::Result
         (*app.state.tournament_store).clone(),
         app.state.swiss_service.clone(),
         None,
+        &app.state.shutdown,
     );
 
     for round in 1..=rounds {
@@ -1302,6 +1303,7 @@ async fn bracket_runs_end_to_end_from_settled_games_replaying_draws() -> anyhow:
         (*app.state.tournament_store).clone(),
         app.state.swiss_service.clone(),
         None,
+        &app.state.shutdown,
     );
 
     // Round one plays the best seed against the worst.

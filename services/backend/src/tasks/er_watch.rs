@@ -42,7 +42,11 @@ pub fn spawn_er_watch(state: Arc<AppState>) {
         info!("[er_watch] starting Triton WS pubsub programSubscribe watch");
 
         loop {
-            if let Err(e) = watch_once(&state, &program_id).await {
+            let watched = tokio::select! {
+                () = state.shutdown.wait_for_request() => return,
+                watched = watch_once(&state, &program_id) => watched,
+            };
+            if let Err(e) = watched {
                 warn!(
                     "[er_watch] subscription ended ({e}) — reconnecting in {}s",
                     RECONNECT_BACKOFF.as_secs()
@@ -51,7 +55,9 @@ pub fn spawn_er_watch(state: Arc<AppState>) {
             // Whether it never connected or dropped mid-stream, we're back to
             // poll-only until the next successful reconnect.
             ER_SUBSCRIPTION_CONNECTED.store(0, Ordering::Relaxed);
-            tokio::time::sleep(RECONNECT_BACKOFF).await;
+            if !state.shutdown.sleep(RECONNECT_BACKOFF).await {
+                return;
+            }
         }
     });
 }

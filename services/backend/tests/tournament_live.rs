@@ -234,6 +234,7 @@ async fn start_backend(config: SigningConfig) -> Result<common::TestApp> {
             rpc_url: config.solana_rpc_url.clone(),
             authority: state.vps_authority.clone(),
         }),
+        &state.shutdown,
     ));
     let (trigger, analysis) = spawn_background_tasks(state.clone(), config)?;
     state.tournament_trigger = Some(trigger);

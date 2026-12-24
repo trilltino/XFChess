@@ -73,11 +73,13 @@ impl TournamentOrchestrator {
         (orchestrator, tx)
     }
 
-    pub async fn run(mut self) {
+    pub async fn run(mut self, shutdown: crate::infrastructure::shutdown::Shutdown) {
         info!("[orchestrator] tournament orchestrator started");
         let mut tick = tokio::time::interval(RECONCILE_INTERVAL);
         loop {
             tokio::select! {
+                biased;
+                () = shutdown.wait_for_request() => break,
                 event = self.event_rx.recv() => match event {
                     Some(OrchestratorEvent::GameEnded { tournament_id, game_id, white, black, outcome }) => {
                         self.game_ended(tournament_id, game_id, &white, &black, outcome).await;
@@ -224,8 +226,9 @@ pub fn spawn_orchestrator(
     store: TournamentStore,
     swiss: Arc<SwissService>,
     on_chain: Option<ChainConfig>,
+    shutdown: &crate::infrastructure::shutdown::Shutdown,
 ) -> mpsc::Sender<OrchestratorEvent> {
     let (orchestrator, tx) = TournamentOrchestrator::new(store, swiss, on_chain);
-    tokio::spawn(orchestrator.run());
+    shutdown.spawn(orchestrator.run(shutdown.clone()));
     tx
 }

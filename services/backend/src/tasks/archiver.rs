@@ -197,7 +197,10 @@ fn parse_sq(sq: &str) -> u8 {
     (rank * 8) + file
 }
 
-pub async fn run_archiver_service(pool: SqlitePool) {
+pub async fn run_archiver_service(
+    pool: SqlitePool,
+    shutdown: crate::infrastructure::shutdown::Shutdown,
+) {
     info!("[Archiver] Starting game archiver service");
     let mut archiver = match Archiver::new(pool).await {
         Ok(a) => a,
@@ -208,8 +211,7 @@ pub async fn run_archiver_service(pool: SqlitePool) {
     };
 
     let mut interval = tokio::time::interval(Duration::from_secs(60));
-    loop {
-        interval.tick().await;
+    while shutdown.tick(&mut interval).await {
         if let Err(e) = archiver.run_once().await {
             error!("[Archiver] Run failed: {}", e);
         }

@@ -186,6 +186,18 @@ mod tests {
     }
 
     #[test]
+    fn the_sweep_forgets_players_gone_for_over_ten_minutes() {
+        let store = PresenceStore::new();
+        store.upsert(presence("fresh", PresenceStatus::Online, None));
+        let mut old = presence("old", PresenceStatus::Online, None);
+        old.updated_at -= chrono::Duration::minutes(11);
+        store.upsert(old);
+        store.sweep_stale();
+        assert!(store.get("fresh").is_some());
+        assert!(store.get("old").is_none());
+    }
+
+    #[test]
     fn targeted_presence_and_count_use_the_roster_expiry_rules() {
         let store = PresenceStore::new();
         store.upsert(presence("fresh", PresenceStatus::Online, None));
