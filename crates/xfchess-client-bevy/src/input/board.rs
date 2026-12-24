@@ -22,7 +22,6 @@ use bevy::ecs::system::SystemParam;
 use bevy::picking::events::{PointerClick, PointerDrag, PointerDragEnd, PointerDragStart};
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
-use bevy_egui::egui;
 
 pub type PieceMutQuery<'w, 's> = Query<'w, 's, (Entity, &'static mut Piece, &'static mut HasMoved)>;
 
@@ -481,7 +480,6 @@ fn try_move_sequence_with_promotion(
         &mut params.engine,
         &mut params.pieces.p0(),
         Some(&mut params.move_events),
-        None, // BoardStateSync - would need to add to InputSystemParams
         &params.current_turn,
     );
 
@@ -887,31 +885,6 @@ pub fn toggle_fullscreen(
         }
         _ => *windowed_mode,
     };
-}
-
-pub fn render_fullscreen_hint(mut contexts: bevy_egui::EguiContexts, window_query: Query<&Window>) {
-    let is_fullscreen = window_query
-        .single()
-        .map(|w| !matches!(w.mode, bevy::window::WindowMode::Windowed))
-        .unwrap_or(false);
-
-    if !is_fullscreen {
-        return;
-    }
-
-    let Ok(ctx) = contexts.ctx_mut() else {
-        return;
-    };
-    egui::Area::new(egui::Id::new("fullscreen_hint"))
-        .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12.0, -10.0))
-        .interactable(false)
-        .show(ctx, |ui| {
-            ui.label(
-                egui::RichText::new("F11  toggle fullscreen")
-                    .size(11.0)
-                    .color(egui::Color32::from_rgba_unmultiplied(200, 200, 200, 80)),
-            );
-        });
 }
 
 pub fn handle_escape_key(

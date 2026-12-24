@@ -3,7 +3,6 @@ use crate::game::components::{FadingCapture, HasMoved, MoveRecord, Piece, PieceC
 use crate::game::events::MoveMadeEvent;
 use crate::game::resources::turn::CurrentTurn;
 use crate::game::resources::{CapturedPieces, MoveHistory, PendingTurnAdvance};
-use crate::game::sync::board_state::{BoardMove, BoardStateSync, ChessEngineExt};
 use crate::motion::{PieceMotion, StartPieceMotion};
 use crate::rendering::pieces::PIECE_ON_BOARD_Y;
 use bevy::audio::AudioSource;
@@ -282,7 +281,6 @@ pub fn execute_move(
     engine: &mut ChessEngine,
     pieces_query: &mut Query<(Entity, &mut Piece, &mut HasMoved)>,
     move_events: Option<&mut MessageWriter<MoveMadeEvent>>,
-    board_sync: Option<&mut BoardStateSync>,
     _current_turn: &CurrentTurn,
 ) -> bool {
     // 1. Play Audio
@@ -376,23 +374,6 @@ pub fn execute_move(
             engine.record_accepted_move(&uci);
         }
         None => warn!("[RULES] Accepted move has no UCI form; repetition history unproven"),
-    }
-
-    if let Some(sync) = board_sync {
-        // Only broadcast local moves (not remote moves received from network)
-        if !ctx.remote {
-            let board_move = BoardMove {
-                from: from_pos,
-                to: ctx.target,
-                piece_type: ctx.piece.piece_type,
-                piece_color: ctx.piece.color,
-                capture: resolved_capture.map(|c| c.piece_type),
-                promotion: ctx.promotion,
-                move_number: engine.get_move_counter(),
-            };
-            let serialized = sync.serialize_state(engine, captured_pieces, Some(board_move));
-            sync.on_local_move(board_move, serialized);
-        }
     }
 
     // Clear captured-piece coordinates before syncing: deferred FadingCapture

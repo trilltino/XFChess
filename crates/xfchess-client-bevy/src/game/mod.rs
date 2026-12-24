@@ -13,7 +13,6 @@ pub mod replay_braid;
 pub mod replay_shorts;
 pub mod resources;
 pub mod shorts_state;
-pub mod sync;
 pub mod systems;
 pub mod time_control;
 pub mod types;

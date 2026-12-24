@@ -153,7 +153,6 @@ pub fn handle_network_moves(
                 &mut engine,
                 &mut pieces_query,
                 Some(&mut move_events),
-                None, // BoardStateSync — network moves don't broadcast
                 &current_turn,
             ) {
                 release_pending(&mut causal, &event.dedup_version, false);

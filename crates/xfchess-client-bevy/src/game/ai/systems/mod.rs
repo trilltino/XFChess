@@ -563,7 +563,6 @@ fn apply_ai_result(
                     &mut params.engine,
                     &mut p0,
                     Some(&mut params.move_events),
-                    None, // BoardStateSync not available in AI context
                     &params.current_turn,
                 );
             } else {

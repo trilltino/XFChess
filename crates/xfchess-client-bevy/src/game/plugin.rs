@@ -1,6 +1,5 @@
 use super::ai::AIPlugin;
 use super::resources::*;
-use super::sync::GameSyncPlugin;
 use super::systems::spectate_sync::SpectateSyncPlugin;
 use super::systems::*;
 use crate::core::schedule::GameSystems;
@@ -104,8 +103,6 @@ impl Plugin for GamePlugin {
             .add_message::<crate::game::events::FlagTimeoutEvent>();
 
         app.add_plugins(AIPlugin);
-
-        app.add_plugins(GameSyncPlugin);
 
         app.add_plugins(SpectateSyncPlugin);
         #[cfg(debug_assertions)]
