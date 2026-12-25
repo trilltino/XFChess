@@ -306,6 +306,48 @@ pub(super) fn caption_nav_arrow(ui: &mut egui::Ui, glyph: &str) -> egui::Respons
     resp
 }
 
+const CAPTION_SIZE: f32 = 12.0;
+/// A caption that would have to be smaller than this wraps onto a second line instead.
+const CAPTION_MIN_SIZE: f32 = 10.0;
+/// Space the two arrows, their gaps and the screen edges take beside the caption.
+const CAPTION_CHROME: f32 = 56.0;
+
+/// How wide the caption may be: the screen, less the menu column on a phone.
+fn caption_room(ctx: &egui::Context) -> f32 {
+    let menu = if crate::ui::responsive::is_compact(ctx) {
+        COMPACT_MENU_WIDTH
+    } else {
+        0.0
+    };
+    (ctx.content_rect().width() - menu - CAPTION_CHROME).max(80.0)
+}
+
+/// The caption laid out no wider than `room`: at its normal size if that fits, else
+/// smaller, else on several centred lines.
+fn caption_galley(ctx: &egui::Context, caption: &str, room: f32) -> std::sync::Arc<egui::Galley> {
+    let layout = |size: f32, wrap: f32| {
+        let mut job = egui::text::LayoutJob::single_section(
+            caption.to_owned(),
+            egui::TextFormat {
+                font_id: egui::FontId::proportional(size),
+                color: egui::Color32::from_rgba_unmultiplied(226, 214, 184, 225),
+                italics: true,
+                ..Default::default()
+            },
+        );
+        job.wrap.max_width = wrap;
+        job.halign = egui::Align::Center;
+        ctx.fonts_mut(|fonts| fonts.layout_job(job))
+    };
+    let natural = layout(CAPTION_SIZE, f32::INFINITY);
+    if natural.size().x <= room {
+        return natural;
+    }
+    // Half a point below the exact fit, because glyph widths round.
+    let size = CAPTION_SIZE * room / natural.size().x - 0.5;
+    layout(size.max(CAPTION_MIN_SIZE), room)
+}
+
 pub(in super::super) fn render_board_caption(ctx: &egui::Context, cx: &mut MainMenuUIContext) {
     let caption = super::super::famous_games::FAMOUS_GAMES[cx.board_animator.game_index].caption;
     let (anchor, offset) = if crate::ui::responsive::is_compact(ctx) {
@@ -324,13 +366,8 @@ pub(in super::super) fn render_board_caption(ctx: &egui::Context, cx: &mut MainM
                 if caption_nav_arrow(ui, "‹").clicked() {
                     super::super::board_animation::request_game_nav(&mut cx.board_animator, -1);
                 }
-                ui.label(
-                    egui::RichText::new(caption)
-                        .size(12.0)
-                        .italics()
-                        .strong()
-                        .color(egui::Color32::from_rgba_unmultiplied(226, 214, 184, 225)),
-                );
+                let room = caption_room(ctx);
+                ui.label(caption_galley(ctx, caption, room));
                 if caption_nav_arrow(ui, "›").clicked() {
                     super::super::board_animation::request_game_nav(&mut cx.board_animator, 1);
                 }
@@ -371,7 +408,7 @@ pub(super) fn render_hint_bar(ctx: &egui::Context) {
 
 #[cfg(test)]
 mod tests {
-    use super::{compact_menu_height, menu_top};
+    use super::{caption_galley, compact_menu_height, menu_top, CAPTION_SIZE};
 
     #[test]
     fn the_menu_is_centred_on_its_content() {
@@ -387,6 +424,26 @@ mod tests {
         assert_eq!(menu_top(1000.0, 400.0, 28.0, Some(60.0)), 300.0);
         // A panel taller than the screen starts at the top.
         assert_eq!(menu_top(500.0, 600.0, 28.0, None), 0.0);
+    }
+
+    #[test]
+    fn every_game_name_fits_beside_the_menu_on_a_phone() {
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for game in crate::states::main_menu::famous_games::FAMOUS_GAMES {
+                let natural = caption_galley(ui.ctx(), game.caption, f32::INFINITY);
+                // From a small phone's space to a tight one that needs a second line.
+                for room in [330.0, 280.0, 180.0] {
+                    let fitted = caption_galley(ui.ctx(), game.caption, room);
+                    assert!(fitted.size().x <= room, "{} in {room}", game.caption);
+                    assert!(!fitted.elided, "{}", game.caption);
+                    if natural.size().x <= room {
+                        assert_eq!(fitted.size(), natural.size(), "{CAPTION_SIZE} kept");
+                    }
+                }
+            }
+        });
+        output.textures_delta.clear();
     }
 
     #[test]
