@@ -628,19 +628,6 @@ async fn put_chat(
     put_event_handler(&state, &game_id, "chat", req, proven).await
 }
 
-fn wants_subscribe(headers: &HeaderMap) -> bool {
-    headers
-        .get("Prefer")
-        .and_then(|v| v.to_str().ok())
-        .map(|v| v.contains("subscribe"))
-        .unwrap_or(false)
-        || headers
-            .get("Subscribe")
-            .and_then(|v| v.to_str().ok())
-            .map(|v| v.eq_ignore_ascii_case("keep-alive") || v.eq_ignore_ascii_case("true"))
-            .unwrap_or(false)
-}
-
 fn is_db_locked(e: &sqlx::Error) -> bool {
     e.as_database_error()
         .map(|d| d.message().to_lowercase().contains("database is locked"))
@@ -876,35 +863,6 @@ mod tests {
             move_number,
             "alice",
         ))
-    }
-
-    // ChessSubscriber sends Subscribe: true; it must receive a stream, not a snapshot.
-    #[test]
-    fn wants_subscribe_recognizes_the_actual_client_header() -> anyhow::Result<()> {
-        let mut headers = HeaderMap::new();
-        headers.insert("Subscribe", "true".parse().context("test setup failed")?);
-        assert!(
-            wants_subscribe(&headers),
-            "Subscribe: true must count as a subscribe request"
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn wants_subscribe_still_recognizes_keep_alive() -> anyhow::Result<()> {
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            "Subscribe",
-            "keep-alive".parse().context("test setup failed")?,
-        );
-        assert!(wants_subscribe(&headers));
-        Ok(())
-    }
-
-    #[test]
-    fn wants_subscribe_false_without_either_header() {
-        let headers = HeaderMap::new();
-        assert!(!wants_subscribe(&headers));
     }
 
     #[tokio::test]

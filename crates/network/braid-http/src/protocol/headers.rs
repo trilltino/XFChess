@@ -97,13 +97,32 @@ pub fn format_version_header_json(versions: &[Version]) -> String {
     serde_json::Value::from(strings).to_string()
 }
 
-/// The drafts use a Structured Fields boolean; `true`/`false` are retained for JS peers.
+/// The streaming mode a `Subscribe` header asks for, spelled the way the client spelled
+/// it so a server can echo it back. `None` when it asks for no mode we serve.
+///
+/// `stream` is the current draft (a list of modes in order of preference), `?1` is what
+/// the reference JavaScript client sends, and `true` is what released XFChess clients send.
+pub fn subscribe_mode(value: &str) -> Result<Option<&'static str>> {
+    use sfv::{BareItem, List, ListEntry, Parser};
+    let modes = Parser::new(value.trim())
+        .parse::<List>()
+        .map_err(|e| BraidError::HeaderParse(format!("Invalid Subscribe header: {e}")))?;
+    Ok(modes.iter().find_map(|mode| {
+        let ListEntry::Item(item) = mode else {
+            return None;
+        };
+        match &item.bare_item {
+            BareItem::Boolean(true) => Some("?1"),
+            BareItem::Token(token) => ["stream", "true", "keep-alive"]
+                .into_iter()
+                .find(|known| token.as_str().eq_ignore_ascii_case(known)),
+            _ => None,
+        }
+    }))
+}
+
 pub fn parse_subscribe(value: &str) -> Result<bool> {
-    match value.trim() {
-        "?1" | "true" => Ok(true),
-        "?0" | "false" => Ok(false),
-        _ => Err(BraidError::HeaderParse("Invalid Subscribe boolean".into())),
-    }
+    subscribe_mode(value).map(|mode| mode.is_some())
 }
 
 pub fn parse_current_version_header(value: &str) -> Result<Vec<Version>> {

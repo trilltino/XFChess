@@ -1,11 +1,15 @@
-use super::{belongs_to_stream, wants_subscribe, AppState, GameLogState, HEARTBEAT_SECS};
+use super::{belongs_to_stream, AppState, GameLogState, HEARTBEAT_SECS};
 use axum::{
     body::Body,
-    http::{HeaderMap, StatusCode},
+    http::{header::VARY, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
-use braid_chess::braid_http::{client::BraidHeaders, Version};
+use braid_chess::braid_http::{
+    client::BraidHeaders,
+    server::{subscribe_mode, SubscriptionResponse},
+    Version,
+};
 use bytes::Bytes;
 use std::{sync::Arc, time::Duration};
 use tokio::sync::broadcast;
@@ -106,9 +110,10 @@ async fn stream_response(
     stream: &str,
     headers: HeaderMap,
 ) -> Response {
-    if !wants_subscribe(&headers) {
-        return (StatusCode::OK, Json(log.snapshot(game_id, stream).await)).into_response();
-    }
+    let Some(mode) = subscribe_mode(|name| headers.get(name).and_then(|v| v.to_str().ok())) else {
+        let snapshot = log.snapshot(game_id, stream).await;
+        return (StatusCode::OK, [(VARY, "Subscribe")], Json(snapshot)).into_response();
+    };
     let parsed = match BraidHeaders::from_header_map(&headers) {
         Ok(parsed) if parsed.version.is_none() => parsed,
         _ => return StatusCode::BAD_REQUEST.into_response(),
@@ -163,12 +168,12 @@ async fn stream_response(
             if !notified { yield Ok(format_heartbeat()); }
         }
     };
-    Response::builder()
-        .status(209)
-        .header("Content-Type", "application/http-history")
-        .header("Cache-Control", "no-store")
-        .header("Vary", "Subscribe, Parents, Version")
-        .header("Heartbeats", HEARTBEAT_SECS.to_string())
+    let head = SubscriptionResponse::with_heartbeat_secs(mode, HEARTBEAT_SECS);
+    let mut response = Response::builder().status(head.status);
+    for (name, value) in head.headers() {
+        response = response.header(name, value);
+    }
+    response
         .body(Body::from_stream(body))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
@@ -194,6 +199,92 @@ mod tests {
             .await?
             .context("subscription ended before its heartbeat")??;
         assert_eq!(first, format_heartbeat());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn every_subscribe_spelling_opens_a_stream_and_is_echoed() -> anyhow::Result<()> {
+        let log = Arc::new(GameLogState::new(migrated_pool().await?, None));
+        for spelling in ["true", "?1", "stream", "keep-alive"] {
+            let mut headers = HeaderMap::new();
+            headers.insert("Subscribe", spelling.parse()?);
+            let response = stream_response(log.clone(), "g1", "moves", headers).await;
+            assert_eq!(response.status().as_u16(), 209, "{spelling}");
+            assert_eq!(response.headers()["subscribe"], spelling);
+        }
+        let plain = stream_response(log, "g1", "moves", HeaderMap::new()).await;
+        assert_eq!(plain.status(), StatusCode::OK);
+        assert!(!plain.headers().contains_key("subscribe"));
+        Ok(())
+    }
+
+    /// The reference client subscribes, gets history and a live move, then resumes.
+    #[tokio::test]
+    #[ignore = "Requires Node.js and BRAID_JS_SOURCE pointing to an upstream braid-http checkout"]
+    async fn the_reference_javascript_client_follows_a_game() -> anyhow::Result<()> {
+        const SCRIPT: &str = r#"
+const braid = require(require('path').join(process.argv[1], 'index.js'));
+const read = async (options, count) => {
+  const abort = new AbortController(), seen = [];
+  const res = await braid.fetch(process.argv[2], {subscribe: true, signal: abort.signal, ...options});
+  await new Promise((done, fail) => res.subscribe(update => {
+    seen.push([update.version, update.parents, JSON.parse(update.body_text).fen_after]);
+    if (seen.length === 1) console.log('ready');
+    if (seen.length === count) done();
+  }, fail));
+  abort.abort();
+  return seen;
+};
+(async () => {
+  const all = await read({}, 2);
+  const resumed = await read({parents: ['1']}, 1);
+  console.log(JSON.stringify({all, resumed}));
+  process.exit(0);
+})().catch(error => { console.error(error); process.exit(1); });
+"#;
+        use tokio::io::AsyncBufReadExt as _;
+
+        let source = std::env::var("BRAID_JS_SOURCE").context("set BRAID_JS_SOURCE")?;
+        let state = Arc::new(GameLogState::new(migrated_pool().await?, None));
+        state
+            .put_event("g1", "moves", "alice", &move_message("fen1", 1), "v1", "0")
+            .await?;
+        let log = state.clone();
+        let router = axum::Router::new().route(
+            "/",
+            axum::routing::get(move |headers: HeaderMap| {
+                let log = log.clone();
+                async move { stream_response(log, "g1", "moves", headers).await }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}", listener.local_addr()?);
+        let server = tokio::spawn(async move { axum::serve(listener, router).await });
+
+        let mut node = tokio::process::Command::new("node")
+            .args(["-e", SCRIPT, &source, &url])
+            .stdout(std::process::Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()?;
+        let mut lines = tokio::io::BufReader::new(node.stdout.take().context("no stdout")?).lines();
+        let limit = Duration::from_secs(20);
+        let ready = tokio::time::timeout(limit, lines.next_line()).await??;
+        assert_eq!(ready.as_deref(), Some("ready"));
+        state
+            .put_event("g1", "moves", "alice", &move_message("fen2", 2), "v2", "v1")
+            .await?;
+        let mut last = String::new();
+        while let Some(line) = tokio::time::timeout(limit, lines.next_line()).await?? {
+            last = line;
+        }
+        let seen: serde_json::Value = serde_json::from_str(&last)?;
+        let second = serde_json::json!([["2"], ["1"], "fen2"]);
+        assert_eq!(
+            seen["all"],
+            serde_json::json!([[["1"], ["0"], "fen1"], second])
+        );
+        assert_eq!(seen["resumed"], serde_json::json!([second]));
+        server.abort();
         Ok(())
     }
 

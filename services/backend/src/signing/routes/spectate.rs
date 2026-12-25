@@ -1,11 +1,12 @@
 use axum::{
     body::Body,
     extract::{Path, State},
-    http::{HeaderMap, StatusCode},
+    http::{header::VARY, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::get,
     Json, Router,
 };
+use braid_chess::braid_http::server::{subscribe_mode, SubscriptionResponse};
 use braid_chess::{ChessMessage, MovePayload};
 use bytes::Bytes;
 use futures::StreamExt;
@@ -65,16 +66,14 @@ async fn get_spectator_moves(
         }
     }
 
-    if !braid_chess::braid_http::server::wants_subscribe(|name| {
-        headers.get(name).and_then(|v| v.to_str().ok())
-    }) {
+    let Some(mode) = subscribe_mode(|name| headers.get(name).and_then(|v| v.to_str().ok())) else {
         let snapshot = state
             .braid_hub
             .current_json(&path)
             .await
             .unwrap_or_else(|| serde_json::Value::Array(Vec::new()));
-        return (StatusCode::OK, Json(snapshot)).into_response();
-    }
+        return (StatusCode::OK, [(VARY, "Subscribe")], Json(snapshot)).into_response();
+    };
 
     let Some((snapshot, rx)) = state.braid_hub.subscribe(&path).await else {
         return StatusCode::NOT_FOUND.into_response();
@@ -123,6 +122,11 @@ async fn get_spectator_moves(
             "[spectate] subscriber connected to {} ({} historical moves)",
             path_owned, history_chunks.len()
         );
+        // Before the first move there is nothing to send, and some browsers and proxies
+        // hold the response back until its body starts.
+        if history_chunks.is_empty() {
+            yield Ok::<Bytes, String>(hb_chunk.clone());
+        }
         for chunk in history_chunks {
             yield Ok::<Bytes, String>(chunk);
         }
@@ -159,12 +163,12 @@ async fn get_spectator_moves(
         debug!("[spectate] subscriber disconnected from {}", path_owned);
     };
 
-    Response::builder()
-        .status(209)
-        .header("Content-Type", "application/http-history")
-        .header("Cache-Control", "no-store")
-        .header("Vary", "Subscribe, Parents, Version")
-        .header("Heartbeats", HEARTBEAT_SECS.to_string())
+    let head = SubscriptionResponse::with_heartbeat_secs(mode, HEARTBEAT_SECS);
+    let mut response = Response::builder().status(head.status);
+    for (name, value) in head.headers() {
+        response = response.header(name, value);
+    }
+    response
         .body(Body::from_stream(body_stream))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }

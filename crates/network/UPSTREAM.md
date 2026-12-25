@@ -14,7 +14,7 @@
 
 Divergences from upstream `braid-http` (kept deliberately):
 
-1. `server.rs` — `SubscriptionResponse`, `wants_subscribe`, `resume_from` for the game-log and spectate routes.
+1. `server.rs` — `SubscriptionResponse`, `subscribe_mode`, `resume_from` for the game-log and spectate routes.
 2. `protocol::format_heartbeat` and `MessageParser::for_subscription` — bare-CRLF keep-alive between frames.
 3. Patch counts given only as `application/http-patches; count=N` are accepted, must agree with `Patches:`, and `message_to_update` treats any patch list as a patched update.
 4. Subscription updates carry the resource path; the formatter refuses empty patch ranges.
@@ -23,6 +23,28 @@ Divergences from upstream `braid-http` (kept deliberately):
 Dependency changes: `iroh`/`iroh-base` 1.3.0 → 1.4.1; in-tree `iroh-h3`, `iroh-h3-axum`,
 `iroh-h3-client` removed in favour of the published `iroh-h3-axum` =0.4.0 and
 `iroh-h3-client` =0.5.0; `iroh-gossip` unchanged at 0.101.0.
+
+## Draft review (2026-12-25)
+
+Compared with [braid-spec](https://github.com/braid-org/braid-spec) `29ccddf` (overview draft -06,
+companion drafts -01) and braid-http `639b811` (1.5.1). The reference library has not adopted the
+new drafts' syntax, so we follow the library where the two disagree.
+
+| Topic | Drafts | braid-http 1.5.1 | Here |
+| --- | --- | --- | --- |
+| `Subscribe` request | `stream` | `?1` | Both accepted, plus `true` (our clients) and `keep-alive`; the spelling is echoed |
+| Versions | `("1")` | `"1"`; cannot parse `("1")` | `"1"` |
+| Sub-response status line | Required | `HTTP 200 OK` | Omitted; both clients read frames without one |
+| Unknown `Parents` | Snapshot or 432 | Left to the application | 410, which released clients handle |
+| JSON Patch | 210 with `Patch-Type` | No | No |
+
+The game log and spectator streams send each event as the whole body of its update, while a plain
+GET returns the list of events. A generic Braid client must append them itself. Sending them as
+patches would break released game clients, so it needs a new endpoint. Game events are published
+as JSON with `content_version` and `content_parent`, not with `Version` and `Parents` headers.
+
+To check a subscription against the reference client, set `BRAID_JS_SOURCE` to a braid-http checkout
+and run `cargo test -p backend --lib the_reference_javascript_client -- --ignored`.
 
 ## Earlier review (2026-10-10)
 

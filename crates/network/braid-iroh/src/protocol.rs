@@ -107,7 +107,9 @@ async fn handle_get(
     }
     let mut policy_changes = state.policy_changed.subscribe();
     let url = SubscriptionManager::normalize_url(&resource);
-    if braid_http::server::wants_subscribe(|name| headers.get(name).and_then(|v| v.to_str().ok())) {
+    if let Some(mode) =
+        braid_http::server::subscribe_mode(|name| headers.get(name).and_then(|v| v.to_str().ok()))
+    {
         let parsed = match BraidHeaders::from_header_map(&headers) {
             Ok(parsed) if parsed.version.is_none() => parsed,
             _ => return StatusCode::BAD_REQUEST.into_response(),
@@ -149,17 +151,15 @@ async fn handle_get(
             stream,
             |item: braid_http::Result<Bytes>| item,
         ));
-        return Response::builder()
-            .status(209)
-            .header("Subscribe", "true")
-            .header("Heartbeats", "20")
-            .header("Cache-Control", "no-cache")
-            .header("Vary", "Subscribe, Version, Parents")
-            .body(body)
-            .unwrap_or_else(|error| {
-                tracing::error!("Cannot construct subscription response: {error}");
-                StatusCode::INTERNAL_SERVER_ERROR.into_response()
-            });
+        let head = braid_http::server::SubscriptionResponse::new(mode);
+        let mut response = Response::builder().status(head.status);
+        for (name, value) in head.headers() {
+            response = response.header(name, value);
+        }
+        return response.body(body).unwrap_or_else(|error| {
+            tracing::error!("Cannot construct subscription response: {error}");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        });
     }
     let history = state.resources.history(&url).await;
     if let Some(version) = params.get("version") {

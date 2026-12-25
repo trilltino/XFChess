@@ -1,6 +1,6 @@
 # Ignored-test audit
 
-27 ignored tests. Owners below are component ownership roles; no individual assignment is implied. Fixtures must never be run by a blanket `--ignored` job. Live runs need explicit secrets and funding.
+28 ignored tests. Owners below are component ownership roles; no individual assignment is implied. Fixtures must never be run by a blanket `--ignored` job. Live runs need explicit secrets and funding.
 
 | Test | Reason / prerequisites | Owner | Disposition |
 |---|---|---|---|
@@ -21,6 +21,7 @@
 | `programs/xfchess-game/tests/tournament_cancel_tests.rs::active_cancel_refunds_host_and_cannot_repeat` | Anchor 1.1.2 SOL transfer CPI is unsupported by the native host processor | contract maintainers | quarantine (review 2026-11-02) |
 | `programs/xfchess-game/tests/tournament_pass_devnet.rs::the_deployed_programs_attest_expire_revoke_and_burn_passes` | spends Devnet SOL; needs VPS_KEYPAIR and PAYER_KEYPAIR | contract maintainers | nightly-live |
 | `programs/xfchess-game/tests/tournament_registration_e2e_tests.rs::register_player_deposits_entry_fee_and_adds_to_shard` | needs vps_authority.json in the keys folder (XFCHESS_KEYS_DIR, default ~/.xfchess/keys); devnet-only | contract maintainers | nightly-live |
+| `services/backend/src/signing/routes/game_log/stream.rs::the_reference_javascript_client_follows_a_game` | Requires Node.js and BRAID_JS_SOURCE pointing to an upstream braid-http checkout | netcode maintainers | manual-upstream |
 | `services/backend/tests/e2e_rpc_live.rs::admin_creates_tournament_and_game_client_can_see_it` | hits a live RPC endpoint and spends real devnet SOL (3 on-chain inits) — opt in with --ignored | backend maintainers | nightly-live |
 | `services/backend/tests/e2e_rpc_live.rs::debug_transaction_reports_real_on_chain_failure` | hits a live RPC endpoint (Triton in prod/staging) — opt in with --ignored | backend maintainers | nightly-live |
 | `services/backend/tests/e2e_rpc_live.rs::debug_transaction_reports_real_on_chain_outcome` | hits a live RPC endpoint (Triton in prod/staging) — opt in with --ignored | backend maintainers | nightly-live |

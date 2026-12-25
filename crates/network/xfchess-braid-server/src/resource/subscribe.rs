@@ -3,7 +3,7 @@ use crate::ResourceHub;
 use axum::{
     body::Body,
     extract::{Path, State},
-    http::{HeaderMap, StatusCode},
+    http::{header::VARY, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
@@ -22,22 +22,23 @@ pub async fn get_resource(
     Path(res): Path<String>,
     headers: HeaderMap,
 ) -> Response {
-    if !braid_http::server::wants_subscribe(|name| headers.get(name).and_then(|v| v.to_str().ok()))
-    {
+    let Some(mode) =
+        braid_http::server::subscribe_mode(|name| headers.get(name).and_then(|v| v.to_str().ok()))
+    else {
         return match hub.current_json(&res).await {
-            Some(val) => (StatusCode::OK, Json(val)).into_response(),
+            Some(val) => (StatusCode::OK, [(VARY, "Subscribe")], Json(val)).into_response(),
             None => StatusCode::NOT_FOUND.into_response(),
         };
-    }
-    subscribe_stream(hub, res).await
+    };
+    subscribe_stream(hub, res, mode).await
 }
 
-async fn subscribe_stream(hub: Arc<ResourceHub>, path: String) -> Response {
+async fn subscribe_stream(hub: Arc<ResourceHub>, path: String, mode: &'static str) -> Response {
     let Some((snapshot, rx)) = hub.subscribe(&path).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
 
-    let braid = SubscriptionResponse::with_heartbeat_secs(HEARTBEAT_SECS);
+    let braid = SubscriptionResponse::with_heartbeat_secs(mode, HEARTBEAT_SECS);
     let snapshot_chunk = format_chunk(&snapshot);
     let heartbeat = format_heartbeat();
     let interval_duration = braid.heartbeat_interval;

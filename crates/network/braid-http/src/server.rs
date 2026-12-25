@@ -5,22 +5,27 @@ pub const HTTP_HISTORY: &str = "application/http-history";
 
 pub const DEFAULT_HEARTBEAT_SECS: u64 = 20;
 
+/// The head of a `209 Multiresponse`. Every subscription endpoint builds its response
+/// from this, so they all speak the same protocol.
 #[derive(Debug, Clone)]
 pub struct SubscriptionResponse {
     pub status: u16,
+    /// The mode granted, as [`subscribe_mode`] returned it. A server must echo it.
+    pub mode: &'static str,
     pub heartbeat_interval: Duration,
 }
 
 impl SubscriptionResponse {
     #[must_use]
-    pub fn new() -> Self {
-        Self::with_heartbeat_secs(DEFAULT_HEARTBEAT_SECS)
+    pub fn new(mode: &'static str) -> Self {
+        Self::with_heartbeat_secs(mode, DEFAULT_HEARTBEAT_SECS)
     }
 
     #[must_use]
-    pub fn with_heartbeat_secs(secs: u64) -> Self {
+    pub fn with_heartbeat_secs(mode: &'static str, secs: u64) -> Self {
         Self {
             status: status::SUBSCRIPTION,
+            mode,
             heartbeat_interval: Duration::from_secs(secs),
         }
     }
@@ -29,26 +34,27 @@ impl SubscriptionResponse {
     pub fn headers(&self) -> Vec<(&'static str, String)> {
         vec![
             ("Content-Type", HTTP_HISTORY.to_string()),
+            ("Subscribe", self.mode.to_string()),
             ("Cache-Control", "no-store".to_string()),
+            ("Vary", "Subscribe, Parents, Version".to_string()),
+            // Ask proxies to forward each update as it arrives: the standard header,
+            // and the one nginx understands.
+            ("Incremental", "?1".to_string()),
+            ("X-Accel-Buffering", "no".to_string()),
             ("Heartbeats", self.heartbeat_interval.as_secs().to_string()),
         ]
     }
 }
 
-impl Default for SubscriptionResponse {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-pub fn wants_subscribe<'a>(lookup: impl Fn(&str) -> Option<&'a str>) -> bool {
-    if let Some(v) = lookup("subscribe") {
-        let v = v.trim();
-        if v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("keep-alive") {
-            return true;
-        }
-    }
-    lookup("prefer").is_some_and(|v| v.to_ascii_lowercase().contains("subscribe"))
+/// The subscription mode a request asks for, or `None` for an ordinary GET.
+pub fn subscribe_mode<'a>(lookup: impl Fn(&str) -> Option<&'a str>) -> Option<&'static str> {
+    lookup("subscribe")
+        .and_then(|v| crate::protocol::headers::subscribe_mode(v).ok().flatten())
+        .or_else(|| {
+            lookup("prefer")
+                .is_some_and(|v| v.to_ascii_lowercase().contains("subscribe"))
+                .then_some("true")
+        })
 }
 
 #[must_use]
@@ -70,9 +76,10 @@ mod tests {
 
     #[test]
     fn subscription_response_is_209_with_http_history() {
-        let res = SubscriptionResponse::new();
+        let res = SubscriptionResponse::new("stream");
         assert_eq!(res.status, 209);
         let hs = res.headers();
+        assert!(hs.contains(&("Subscribe", "stream".to_string())));
         assert!(hs.contains(&("Content-Type", HTTP_HISTORY.to_string())));
         assert!(hs.iter().any(|(k, _)| *k == "Heartbeats"));
         // The old server advertised multipart; nothing may reintroduce it.
@@ -80,22 +87,46 @@ mod tests {
     }
 
     #[test]
-    fn all_three_subscribe_spellings_are_accepted() {
-        for pairs in [
-            &[("subscribe", "true")][..],
-            &[("subscribe", "keep-alive")][..],
-            &[("prefer", "subscribe")][..],
-            &[("prefer", "wait=10, subscribe")][..],
+    fn every_subscribe_spelling_is_accepted_and_echoed() {
+        for (pairs, echoed) in [
+            (&[("subscribe", "stream")][..], "stream"),
+            (&[("subscribe", "long-poll, stream")][..], "stream"),
+            (&[("subscribe", "stream;q=1, long-poll")][..], "stream"),
+            (&[("subscribe", "?1")][..], "?1"),
+            (&[("subscribe", "true")][..], "true"),
+            (&[("subscribe", "keep-alive")][..], "keep-alive"),
+            (&[("prefer", "subscribe")][..], "true"),
+            (&[("prefer", "wait=10, subscribe")][..], "true"),
         ] {
-            assert!(wants_subscribe(given(pairs)), "rejected {pairs:?}");
+            assert_eq!(subscribe_mode(given(pairs)), Some(echoed), "{pairs:?}");
         }
     }
 
     #[test]
+    fn whatever_opens_a_subscription_also_passes_the_header_parser() -> crate::Result<()> {
+        // The endpoints check the mode, then parse all Braid headers: `keep-alive` used
+        // to pass the first and fail the second, answering 400.
+        for value in ["stream", "?1", "true", "keep-alive"] {
+            let mut headers = http::HeaderMap::new();
+            headers.insert("subscribe", http::HeaderValue::from_static(value));
+            assert!(crate::client::BraidHeaders::from_header_map(&headers)?.subscribe);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_plain_get_is_not_a_subscribe() {
-        assert!(!wants_subscribe(given(&[("accept", "application/json")])));
-        assert!(!wants_subscribe(given(&[])));
-        assert!(!wants_subscribe(given(&[("subscribe", "false")])));
+        for pairs in [
+            &[][..],
+            &[("accept", "application/json")][..],
+            &[("subscribe", "false")][..],
+            &[("subscribe", "?0")][..],
+            &[("subscribe", "long-poll")][..],
+            &[("subscribe", "webhook;to=\"https://example.com/stream\"")][..],
+            &[("subscribe", "(")][..],
+        ] {
+            assert_eq!(subscribe_mode(given(pairs)), None, "{pairs:?}");
+        }
     }
 
     #[test]
