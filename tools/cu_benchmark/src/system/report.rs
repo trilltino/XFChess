@@ -163,8 +163,8 @@ pub fn build(scenario: &Scenario, observations: Vec<ObservedStage>) -> Result<Sy
             .iter()
             .filter(|a| a.error.is_some())
             .count();
-        let error_ratio =
-            (!observed.attempts.is_empty()).then(|| errors as f64 / observed.attempts.len() as f64);
+        let error_ratio = (!observed.attempts.is_empty())
+            .then_some(errors as f64 / observed.attempts.len() as f64);
         let metrics: BTreeMap<_, _> = scenario
             .telemetry
             .iter()

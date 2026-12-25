@@ -2845,6 +2845,70 @@ async fn tournament_session_join_game(
     }))
 }
 
+#[derive(serde::Serialize)]
+struct ScheduleStatusResponse {
+    phase: String,
+    seconds_until_start: Option<i64>,
+    current_players: usize,
+    min_players: u16,
+    max_players: u16,
+    my_session_authorized: Option<bool>,
+}
+
+async fn get_schedule_status(
+    State(state): State<AppState>,
+    Path(id): Path<u64>,
+) -> Result<Json<ScheduleStatusResponse>, StatusCode> {
+    let tournament = state
+        .tournament_store
+        .get(id)
+        .await
+        .ok_or(StatusCode::NOT_FOUND)?;
+
+    let now = chrono::Utc::now().timestamp();
+    let scheduled_at = tournament.scheduled_at.unwrap_or(0);
+
+    let phase = match tournament.status {
+        TournamentStatus::Registration if scheduled_at > 0 && now < scheduled_at => {
+            "countdown".to_string()
+        }
+        TournamentStatus::Registration if scheduled_at > 0 && now >= scheduled_at => {
+            "grace_period".to_string()
+        }
+        TournamentStatus::Active => "active".to_string(),
+        TournamentStatus::Completed => "completed".to_string(),
+        TournamentStatus::Cancelled => "cancelled".to_string(),
+        _ => "unknown".to_string(),
+    };
+
+    let seconds_until_start = if scheduled_at > 0 && now < scheduled_at {
+        Some(scheduled_at - now)
+    } else {
+        None
+    };
+
+    let min_players = tournament.min_players.unwrap_or(8);
+
+    Ok(Json(ScheduleStatusResponse {
+        phase,
+        seconds_until_start,
+        current_players: tournament.players.len(),
+        min_players,
+        max_players: tournament.max_players,
+        my_session_authorized: None, // populated by client from wallet state
+    }))
+}
+
+/// A fresh tournament id: the current Unix time in milliseconds, bumped past any id
+/// already in the store. It stays far below 2^48, which deterministic game ids need.
+async fn next_tournament_id(store: &crate::signing::storage::tournament::TournamentStore) -> u64 {
+    let mut id = chrono::Utc::now().timestamp_millis().max(1) as u64;
+    while store.get(id).await.is_some() {
+        id += 1;
+    }
+    id
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3442,68 +3506,4 @@ mod tests {
             Err(StatusCode::FORBIDDEN)
         );
     }
-}
-
-#[derive(serde::Serialize)]
-struct ScheduleStatusResponse {
-    phase: String,
-    seconds_until_start: Option<i64>,
-    current_players: usize,
-    min_players: u16,
-    max_players: u16,
-    my_session_authorized: Option<bool>,
-}
-
-async fn get_schedule_status(
-    State(state): State<AppState>,
-    Path(id): Path<u64>,
-) -> Result<Json<ScheduleStatusResponse>, StatusCode> {
-    let tournament = state
-        .tournament_store
-        .get(id)
-        .await
-        .ok_or(StatusCode::NOT_FOUND)?;
-
-    let now = chrono::Utc::now().timestamp();
-    let scheduled_at = tournament.scheduled_at.unwrap_or(0);
-
-    let phase = match tournament.status {
-        TournamentStatus::Registration if scheduled_at > 0 && now < scheduled_at => {
-            "countdown".to_string()
-        }
-        TournamentStatus::Registration if scheduled_at > 0 && now >= scheduled_at => {
-            "grace_period".to_string()
-        }
-        TournamentStatus::Active => "active".to_string(),
-        TournamentStatus::Completed => "completed".to_string(),
-        TournamentStatus::Cancelled => "cancelled".to_string(),
-        _ => "unknown".to_string(),
-    };
-
-    let seconds_until_start = if scheduled_at > 0 && now < scheduled_at {
-        Some(scheduled_at - now)
-    } else {
-        None
-    };
-
-    let min_players = tournament.min_players.unwrap_or(8);
-
-    Ok(Json(ScheduleStatusResponse {
-        phase,
-        seconds_until_start,
-        current_players: tournament.players.len(),
-        min_players,
-        max_players: tournament.max_players,
-        my_session_authorized: None, // populated by client from wallet state
-    }))
-}
-
-/// A fresh tournament id: the current Unix time in milliseconds, bumped past any id
-/// already in the store. It stays far below 2^48, which deterministic game ids need.
-async fn next_tournament_id(store: &crate::signing::storage::tournament::TournamentStore) -> u64 {
-    let mut id = chrono::Utc::now().timestamp_millis().max(1) as u64;
-    while store.get(id).await.is_some() {
-        id += 1;
-    }
-    id
 }
