@@ -37,7 +37,15 @@ fn desktop_create_v2_matches_generated_arguments_and_account_order() -> anyhow::
         recovery_identity: pda(b"recovery_identity"),
     }
     .to_account_metas(None);
-    assert_eq!(ix.accounts, expected);
+    let config = Pubkey::find_program_address(&[b"config"], &program).0;
+    let mut wagered = expected.clone();
+    wagered.extend(
+        [config, xfchess_game::pricing::SOL_USD_FEED]
+            .map(|key| solana_sdk::instruction::AccountMeta::new_readonly(key, false)),
+    );
+    assert_eq!(ix.accounts, wagered);
+    let free = desktop::create_game_ix(program, player, payer, 42, 0, 1, 0, 300, 5)?;
+    assert_eq!(free.accounts, expected);
     Ok(())
 }
 

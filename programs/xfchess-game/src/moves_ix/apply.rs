@@ -1,4 +1,3 @@
-use crate::constants::RECORD_RESULT_COST;
 use crate::errors::GameErrorCode;
 #[cfg(feature = "move-validation")]
 use crate::state::GameResult;
@@ -44,11 +43,6 @@ pub fn apply_recorded_move(
         .ok_or(GameErrorCode::ArithmeticOverflow)?;
     require!(nonce == expected_nonce, GameErrorCode::InvalidNonce);
     game.nonce = nonce;
-
-    game.fees_advanced = game
-        .fees_advanced
-        .checked_add(RECORD_RESULT_COST)
-        .ok_or(GameErrorCode::ArithmeticOverflow)?;
 
     #[cfg(feature = "move-validation")]
     {

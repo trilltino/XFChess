@@ -84,7 +84,9 @@ pub fn initialize_config_handler(
     config.wager_wait_min_lamports = args.wager_wait_min_lamports.unwrap_or(0);
 
     config.bump = ctx.bumps.config;
-    config.reserved = [0u8; 16];
+    config.min_wager_usd_cents = DEFAULT_MIN_WAGER_USD_CENTS;
+    config.platform_fee_usd_cents = DEFAULT_PLATFORM_FEE_USD_CENTS;
+    config.reserved = [0u8; 8];
 
     Ok(())
 }
@@ -108,6 +110,8 @@ pub struct UpdateConfigArgs {
     pub new_review_authority: Option<Pubkey>,
     pub new_wager_settle_wait_secs: Option<i64>,
     pub new_wager_wait_min_lamports: Option<u64>,
+    pub new_min_wager_usd_cents: Option<u32>,
+    pub new_platform_fee_usd_cents: Option<u32>,
 }
 
 #[derive(Accounts)]
@@ -178,6 +182,14 @@ pub fn update_config_handler(ctx: Context<UpdateConfig>, args: UpdateConfigArgs)
     }
     if let Some(val) = args.new_wager_wait_min_lamports {
         config.wager_wait_min_lamports = val;
+    }
+    if let Some(cents) = args.new_min_wager_usd_cents {
+        require!(cents > 0, GameErrorCode::InvalidUsdPrice);
+        config.min_wager_usd_cents = cents;
+    }
+    if let Some(cents) = args.new_platform_fee_usd_cents {
+        require!(cents > 0, GameErrorCode::InvalidUsdPrice);
+        config.platform_fee_usd_cents = cents;
     }
 
     Ok(())

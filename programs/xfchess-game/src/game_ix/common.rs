@@ -46,11 +46,7 @@ pub fn init_game_fields(game: &mut Game, args: InitGameArgs, now: i64, bump: u8)
     game.wager_token = None;
     game.game_type = GameType::PvP;
     game.match_type = args.match_type;
-    game.country_fee = if args.match_type == MatchType::Free {
-        0
-    } else {
-        args.platform_fee
-    };
+    game.country_fee = args.platform_fee;
     game.base_time_seconds = args.base_time_seconds;
     game.increment_seconds = args.increment_seconds;
     game.bump = bump;
@@ -78,21 +74,4 @@ pub fn opponent_of(game: &Game, player: Pubkey) -> Result<Pubkey> {
     } else {
         Ok(game.white)
     }
-}
-
-/// The largest stake per player. The settings account, when the creating app passes it as
-/// the first extra account, can lower the contract's ceiling; apps that pass nothing get
-/// the ceiling, so installed apps keep working.
-pub fn wager_limit(remaining: &[AccountInfo<'_>]) -> Result<u64> {
-    let Some(info) = remaining.first() else {
-        return Ok(crate::constants::MAX_WAGER_AMOUNT);
-    };
-    let config_key = Pubkey::find_program_address(&[crate::constants::CONFIG_SEED], &crate::ID).0;
-    if *info.key != config_key || info.owner != &crate::ID {
-        return Ok(crate::constants::MAX_WAGER_AMOUNT);
-    }
-    let config = crate::state::ProgramConfig::try_deserialize(&mut &info.try_borrow_data()?[..])?;
-    Ok(config
-        .max_wager_amount
-        .min(crate::constants::MAX_WAGER_AMOUNT))
 }

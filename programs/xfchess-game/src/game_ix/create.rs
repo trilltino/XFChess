@@ -1,5 +1,4 @@
-use crate::constants::{GAME_SEED, MIN_WAGER_LAMPORTS, WAGER_ESCROW_SEED};
-use crate::errors::GameErrorCode;
+use crate::constants::{GAME_SEED, WAGER_ESCROW_SEED};
 use crate::game_ix::common::{init_game_fields, InitGameArgs};
 use crate::state::{Game, MatchType};
 use anchor_lang::prelude::*;
@@ -30,18 +29,14 @@ pub fn handler(
     game_id: u64,
     wager_amount: u64,
     match_type: MatchType,
-    platform_fee: u64,
+    _platform_fee: u64,
     base_time_seconds: u64,
     increment_seconds: u16,
 ) -> Result<()> {
-    require!(
-        wager_amount <= crate::game_ix::common::wager_limit(ctx.remaining_accounts)?,
-        GameErrorCode::WagerTooHigh
-    );
-    require!(
-        wager_amount == 0 || wager_amount >= MIN_WAGER_LAMPORTS,
-        GameErrorCode::StakeTooLow
-    );
+    let now = Clock::get()?.unix_timestamp;
+    // The fee in the arguments is ignored: a client could send 0.
+    let platform_fee =
+        crate::pricing::check_stake_and_fee(wager_amount, ctx.remaining_accounts, now)?;
 
     init_game_fields(
         &mut ctx.accounts.game,
@@ -56,7 +51,7 @@ pub fn handler(
             increment_seconds,
             tournament_id: None,
         },
-        Clock::get()?.unix_timestamp,
+        now,
         ctx.bumps.game,
     )?;
 

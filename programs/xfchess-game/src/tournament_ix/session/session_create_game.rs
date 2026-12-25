@@ -99,7 +99,7 @@ pub fn handler(
     game_id: u64,
     wager_amount: u64,
     match_type: MatchType,
-    platform_fee: u64,
+    _platform_fee: u64,
     base_time_seconds: u64,
     increment_seconds: u16,
 ) -> Result<()> {
@@ -127,17 +127,15 @@ pub fn handler(
         wager_amount <= session.max_wager,
         GameErrorCode::WagerLimitExceeded
     );
-    require!(
-        wager_amount == 0 || wager_amount >= MIN_WAGER_LAMPORTS,
-        GameErrorCode::StakeTooLow
-    );
+    let now = Clock::get()?.unix_timestamp;
+    // The fee in the arguments is ignored: a client could send 0.
+    let platform_fee =
+        crate::pricing::check_stake_and_fee(wager_amount, ctx.remaining_accounts, now)?;
 
     require!(
         tournament.status == TournamentStatus::Active,
         GameErrorCode::InvalidTournamentStatus
     );
-
-    let now = Clock::get()?.unix_timestamp;
 
     let space = crate::fide::GAME_ACCOUNT_SPACE;
     let lamports = Rent::get()?.minimum_balance(space);

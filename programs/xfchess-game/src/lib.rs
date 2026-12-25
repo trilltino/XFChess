@@ -34,6 +34,7 @@ pub mod crank_ix;
 pub mod delegation_ix;
 pub mod elo;
 pub mod errors;
+pub mod pricing;
 pub mod recovery_ix;
 pub use recovery_ix::*;
 pub mod events;

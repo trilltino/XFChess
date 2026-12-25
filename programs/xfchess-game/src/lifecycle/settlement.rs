@@ -107,18 +107,18 @@ pub fn settle_finished_game(ctx: Context<EndGame>, game_id: u64) -> Result<()> {
         )?;
         remaining = remaining.saturating_sub(platform_reimbursement);
 
-        if match_type != MatchType::Free {
-            let cfee = country_fee.min(remaining);
-            escrow::pay_from_game_escrow(
-                sp,
-                escrow,
-                ctx.accounts.treasury_vault.as_ref(),
-                cfee,
-                game_id,
-                bump,
-            )?;
-            remaining = remaining.saturating_sub(cfee);
+        let cfee = country_fee.min(remaining);
+        escrow::pay_from_game_escrow(
+            sp,
+            escrow,
+            ctx.accounts.treasury_vault.as_ref(),
+            cfee,
+            game_id,
+            bump,
+        )?;
+        remaining = remaining.saturating_sub(cfee);
 
+        if match_type != MatchType::Free {
             let per_player = (ELO_FEE_LAMPORTS / 2).min(remaining / 2);
             escrow::pay_from_game_escrow(
                 sp,

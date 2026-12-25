@@ -1,6 +1,5 @@
 use super::*;
 use crate::{
-    constants::RECORD_RESULT_COST,
     errors::GameErrorCode as E,
     state::{Game, GameResult, GameStatus},
 };
@@ -64,10 +63,6 @@ pub fn apply_move(
         .checked_add(1)
         .ok_or(E::ArithmeticOverflow)?;
     let turn = game.turn.checked_add(1).ok_or(E::ArithmeticOverflow)?;
-    let fees = game
-        .fees_advanced
-        .checked_add(RECORD_RESULT_COST)
-        .ok_or(E::ArithmeticOverflow)?;
     let mut data = info.try_borrow_mut_data()?;
     let mut state = FideState::load(&mut data, game)?;
     let mut claims = state.claims(game)?;
@@ -97,7 +92,6 @@ pub fn apply_move(
     game.turn = turn;
     game.halfmove_clock = checkpoint.halfmoves;
     game.nonce = nonce;
-    game.fees_advanced = fees;
     if game
         .draw_offered_by
         .is_some_and(|offerer| offerer != moving_player)

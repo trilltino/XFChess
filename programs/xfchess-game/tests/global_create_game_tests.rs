@@ -80,6 +80,7 @@ fn global_create_game_ix(
         .0,
         false,
     ));
+    accounts.extend(pricing_metas());
     let data = xfchess_game::instruction::GlobalCreateGame {
         game_id,
         wager_amount,
@@ -172,45 +173,70 @@ async fn global_create_game_funds_rent_and_wager_from_session_vault() -> anyhow:
     Ok(())
 }
 
-#[tokio::test]
-async fn global_create_game_rejects_unreasonable_platform_fee() -> anyhow::Result<()> {
+/// Creates a wagered game with these arguments and extra accounts, and returns the result.
+async fn try_create(
+    wager_amount: u64,
+    platform_fee: u64,
+    match_type: MatchType,
+    with_pricing: bool,
+) -> anyhow::Result<Result<Game, Option<u32>>> {
     let player = Pubkey::new_unique();
-    let session_signer = Keypair::new();
-    let wager_amount = 10_000_000u64;
-
-    let (session_pda, session_account_data) = global_session_account(
-        player,
-        session_signer.pubkey(),
-        5_000_000_000,
-        1_000_000_000,
-    )?;
-
-    let mut ctx = start(vec![(session_pda, session_account_data)]).await;
-
-    let game_id = 43u64;
-    let absurd_platform_fee = 2_000_000_000u64; // 2 SOL â€” far above any real per-game fee
-    let ix = global_create_game_ix(
+    let signer = Keypair::new();
+    let (session_pda, session) =
+        global_session_account(player, signer.pubkey(), 5_000_000_000, 1_000_000_000)?;
+    let mut ctx = start(vec![(session_pda, session)]).await;
+    let mut ix = global_create_game_ix(
         session_pda,
-        session_signer.pubkey(),
+        signer.pubkey(),
         player,
-        game_id,
+        43,
         wager_amount,
-        MatchType::Rated,
-        absurd_platform_fee,
+        match_type,
+        platform_fee,
         300,
         0,
     );
+    if !with_pricing {
+        ix.accounts.truncate(ix.accounts.len() - 2);
+    }
+    match send(&mut ctx, ix, &[&signer]).await {
+        Ok(_) => Ok(Ok(fetch_game(&mut ctx, 43).await?)),
+        Err(err) => Ok(Err(custom_code(&err))),
+    }
+}
 
-    let err = send(&mut ctx, ix, &[&session_signer])
-        .await
-        .err()
-        .context("an absurdly large platform_fee must be rejected")?;
+#[tokio::test]
+async fn the_contract_sets_the_platform_fee_whatever_the_client_sends() -> anyhow::Result<()> {
+    // $0.25 at $250 per SOL.
+    for (sent, match_type) in [
+        (0, MatchType::Rated),
+        (2_000_000_000, MatchType::Rated),
+        (0, MatchType::Free),
+    ] {
+        let game = try_create(10_000_000, sent, match_type, true)
+            .await?
+            .map_err(|code| anyhow::anyhow!("create failed: {code:?}"))?;
+        assert_eq!(game.country_fee, 1_000_000);
+    }
+    Ok(())
+}
 
-    assert_eq!(
-        custom_code(&err),
-        Some(ec(xfchess_game::errors::GameErrorCode::PlatformFeeTooLarge)),
-        "expected PlatformFeeTooLarge, got {err:?}"
-    );
+#[tokio::test]
+async fn a_stake_below_two_dollars_is_refused() -> anyhow::Result<()> {
+    use xfchess_game::errors::GameErrorCode as E;
+    // $2 at $250 per SOL is 8,000,000 lamports; 2% below still passes.
+    assert!(try_create(7_840_000, 0, MatchType::Rated, true)
+        .await?
+        .is_ok());
+    for (wager, with_pricing, expected) in [
+        (7_839_999, true, E::StakeTooLow),
+        (10_000_000, false, E::WagerPricingAccountsMissing),
+    ] {
+        let code = try_create(wager, 0, MatchType::Rated, with_pricing)
+            .await?
+            .err();
+        assert_eq!(code, Some(Some(ec(expected))));
+    }
     Ok(())
 }
 
@@ -386,6 +412,7 @@ async fn wallet_v2_create_join_cancel_conserves_wagers_and_closes_identity() -> 
     }
     .to_account_metas(None);
     create_accounts.push(solana_sdk::instruction::AccountMeta::new(record_key, false));
+    create_accounts.extend(pricing_metas());
     send(
         &mut ctx,
         Instruction {

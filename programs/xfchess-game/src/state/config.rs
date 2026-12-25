@@ -1,3 +1,4 @@
+use crate::constants::{DEFAULT_MIN_WAGER_USD_CENTS, DEFAULT_PLATFORM_FEE_USD_CENTS};
 use anchor_lang::prelude::*;
 
 #[account]
@@ -18,7 +19,7 @@ pub struct ProgramConfig {
 
     /// Maximum allowed wager in lamports (e.g. 10 SOL).
     pub max_wager_amount: u64,
-    /// Minimum allowed wager in lamports (e.g. 0.001 SOL).
+    /// Not used: the smallest stake is `min_wager_usd_cents`. Kept for the account layout.
     pub min_wager_lamports: u64,
     /// Maximum platform fee in lamports (e.g. 1 SOL).
     pub max_platform_fee_lamports: u64,
@@ -43,8 +44,12 @@ pub struct ProgramConfig {
     pub wager_settle_wait_secs: i64,
     /// Stakes per player below this settle without the wait.
     pub wager_wait_min_lamports: u64,
+    /// Smallest stake per player in US cents. 0 (never set): the default.
+    pub min_wager_usd_cents: u32,
+    /// Platform fee per wagered game in US cents. 0 (never set): the default.
+    pub platform_fee_usd_cents: u32,
     /// Reserved space for zero-migration additions.
-    pub reserved: [u8; 16],
+    pub reserved: [u8; 8],
 }
 
 impl ProgramConfig {
@@ -53,7 +58,22 @@ impl ProgramConfig {
         + 8 * 8              // 8 u64/i64 parameters
         + 1                  // bump
         + 32 + 8 + 8         // review key, wager wait, wait threshold
-        + 16; // reserved
+        + 4 + 4              // dollar prices
+        + 8; // reserved
+
+    pub fn min_wager_cents(&self) -> u64 {
+        u64::from(match self.min_wager_usd_cents {
+            0 => DEFAULT_MIN_WAGER_USD_CENTS,
+            cents => cents,
+        })
+    }
+
+    pub fn platform_fee_cents(&self) -> u64 {
+        u64::from(match self.platform_fee_usd_cents {
+            0 => DEFAULT_PLATFORM_FEE_USD_CENTS,
+            cents => cents,
+        })
+    }
 
     /// The review key, if one is set.
     pub fn review_key(&self) -> Option<Pubkey> {

@@ -128,7 +128,7 @@ mod tests {
 
     #[test]
     fn full_lifecycle_fees_advanced_matches_sum_of_all_flat_costs() -> anyhow::Result<()> {
-        use crate::constants::{CREATE_GAME_COST, RECORD_RESULT_COST};
+        use crate::constants::CREATE_GAME_COST;
 
         let mut g = game(GameStatus::WaitingForOpponent, false);
         g.fees_advanced = CREATE_GAME_COST;
@@ -138,14 +138,6 @@ mod tests {
             .context("required operation value")?;
         mark_delegated(&mut g).context("required operation value")?;
 
-        const MOVES: u64 = 4;
-        for _ in 0..MOVES {
-            g.fees_advanced = g
-                .fees_advanced
-                .checked_add(RECORD_RESULT_COST)
-                .context("required operation value")?;
-        }
-
         mark_undelegated(&mut g).context("required operation value")?;
 
         assert_eq!(
@@ -153,7 +145,6 @@ mod tests {
             CREATE_GAME_COST
                 + JOIN_GAME_COST
                 + DELEGATE_COST
-                + MOVES * RECORD_RESULT_COST
                 + UNDELEGATE_COST
                 + ER_SESSION_FEE_LAMPORTS
         );

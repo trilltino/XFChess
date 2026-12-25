@@ -220,13 +220,18 @@ pub const MAX_PLATFORM_FEE_LAMPORTS: u64 = MAX_WAGER_AMOUNT / 10; // 1 SOL
 
 pub const MIN_WAGER_LAMPORTS: u64 = 1_000_000;
 
+/// Smallest stake per player, in US cents, until the settings account says otherwise.
+pub const DEFAULT_MIN_WAGER_USD_CENTS: u32 = 200;
+/// Platform fee per wagered game, in US cents, until the settings account says otherwise.
+pub const DEFAULT_PLATFORM_FEE_USD_CENTS: u32 = 25;
+
 pub const CREATE_GAME_COST: u64 = 5_000;
 pub const JOIN_GAME_COST: u64 = 5_000;
 pub const DELEGATE_COST: u64 = 5_000;
 pub const UNDELEGATE_COST: u64 = 5_000;
-pub const RECORD_RESULT_COST: u64 = 5_000;
 
-pub const ER_SESSION_FEE_LAMPORTS: u64 = 300_000;
+/// What MagicBlock charges for one rollup session (checked 2026-12-25). Moves are free.
+pub const ER_SESSION_FEE_LAMPORTS: u64 = 3_000_000;
 
 pub const ER_COMMIT_FREQUENCY_MS: u32 = 30_000;
 pub const CLAIM_PRIZE_COST: u64 = 5_000;

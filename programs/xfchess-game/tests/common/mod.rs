@@ -286,9 +286,38 @@ pub fn config_fixture(
         review_authority,
         wager_settle_wait_secs,
         wager_wait_min_lamports,
-        reserved: [0; 16],
+        min_wager_usd_cents: xfchess_game::constants::DEFAULT_MIN_WAGER_USD_CENTS,
+        platform_fee_usd_cents: xfchess_game::constants::DEFAULT_PLATFORM_FEE_USD_CENTS,
+        reserved: [0; 8],
     };
     Ok((key, program_account(&config, ProgramConfig::LEN)?))
+}
+
+/// Pyth's SOL/USD account at $250, never stale: a $2 stake is 0.008 SOL, the $0.25 fee 0.001.
+pub fn sol_price_fixture() -> (Pubkey, Account) {
+    use xfchess_game::pricing::*;
+    let mut data = PRICE_UPDATE_DISCRIMINATOR.to_vec();
+    data.extend_from_slice(&[0; 32]);
+    data.push(1);
+    data.extend_from_slice(&SOL_USD_FEED_ID);
+    data.extend_from_slice(&25_000_000_000i64.to_le_bytes());
+    data.extend_from_slice(&0u64.to_le_bytes());
+    data.extend_from_slice(&(-8i32).to_le_bytes());
+    data.extend_from_slice(&(i64::MAX / 2).to_le_bytes());
+    data.resize(134, 0);
+    let account = Account {
+        lamports: 10_000_000,
+        data,
+        owner: PYTH_RECEIVER,
+        ..Default::default()
+    };
+    (SOL_USD_FEED, account)
+}
+
+/// The two extra accounts a wagered game must pass.
+pub fn pricing_metas() -> [solana_sdk::instruction::AccountMeta; 2] {
+    [config_pda(), xfchess_game::pricing::SOL_USD_FEED]
+        .map(|key| solana_sdk::instruction::AccountMeta::new_readonly(key, false))
 }
 
 /// Starts the program with `accounts`. A settings account without a review key or a wait
@@ -299,6 +328,7 @@ pub async fn start(mut accounts: Vec<(Pubkey, Account)>) -> ProgramTestContext {
             accounts.push(config);
         }
     }
+    accounts.push(sol_price_fixture());
     start_bare(accounts).await
 }
 

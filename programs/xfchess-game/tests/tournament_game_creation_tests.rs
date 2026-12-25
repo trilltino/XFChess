@@ -1,5 +1,6 @@
 #[path = "common/agave.rs"]
 pub mod agave;
+pub mod common;
 use crate::agave::{BanksClientError, ProgramTest, ProgramTestBanksClientExt, ProgramTestContext};
 use anchor_lang::{AccountSerialize, InstructionData, Space, ToAccountMetas};
 use anyhow::Context as _;
@@ -305,6 +306,12 @@ async fn tournament_session_v2_funds_game_record_and_wager_from_its_vault() -> a
         + rent.minimum_balance(xfchess_game::fide::GAME_ACCOUNT_SPACE)
         + rent.minimum_balance(8 + RecoveryIdentity::INIT_SPACE);
     ctx.set_account(&vault, &AccountSharedData::from(initial));
+    for (key, account) in [
+        common::config_fixture(Pubkey::default(), 0, 0)?,
+        common::sol_price_fixture(),
+    ] {
+        ctx.set_account(&key, &AccountSharedData::from(account));
+    }
     let mut accounts =
         xfchess_game::__client_accounts_session_create_game_core::SessionCreateGameCore {
             tournament: tournament_pda(TOURNAMENT_ID).0,
@@ -328,6 +335,7 @@ async fn tournament_session_v2_funds_game_record_and_wager_from_its_vault() -> a
         recovery_identity_pda(GAME_ID),
         false,
     ));
+    accounts.extend(common::pricing_metas());
     send(
         &mut ctx,
         Instruction {

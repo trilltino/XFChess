@@ -352,7 +352,7 @@ pub fn build_global_create_game_ix(
     data.extend_from_slice(&base_time_seconds.to_le_bytes());
     data.extend_from_slice(&increment_seconds.to_le_bytes());
 
-    let accounts = vec![
+    let mut accounts = vec![
         AccountMeta::new(*session_pda, false),
         AccountMeta::new_readonly(*session_signer, true),
         AccountMeta::new_readonly(*player, false),
@@ -368,6 +368,10 @@ pub fn build_global_create_game_ix(
             false,
         ),
     ];
+    accounts.extend(xfchess_client_solana::instructions::wager_pricing_metas(
+        program_id,
+        wager_amount,
+    ));
 
     solana_sdk::instruction::Instruction {
         program_id: *program_id,

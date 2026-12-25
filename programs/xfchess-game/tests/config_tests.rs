@@ -80,6 +80,7 @@ async fn test_initialize_and_update_config() -> anyhow::Result<()> {
     let update_args = UpdateConfigArgs {
         new_vps_authority: Some(new_vps),
         new_max_wager_amount: Some(20_000_000_000),
+        new_min_wager_usd_cents: Some(500),
         ..Default::default()
     };
 
@@ -110,5 +111,7 @@ async fn test_initialize_and_update_config() -> anyhow::Result<()> {
     assert_eq!(config_updated.vps_authority, new_vps);
     assert_eq!(config_updated.max_wager_amount, 20_000_000_000);
     assert_eq!(config_updated.min_wager_lamports, 2_000_000); // untouched
+    assert_eq!(config_updated.min_wager_cents(), 500);
+    assert_eq!(config_updated.platform_fee_cents(), 25); // untouched
     Ok(())
 }

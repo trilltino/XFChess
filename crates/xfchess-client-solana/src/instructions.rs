@@ -74,6 +74,22 @@ fn anchor_discriminator(fn_name: &str) -> [u8; 8] {
     disc
 }
 
+/// Pyth's SOL/USD price account, the same on mainnet and devnet.
+pub const SOL_USD_FEED: Pubkey =
+    Pubkey::from_str_const("7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE");
+
+/// The extra accounts a wagered game needs so the contract can price its stake and fee.
+pub fn wager_pricing_metas(program_id: &Pubkey, wager_amount: u64) -> Vec<AccountMeta> {
+    if wager_amount == 0 {
+        return Vec::new();
+    }
+    let config = Pubkey::find_program_address(&[b"config"], program_id).0;
+    vec![
+        AccountMeta::new_readonly(config, false),
+        AccountMeta::new_readonly(SOL_USD_FEED, false),
+    ]
+}
+
 fn borsh_string(s: &str) -> Vec<u8> {
     let mut buf = Vec::with_capacity(4 + s.len());
     buf.extend_from_slice(&(s.len() as u32).to_le_bytes());
@@ -109,23 +125,26 @@ pub fn create_game_ix(
     data.extend_from_slice(&base_time_seconds.to_le_bytes());
     data.extend_from_slice(&increment_seconds.to_le_bytes());
 
+    let mut accounts = vec![
+        AccountMeta::new(game_pda, false),
+        AccountMeta::new(escrow_pda, false),
+        AccountMeta::new(player, true),
+        AccountMeta::new(fee_payer, true),
+        AccountMeta::new_readonly(system_program::id(), false),
+        AccountMeta::new(
+            Pubkey::find_program_address(
+                &[b"recovery_identity", &game_id.to_le_bytes()],
+                &program_id,
+            )
+            .0,
+            false,
+        ),
+    ];
+    accounts.extend(wager_pricing_metas(&program_id, wager_amount));
+
     Ok(Instruction {
         program_id,
-        accounts: vec![
-            AccountMeta::new(game_pda, false),
-            AccountMeta::new(escrow_pda, false),
-            AccountMeta::new(player, true),
-            AccountMeta::new(fee_payer, true),
-            AccountMeta::new_readonly(system_program::id(), false),
-            AccountMeta::new(
-                Pubkey::find_program_address(
-                    &[b"recovery_identity", &game_id.to_le_bytes()],
-                    &program_id,
-                )
-                .0,
-                false,
-            ),
-        ],
+        accounts,
         data,
     })
 }

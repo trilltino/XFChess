@@ -380,6 +380,16 @@ pub enum GameErrorCode {
     TooManyPrizeRemovals,
     #[msg("The fair play wait must be between 0 seconds and 7 days.")]
     InvalidWagerWait,
+    #[msg("A wagered game must include the settings account and the SOL/USD price account.")]
+    WagerPricingAccountsMissing,
+    #[msg("The SOL/USD price is not available.")]
+    PriceUnavailable,
+    #[msg("The SOL/USD price is too old. Try again in a minute.")]
+    PriceTooOld,
+    #[msg("The SOL/USD price is too uncertain right now. Try again in a minute.")]
+    PriceTooUncertain,
+    #[msg("A dollar price must be at least one cent.")]
+    InvalidUsdPrice,
 }
 
 pub use GameErrorCode as XfchessGameError;

@@ -5548,11 +5548,25 @@
             "type": "u64"
           },
           {
+            "name": "min_wager_usd_cents",
+            "docs": [
+              "Smallest stake per player in US cents. 0 (never set): the default."
+            ],
+            "type": "u32"
+          },
+          {
+            "name": "platform_fee_usd_cents",
+            "docs": [
+              "Platform fee per wagered game in US cents. 0 (never set): the default."
+            ],
+            "type": "u32"
+          },
+          {
             "name": "reserved",
             "type": {
               "array": [
                 "u8",
-                16
+                8
               ]
             }
           }
@@ -6495,6 +6509,18 @@
             "type": {
               "option": "u64"
             }
+          },
+          {
+            "name": "new_min_wager_usd_cents",
+            "type": {
+              "option": "u32"
+            }
+          },
+          {
+            "name": "new_platform_fee_usd_cents",
+            "type": {
+              "option": "u32"
+            }
           }
         ]
       }
@@ -7430,6 +7456,31 @@
       "code": 6140,
       "name": "InvalidWagerWait",
       "msg": "The fair play wait must be between 0 seconds and 7 days."
+    },
+    {
+      "code": 6141,
+      "name": "WagerPricingAccountsMissing",
+      "msg": "A wagered game must include the settings account and the SOL/USD price account."
+    },
+    {
+      "code": 6142,
+      "name": "PriceUnavailable",
+      "msg": "The SOL/USD price is not available."
+    },
+    {
+      "code": 6143,
+      "name": "PriceTooOld",
+      "msg": "The SOL/USD price is too old. Try again in a minute."
+    },
+    {
+      "code": 6144,
+      "name": "PriceTooUncertain",
+      "msg": "The SOL/USD price is too uncertain right now. Try again in a minute."
+    },
+    {
+      "code": 6145,
+      "name": "InvalidUsdPrice",
+      "msg": "A dollar price must be at least one cent."
     }
   ]
 }
