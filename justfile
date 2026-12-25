@@ -241,6 +241,10 @@ admin: build-admin-ui-force build-tauri-admin
 admin-password name:
     cargo run -q -p backend --bin admin_password -- {{name}}
 
+# Show the contract's minimum stake and platform fee, or set them: just wager-prices 2.00 0.25
+wager-prices *args:
+    cargo run -q -p backend --bin wager_prices -- {{args}}
+
 # Run a server on this PC and the website against it (for e2e web testing, e.g. sign up)
 web-stack: kill build-backend build-web-ui
     @Write-Host "" -ForegroundColor White

@@ -12,8 +12,6 @@ use crate::telemetry::worker_metrics;
 const SOL_USD_SANITY_MIN: f64 = 1.0;
 const SOL_USD_SANITY_MAX: f64 = 10_000.0;
 
-pub const PLATFORM_FEE_GBP: f64 = 0.20;
-
 const DIVERGENCE_ALERT_THRESHOLD: f64 = 0.03;
 
 #[derive(Clone, Debug)]
@@ -393,29 +391,21 @@ async fn get_sol_gbp_rate(
     }
 }
 
-#[derive(Serialize)]
-pub struct PlatformFeeResponse {
-    pub platform_fee_lamports: u64,
-}
-
-async fn get_platform_fee(
+/// The contract's minimum stake and platform fee, in US cents and lamports.
+async fn get_wager_prices(
     State(app_state): State<crate::signing::AppState>,
-) -> Result<Json<PlatformFeeResponse>, StatusCode> {
-    let platform_fee_lamports = app_state
-        .rate_cache
-        .gbp_to_lamports(PLATFORM_FEE_GBP)
+) -> Result<Json<crate::signing::wager_prices::WagerPrices>, StatusCode> {
+    crate::signing::wager_prices::current(&app_state.config.solana_rpc_url, &app_state.program_id)
         .await
-        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-    Ok(Json(PlatformFeeResponse {
-        platform_fee_lamports,
-    }))
+        .map(Json)
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)
 }
 
 pub fn rates_routes() -> Router<crate::signing::AppState> {
     Router::new()
         .route("/all", get(get_all_rates))
         .route("/sol-gbp", get(get_sol_gbp_rate))
-        .route("/platform-fee", get(get_platform_fee))
+        .route("/platform-fee", get(get_wager_prices))
 }
 
 #[cfg(test)]

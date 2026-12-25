@@ -26,6 +26,7 @@ pub mod storage;
 pub mod swiss;
 pub mod tournament_operations;
 pub mod wager_hold;
+pub mod wager_prices;
 
 use crate::signing::auth_ws::handle_auth_websocket;
 use axum::routing::get;

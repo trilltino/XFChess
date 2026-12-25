@@ -24,7 +24,8 @@ pub use instructions::{
     record_result_ix, record_swiss_result_ix, recover_stuck_delegation_ix, register_player_ix,
     remove_from_prizes_ix, request_force_undelegate_ix, required_shards, resolve_dispute_ix,
     schedule_time_check_ix, start_tournament_ix, undelegate_game_ix, update_fair_play_settings_ix,
-    verify_profile_ix, withdraw_treasury_ix, MatchInit, MoveInput, TournamentInit,
+    update_wager_prices_ix, verify_profile_ix, withdraw_treasury_ix, MatchInit, MoveInput,
+    TournamentInit,
 };
 pub use routing::{rpc_for, rpc_url_for, Instr as RoutedInstr, Layer as RpcLayer};
 pub use rpc::{

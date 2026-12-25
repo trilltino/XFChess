@@ -649,15 +649,8 @@ pub async fn create_session(
 
     let wallet = Pubkey::from_str(&req.wallet_pubkey)
         .map_err(|_| (StatusCode::BAD_REQUEST, "invalid wallet_pubkey".to_string()))?;
-    // Reject before persisting another pending key when rates are unavailable.
-    let platform_fee_lamports = state
-        .rate_cache
-        .gbp_to_lamports(crate::signing::routes::rates::PLATFORM_FEE_GBP)
-        .await
-        .ok_or((
-            StatusCode::SERVICE_UNAVAILABLE,
-            "SOL/GBP rate unavailable".to_string(),
-        ))?;
+    // For display and logs: the contract works out the fee it charges itself.
+    let platform_fee_lamports = current_platform_fee(&state).await;
     let session_pubkey = state.store.create(req.game_id, wallet).await.map_err(|e| {
         error!(
             "[VPS] Failed to create session for game {}: {}",
@@ -1936,12 +1929,11 @@ fn read_game_snapshot(
 
 const ELO_FEE_LAMPORTS: u64 = 5_000;
 
-fn estimate_country_fee(wager_lamports: u64) -> u64 {
-    const COUNTRY_FEE_BPS: u64 = 100; // 1%
-    wager_lamports
-        .saturating_mul(2)
-        .saturating_mul(COUNTRY_FEE_BPS)
-        / 10_000
+/// The platform fee a wagered game created now would pay, 0 when it cannot be read.
+async fn current_platform_fee(state: &AppState) -> u64 {
+    crate::signing::wager_prices::current(&state.config.solana_rpc_url, &state.program_id)
+        .await
+        .map_or(0, |prices| prices.platform_fee_lamports)
 }
 
 fn compute_winner_lamports(
@@ -1983,12 +1975,21 @@ pub async fn finalize_game(
                     "[VPS] finalize_game for game {} already completed (sig {sig}) — returning cached result",
                     req.game_id
                 );
-                let country_fee = estimate_country_fee(req.wager_lamports);
-                // The closed account cannot supply fees_advanced; cached results use estimated costs.
+                // The Game account is closed, so its exact fees are gone: estimate them
+                // from today's prices.
+                let (country_fee, operating_cost) = if req.wager_lamports > 0 {
+                    (
+                        current_platform_fee(&state).await,
+                        // `compute_winner_lamports` takes the settlement fee off itself.
+                        crate::signing::wager_prices::NETWORK_COST_LAMPORTS - 10_000,
+                    )
+                } else {
+                    (0, 0)
+                };
                 let winner_lamports = compute_winner_lamports(
                     req.wager_lamports,
                     country_fee,
-                    0,
+                    operating_cost,
                     req.winner.is_some(),
                 );
                 let elo_fee = if req.wager_lamports > 0 {
@@ -2000,7 +2001,7 @@ pub async fn finalize_game(
                     sig,
                     winner_lamports,
                     country_fee,
-                    operating_cost_lamports: 0,
+                    operating_cost_lamports: operating_cost,
                     elo_fee,
                 }));
             }

@@ -54,7 +54,7 @@ pub fn update_fair_play_settings_ix(
     min_lamports: u64,
 ) -> Instruction {
     let mut data = anchor_discriminator("update_config").to_vec();
-    // `UpdateConfigArgs`: fourteen settings left unchanged (None), then the three new ones.
+    // `UpdateConfigArgs`: fourteen settings left unchanged (None), then the three set here.
     data.extend_from_slice(&[0u8; 14]);
     data.push(1);
     data.extend_from_slice(review_authority.as_ref());
@@ -62,6 +62,33 @@ pub fn update_fair_play_settings_ix(
     data.extend_from_slice(&wait_secs.to_le_bytes());
     data.push(1);
     data.extend_from_slice(&min_lamports.to_le_bytes());
+    // The dollar prices, left unchanged (None).
+    data.extend_from_slice(&[0u8; 2]);
+    Instruction {
+        program_id: *program_id,
+        accounts: vec![
+            AccountMeta::new(config_pda(program_id), false),
+            AccountMeta::new_readonly(*authority, true),
+        ],
+        data,
+    }
+}
+
+/// Sets the dollar prices of a wagered game, in US cents. Every other setting is left as it
+/// is. Signed by the settings authority.
+pub fn update_wager_prices_ix(
+    program_id: &Pubkey,
+    authority: &Pubkey,
+    min_wager_usd_cents: u32,
+    platform_fee_usd_cents: u32,
+) -> Instruction {
+    let mut data = anchor_discriminator("update_config").to_vec();
+    // `UpdateConfigArgs`: seventeen settings left unchanged (None), then these two.
+    data.extend_from_slice(&[0u8; 17]);
+    data.push(1);
+    data.extend_from_slice(&min_wager_usd_cents.to_le_bytes());
+    data.push(1);
+    data.extend_from_slice(&platform_fee_usd_cents.to_le_bytes());
     Instruction {
         program_id: *program_id,
         accounts: vec![
