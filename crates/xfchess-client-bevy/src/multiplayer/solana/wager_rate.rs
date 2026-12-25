@@ -16,11 +16,15 @@ pub struct SolUsdRateSnapshot {
 enum SolUsdRateMessage {
     Success(SolUsdRateSnapshot),
     Error(String),
+    Prices(vps_client::WagerPrices),
 }
 
 #[derive(Resource)]
 pub struct SolUsdRate {
     pub current: Option<SolUsdRateSnapshot>,
+    /// The contract's minimum stake and fees in lamports, also on devnet.
+    pub prices: Option<vps_client::WagerPrices>,
+    prices_requested: Option<Instant>,
     pub last_refresh: Option<Instant>,
     pub refresh_interval: Duration,
     pub is_refreshing: bool,
@@ -34,6 +38,8 @@ impl Default for SolUsdRate {
         let (response_tx, response_rx) = unbounded();
         Self {
             current: None,
+            prices: None,
+            prices_requested: None,
             last_refresh: None,
             refresh_interval: Duration::from_secs(60),
             is_refreshing: false,
@@ -62,7 +68,10 @@ pub struct SolUsdRatePlugin;
 
 impl Plugin for SolUsdRatePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<SolUsdRate>();
+        app.init_resource::<SolUsdRate>().add_systems(
+            Update,
+            refresh_wager_prices.in_set(crate::core::schedule::SessionSet::Wallet),
+        );
         // Test SOL has no dollar value. Without a rate, every screen shows SOL.
         if crate::core::IS_DEVNET {
             return;
@@ -75,11 +84,39 @@ impl Plugin for SolUsdRatePlugin {
     }
 }
 
+/// Asks for the stake and fee prices once a minute while the wager lobby is open.
+fn refresh_wager_prices(
+    mut rate: ResMut<SolUsdRate>,
+    menu: Option<Res<State<crate::core::MenuState>>>,
+) {
+    if crate::core::IS_DEVNET {
+        // The dollar-rate system, which otherwise reads the replies, is off on devnet.
+        receive_replies(&mut rate);
+    }
+    let in_lobby = menu.is_some_and(|m| *m.get() == crate::core::MenuState::SolanaLobby);
+    let fresh = rate
+        .prices_requested
+        .is_some_and(|at| at.elapsed() < rate.refresh_interval);
+    if !in_lobby || fresh {
+        return;
+    }
+    rate.prices_requested = Some(Instant::now());
+    let response_tx = rate.response_tx.clone();
+    crate::core::net_task::spawn_detached("wager_prices", move || {
+        match vps_client::fetch_wager_prices() {
+            Ok(prices) => {
+                let _ = response_tx.send(SolUsdRateMessage::Prices(prices));
+            }
+            Err(err) => warn!("[WAGER_PRICES] {err}"),
+        }
+    });
+}
+
 fn kick_off_sol_usd_refresh(mut rate: ResMut<SolUsdRate>) {
     dispatch_refresh(&mut rate);
 }
 
-fn poll_sol_usd_refresh(mut rate: ResMut<SolUsdRate>) {
+fn receive_replies(rate: &mut SolUsdRate) {
     while let Ok(message) = rate.response_rx.try_recv() {
         match message {
             SolUsdRateMessage::Success(snapshot) => {
@@ -92,8 +129,13 @@ fn poll_sol_usd_refresh(mut rate: ResMut<SolUsdRate>) {
                 rate.last_error = Some(err);
                 rate.is_refreshing = false;
             }
+            SolUsdRateMessage::Prices(prices) => rate.prices = Some(prices),
         }
     }
+}
+
+fn poll_sol_usd_refresh(mut rate: ResMut<SolUsdRate>) {
+    receive_replies(&mut rate);
 
     let stale = rate
         .last_refresh

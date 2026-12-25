@@ -55,25 +55,37 @@ pub fn create_session(game_id: u64, wallet_pubkey: &str) -> Result<(String, u64)
     Ok((resp.session_pubkey, resp.platform_fee_lamports))
 }
 
-#[derive(Deserialize)]
-struct PlatformFeeResp {
-    platform_fee_lamports: u64,
+/// What a wagered game costs right now, as the contract will price it.
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct WagerPrices {
+    pub min_wager_lamports: u64,
+    pub platform_fee_lamports: u64,
+    pub network_cost_lamports: u64,
 }
 
-pub fn fetch_platform_fee_lamports() -> Result<u64, String> {
+impl WagerPrices {
+    /// What the winner receives from a pot of two stakes.
+    pub fn winner_receives(&self, stake_lamports: u64) -> u64 {
+        stake_lamports
+            .saturating_mul(2)
+            .saturating_sub(self.platform_fee_lamports)
+            .saturating_sub(self.network_cost_lamports)
+    }
+}
+
+pub fn fetch_wager_prices() -> Result<WagerPrices, String> {
     let response = client_fast()?
         .get(format!("{}/api/rates/platform-fee", vps_base()))
         .send()
-        .map_err(|e| format!("vps platform_fee: {e}"))?;
+        .map_err(|e| format!("vps wager_prices: {e}"))?;
     if !response.status().is_success() {
         let status = response.status();
         let body = response.text().unwrap_or_default();
-        return Err(format!("vps platform_fee: HTTP {status} — {body}"));
+        return Err(format!("vps wager_prices: HTTP {status} — {body}"));
     }
-    let resp = response
-        .json::<PlatformFeeResp>()
-        .map_err(|e| format!("vps platform_fee parse: {e}"))?;
-    Ok(resp.platform_fee_lamports)
+    response
+        .json::<WagerPrices>()
+        .map_err(|e| format!("vps wager_prices parse: {e}"))
 }
 
 pub fn activate_session(game_id: u64, signed_tx_bytes: &[u8]) -> Result<String, String> {

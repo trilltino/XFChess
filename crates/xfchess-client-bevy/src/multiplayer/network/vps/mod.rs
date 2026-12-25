@@ -46,8 +46,8 @@ pub use p2p::{
 };
 pub use rematch::{rematch_request, RematchRequest, RematchStatus};
 pub use session::{
-    abandon_session, activate_session, create_session, fetch_platform_fee_lamports, session_status,
-    track_global_session_game, verify_global_session, SessionStatus,
+    abandon_session, activate_session, create_session, fetch_wager_prices, session_status,
+    track_global_session_game, verify_global_session, SessionStatus, WagerPrices,
 };
 pub use social::{
     fetch_region, get_contacts, get_node_presence, get_online, get_pending_requests, poll_social,

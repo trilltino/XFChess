@@ -110,6 +110,7 @@ pub(in super::super) fn ui_solana_lobby(ui: &mut egui::Ui, ctx: &mut MainMenuUIC
             .as_ref()
             .and_then(|r| r.current.as_ref())
             .map(|s| s.usd_per_sol);
+        let wager_prices = ctx.sol_usd_wager_rate.as_ref().and_then(|r| r.prices);
 
         if !in_post_state {
             // Entered via "Find Wagered Game" ⇒ join/browse only; never let the
@@ -180,6 +181,7 @@ pub(in super::super) fn ui_solana_lobby(ui: &mut egui::Ui, ctx: &mut MainMenuUIC
                     &mut ctx.compliance,
                     node_id_b58.as_deref(),
                     usd_per_sol,
+                    wager_prices,
                     global_session_setup_in_progress,
                     global_session_unavailable_reason,
                     ctx.solana_session.as_deref(),

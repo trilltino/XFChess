@@ -9,6 +9,7 @@ pub(super) fn render_create_tab(
     // lobby.cached_node_id directly — this param is no longer needed here.
     _node_id: Option<&str>,
     usd_per_sol: Option<f64>,
+    prices: Option<crate::multiplayer::vps_client::WagerPrices>,
     global_session_setup_in_progress: bool,
     global_session_unavailable_reason: Option<&str>,
     imported_session: Option<&crate::solana::session::SessionState>,
@@ -47,6 +48,8 @@ pub(super) fn render_create_tab(
     // SOL is authoritative for the wager. Convert USD input when rates exist;
     // otherwise offer SOL input so price-feed failure does not block hosting.
     let live_rate = usd_per_sol.filter(|r| *r > 0.0);
+    // 0 until the server answers; the contract still refuses a stake that is too small.
+    let min_stake_sol = prices.map_or(0.0, |p| (p.min_wager_lamports as f64 / 1e9) as f32);
     const PRESET_WAGERS_USD: [f32; 3] = [2.0, 5.0, 10.0];
 
     if wallet_connected {
@@ -75,7 +78,12 @@ pub(super) fn render_create_tab(
                         )
                     });
                     if response.inner.clicked() {
-                        lobby.wager_sol = (preset as f64 / rate) as f32;
+                        // The contract's own price may differ slightly from this rate.
+                        lobby.wager_sol = ((preset as f64 / rate) as f32).max(if preset == 2.0 {
+                            min_stake_sol.min(max_wager)
+                        } else {
+                            0.0
+                        });
                         lobby.wager_amount_input = format!("{:.2}", preset);
                     }
                 }
@@ -207,6 +215,11 @@ pub(super) fn render_create_tab(
 
     Layout::small_space(ui);
 
+    let stake_too_small = lobby.wager_sol > 0.0 && lobby.wager_sol < min_stake_sol;
+    if let Some(prices) = prices {
+        render_wager_costs(ui, lobby, &prices, live_rate, stake_too_small);
+    }
+
     let is_free_casual = lobby.wager_sol == 0.0 && lobby.match_type == 0;
     let is_free_rated = lobby.wager_sol == 0.0 && lobby.match_type == 1;
     // Free games still require a wallet signature for on-chain creation.
@@ -221,7 +234,9 @@ pub(super) fn render_create_tab(
         && !global_session_pending
         && (is_free_casual
             || is_free_rated
-            || (lobby.wager_sol > 0.0 && (lobby.wager_sol as f64) <= balance - 0.002));
+            || (lobby.wager_sol > 0.0
+                && !stake_too_small
+                && (lobby.wager_sol as f64) <= balance - 0.002));
 
     if global_session_pending {
         ui.colored_label(
@@ -230,13 +245,12 @@ pub(super) fn render_create_tab(
         );
         Layout::small_space(ui);
     } else if wallet_connected && !has_global_session {
-        // Show the platform fee before opening the wallet signature prompt.
         ui.colored_label(
             egui::Color32::from_rgb(160, 160, 160),
             if let Some(reason) = global_session_unavailable_reason {
-                format!("Per-game signing this session ({reason}) — you'll also approve a small platform fee.")
+                format!("Per-game signing this session ({reason}) — you'll approve this game in your wallet.")
             } else {
-                "Per-game signing — you'll also approve a small platform fee for this game.".to_string()
+                "Per-game signing — you'll approve this game in your wallet.".to_string()
             },
         );
         Layout::small_space(ui);
@@ -276,6 +290,8 @@ pub(super) fn render_create_tab(
             "wallet not connected"
         } else if global_session_pending {
             "global session pending"
+        } else if stake_too_small {
+            "stake below minimum"
         } else if wallet_connected && balance < 0.003 {
             "insufficient balance"
         } else {
@@ -331,6 +347,56 @@ pub(super) fn render_create_tab(
             "Insufficient balance (need = 0.003 SOL)",
         );
     }
+}
+
+/// The minimum stake, the fees taken from the pot and what the winner gets.
+#[cfg(feature = "solana")]
+fn render_wager_costs(
+    ui: &mut egui::Ui,
+    lobby: &crate::multiplayer::solana::lobby::SolanaLobbyState,
+    prices: &crate::multiplayer::vps_client::WagerPrices,
+    usd_per_sol: Option<f64>,
+    stake_too_small: bool,
+) {
+    let money = |lamports: u64| {
+        let sol = lamports as f64 / 1e9;
+        match usd_per_sol {
+            Some(rate) => format!("${:.2} ({sol:.4} SOL)", sol * rate),
+            None => format!("{sol:.4} SOL"),
+        }
+    };
+    let grey = egui::Color32::from_rgb(160, 160, 160);
+    if lobby.wager_sol <= 0.0 {
+        ui.colored_label(
+            grey,
+            format!("Minimum wager: {} each", money(prices.min_wager_lamports)),
+        );
+    } else if stake_too_small {
+        ui.colored_label(
+            egui::Color32::from_rgb(230, 110, 90),
+            format!(
+                "Wager too small. The minimum is {} each.",
+                money(prices.min_wager_lamports)
+            ),
+        );
+    } else {
+        ui.colored_label(
+            grey,
+            format!(
+                "Taken from the pot: {} platform fee + about {} network costs.",
+                money(prices.platform_fee_lamports),
+                money(prices.network_cost_lamports)
+            ),
+        );
+        ui.colored_label(
+            egui::Color32::GOLD,
+            format!(
+                "Winner receives about {}",
+                money(prices.winner_receives(lobby.wager_lamports()))
+            ),
+        );
+    }
+    Layout::small_space(ui);
 }
 
 #[cfg(feature = "solana")]

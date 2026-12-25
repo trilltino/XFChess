@@ -172,14 +172,6 @@ pub(super) async fn async_create_game_via_global_session(
         VaultUse::Create,
     )?;
 
-    // Free matches never pay platform fees at settlement, so skip the rate fetch.
-    let platform_fee_lamports = if match_type != 0 {
-        crate::multiplayer::vps_client::fetch_platform_fee_lamports()
-            .map_err(|e| format!("fetch platform fee: {e}"))?
-    } else {
-        0
-    };
-
     let ix = build_global_create_game_ix(
         &program_id,
         &session_pda,
@@ -190,7 +182,7 @@ pub(super) async fn async_create_game_via_global_session(
         game_id,
         wager_lamports,
         match_type,
-        platform_fee_lamports,
+        0, // the contract sets the platform fee itself
         time_base as u64,
         time_inc as u16,
     );
