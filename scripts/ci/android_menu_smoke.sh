@@ -3,7 +3,9 @@
 # menu. Fails when a system is skipped or fails (the game logs those as [RECOVERED] and
 # carries on, which is how a blank menu once went unnoticed), when the app dies, or when
 # the menu does not appear in time, when Android destroys the game's activity (the game
-# cannot recover from that and would hang), or when the emulator itself stops.
+# cannot recover from that and would hang), when the game cannot reach the XFChess server
+# (Android checks certificates its own way, and once refused ours on every phone), or when
+# the emulator itself stops.
 #
 # Usage: android_menu_smoke.sh <apk> [seconds]
 set -euo pipefail
@@ -20,6 +22,27 @@ a() { timeout 60 adb "$@"; }
 about_the_game() {
   grep -E "$package|configuration_changed|lowmemorykiller|AndroidRuntime|F/libc|F/DEBUG|xfchess" "$log" \
     | grep -v "after GameActivity was destroyed" | tail -100
+}
+
+# The game asks the server for its client policy as it starts.
+check_server_contact() {
+  local wait_until=$((SECONDS + 60))
+  while (( SECONDS < wait_until )); do
+    if grep -q "\[UPDATE\] Reached the server" "$log"; then
+      echo "The game reached the server."
+      return 0
+    fi
+    grep -q "\[UPDATE\] Client policy check failed" "$log" && break
+    sleep 5
+  done
+  # An outage is not a fault in the app.
+  if ! curl -fsS -m 20 -o /dev/null https://xfchess.com/api/client/policy; then
+    echo "The server does not answer this machine either, so the contact check is skipped."
+    return 0
+  fi
+  echo "The server is up, but the game could not reach it:"
+  grep -iE "Client policy check failed|certificate|platformverifier|rustls" "$log" | head -20 || true
+  exit 1
 }
 
 a install -r "$apk"
@@ -58,6 +81,7 @@ while (( SECONDS < deadline )); do
       grep "\[RECOVERED\]" "$log" | head -20
       exit 1
     fi
+    check_server_contact
     exit 0
   fi
   # One failed lookup is not proof: a busy emulator sometimes does not answer.

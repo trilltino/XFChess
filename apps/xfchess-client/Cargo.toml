@@ -139,7 +139,7 @@ android_logger = "=0.15.1"
 log = "0.4"
 # Declare the verifier directly for Android init_with_env; initialize its
 # Context before constructing any HTTP client.
-rustls-platform-verifier = "=0.7.0"
+rustls-platform-verifier = "=0.7.1"
 
 # rfd has no Android dialog backend; use the platform-gated default save path.
 [target.'cfg(not(target_os = "android"))'.dependencies]

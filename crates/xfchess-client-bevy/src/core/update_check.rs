@@ -485,6 +485,8 @@ fn start_client_policy_check() {
     crate::core::net_task::spawn_detached("client-policy", move || {
         match xfchess_client_network::backend::fetch_client_policy() {
             Ok(min_versions) => {
+                // scripts/ci/android_menu_smoke.sh waits for this line.
+                info!("[UPDATE] Reached the server");
                 if let Some(minimum) = required_update(&min_versions, platform, CURRENT_VERSION) {
                     warn!("[UPDATE] Wagered play needs {minimum} or newer (running {CURRENT_VERSION})");
                     let _ = WAGERED_UPDATE_REQUIRED.set(minimum);

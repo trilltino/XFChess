@@ -165,6 +165,17 @@ tasks.named("preBuild") {
     }
 }
 
+// rustls-platform-verifier (the HTTP client's certificate check on Android) needs the Kotlin
+// component of the same version, or every HTTPS request fails. Cargo.lock names that version.
+// Solana's QUIC client also pulls in an older verifier we never use, so take the newest entry
+// (Cargo.lock lists versions in ascending order). Before 0.2.0 the component reports valid
+// Let's Encrypt certificates, ours included, as revoked.
+val rustlsVerifierVersion: String =
+    Regex("name = \"rustls-platform-verifier-android\"\\s+version = \"([^\"]+)\"")
+        .findAll(providers.fileContents(layout.projectDirectory.file("../../../Cargo.lock")).asText.get())
+        .lastOrNull()?.groupValues?.get(1)
+        ?: throw GradleException("rustls-platform-verifier-android is not in Cargo.lock")
+
 dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     // Keep the games-activity version compatible with android-activity native glue.
@@ -173,8 +184,8 @@ dependencies {
     implementation("com.solanamobile:web3-solana:0.2.5")
     implementation("com.solanamobile:rpc-core:0.2.7")
     implementation("io.github.funkatronics:multimult:0.2.3")
-    // Java half of rustls-platform-verifier; the repository is declared in settings.gradle.kts.
-    implementation("rustls:rustls-platform-verifier:0.1.1")
+    // Kotlin half of rustls-platform-verifier; the repository is declared in settings.gradle.kts.
+    implementation("org.rustls:rustls-platform-verifier:$rustlsVerifierVersion")
     // Privy embedded wallets ("Continue with Google").
     implementation("io.privy:privy-core:0.20.1")
 
