@@ -39,7 +39,7 @@ try {
         $env:SIGNING_SERVICE_URL = "https://$Domain"
         # npm.cmd, not npm: npm's npm.ps1 shim reads $MyInvocation.Statement, which
         # Windows PowerShell 5.1 lacks, and fails under ssh.ps1's StrictMode.
-        & npm.cmd ci
+        & npm.cmd ci --legacy-peer-deps
         if ($LASTEXITCODE -ne 0) { throw 'Frontend dependency install failed.' }
         & npm.cmd run build
         if ($LASTEXITCODE -ne 0) { throw 'Frontend build failed.' }
