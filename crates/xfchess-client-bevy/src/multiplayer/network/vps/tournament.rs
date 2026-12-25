@@ -358,64 +358,6 @@ fn parse_tournament_list_body(body: &str) -> Result<Vec<TournamentSummary>, Stri
         .collect())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::parse_tournament_list_body;
-
-    fn tournament_json() -> serde_json::Value {
-        serde_json::json!({
-            "tournament_id": 1789854523096u64,
-            "name": "2-player Single-elimination",
-            "entry_fee_lamports": 0,
-            "prize_pool": 0,
-            "max_players": 2,
-            "registered": 0,
-            "status": "Registration",
-            "is_private": false,
-            "is_tournament": true,
-            "source": "on_chain",
-            "usdc_mint": null,
-            "min_elo": 0,
-            "max_elo": 4294967295u32,
-            "format": "single_elimination",
-            "scheduled_at": null
-        })
-    }
-
-    #[test]
-    fn parses_bare_tournament_array() -> Result<(), Box<dyn std::error::Error>> {
-        let body = serde_json::to_string(&serde_json::json!([tournament_json()]))?;
-        let list = parse_tournament_list_body(&body)?;
-        assert_eq!(list.len(), 1);
-        assert_eq!(list[0].status, "Registration");
-
-        Ok(())
-    }
-
-    #[test]
-    fn parses_wrapped_tournament_array() -> Result<(), Box<dyn std::error::Error>> {
-        let body = serde_json::to_string(&serde_json::json!({
-            "value": [tournament_json()],
-            "Count": 1
-        }))?;
-        let list = parse_tournament_list_body(&body)?;
-        assert_eq!(list.len(), 1);
-        assert_eq!(list[0].tournament_id, 1789854523096);
-
-        Ok(())
-    }
-
-    #[test]
-    fn rejects_unexpected_tournament_shape() -> Result<(), Box<dyn std::error::Error>> {
-        let err = parse_tournament_list_body(r#"{"ok":true}"#)
-            .err()
-            .ok_or("expected an error")?;
-        assert!(err.contains("expected array or wrapped array"));
-
-        Ok(())
-    }
-}
-
 pub fn tournament_session_create_game(
     tournament_id: u64,
     game_id: u64,
@@ -609,4 +551,62 @@ pub fn confirm_join_with_retry(
         }
     }
     Err(format!("confirm_join gave up after retries: {last_err}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_tournament_list_body;
+
+    fn tournament_json() -> serde_json::Value {
+        serde_json::json!({
+            "tournament_id": 1789854523096u64,
+            "name": "2-player Single-elimination",
+            "entry_fee_lamports": 0,
+            "prize_pool": 0,
+            "max_players": 2,
+            "registered": 0,
+            "status": "Registration",
+            "is_private": false,
+            "is_tournament": true,
+            "source": "on_chain",
+            "usdc_mint": null,
+            "min_elo": 0,
+            "max_elo": 4294967295u32,
+            "format": "single_elimination",
+            "scheduled_at": null
+        })
+    }
+
+    #[test]
+    fn parses_bare_tournament_array() -> Result<(), Box<dyn std::error::Error>> {
+        let body = serde_json::to_string(&serde_json::json!([tournament_json()]))?;
+        let list = parse_tournament_list_body(&body)?;
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].status, "Registration");
+
+        Ok(())
+    }
+
+    #[test]
+    fn parses_wrapped_tournament_array() -> Result<(), Box<dyn std::error::Error>> {
+        let body = serde_json::to_string(&serde_json::json!({
+            "value": [tournament_json()],
+            "Count": 1
+        }))?;
+        let list = parse_tournament_list_body(&body)?;
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].tournament_id, 1789854523096);
+
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_unexpected_tournament_shape() -> Result<(), Box<dyn std::error::Error>> {
+        let err = parse_tournament_list_body(r#"{"ok":true}"#)
+            .err()
+            .ok_or("expected an error")?;
+        assert!(err.contains("expected array or wrapped array"));
+
+        Ok(())
+    }
 }
