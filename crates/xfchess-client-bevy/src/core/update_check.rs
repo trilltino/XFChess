@@ -475,6 +475,9 @@ pub fn required_update(
     is_newer(minimum, current).then(|| minimum.clone())
 }
 
+const POLICY_RETRIES: u32 = 3;
+const POLICY_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Tags backend requests with this build's version and platform, then asks the backend
 /// whether the build is still new enough for wagered play.
 fn start_client_policy_check() {
@@ -483,7 +486,17 @@ fn start_client_policy_check() {
     };
     xfchess_client_network::backend::set_client_identity(CURRENT_VERSION, platform.id());
     crate::core::net_task::spawn_detached("client-policy", move || {
-        match xfchess_client_network::backend::fetch_client_policy() {
+        let mut answer = xfchess_client_network::backend::fetch_client_policy();
+        // A phone may start with no signal yet, or be slow on its first secure connection.
+        for _ in 0..POLICY_RETRIES {
+            let Err(error) = &answer else {
+                break;
+            };
+            info!("[UPDATE] Client policy check will be retried: {error}");
+            std::thread::sleep(POLICY_RETRY_DELAY);
+            answer = xfchess_client_network::backend::fetch_client_policy();
+        }
+        match answer {
             Ok(min_versions) => {
                 // scripts/ci/android_menu_smoke.sh waits for this line.
                 info!("[UPDATE] Reached the server");

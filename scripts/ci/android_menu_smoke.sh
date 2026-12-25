@@ -24,9 +24,10 @@ about_the_game() {
     | grep -v "after GameActivity was destroyed" | tail -100
 }
 
-# The game asks the server for its client policy as it starts.
+# The game asks the server for its client policy as it starts, and tries four times: this
+# emulator can need longer than one request's time limit to load the certificate store.
 check_server_contact() {
-  local wait_until=$((SECONDS + 60))
+  local wait_until=$((SECONDS + 120))
   while (( SECONDS < wait_until )); do
     if grep -q "\[UPDATE\] Reached the server" "$log"; then
       echo "The game reached the server."
@@ -41,7 +42,7 @@ check_server_contact() {
     return 0
   fi
   echo "The server is up, but the game could not reach it:"
-  grep -iE "Client policy check failed|certificate|platformverifier|rustls" "$log" | head -20 || true
+  grep -E "\[UPDATE\]|platform_verifier|platformverifier|CertPathValidator" "$log" | tail -20 || true
   exit 1
 }
 

@@ -268,7 +268,8 @@ pub fn fetch_client_policy() -> Result<std::collections::BTreeMap<String, String
     let resp = client_fast()?
         .get(format!("{}/api/client/policy", vps_base()))
         .send()
-        .map_err(|e| format!("client policy: {e}"))?;
+        // The plain message leaves out why: a timeout, a refused certificate, no network.
+        .map_err(|e| format!("client policy: {e:?}"))?;
     if !resp.status().is_success() {
         return Err(format!("client policy: HTTP {}", resp.status()));
     }
