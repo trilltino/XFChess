@@ -25,7 +25,7 @@ Cells require reviewed assertion evidence. Candidate counts are source reference
 | `close_tournament` | gap | gap | gap | gap | gap | 3 |
 | `complete_swiss_tournament` | gap | gap | gap | gap | gap | 7 |
 | `crank_time_check` | gap | gap | gap | gap | gap | 0 |
-| `create_game` | gap | gap | gap | gap | gap | 13 |
+| `create_game` | gap | gap | gap | gap | gap | 12 |
 | `create_session` | gap | gap | gap | gap | gap | 0 |
 | `create_tournament_game` | gap | gap | gap | gap | gap | 2 |
 | `delegate_game` | gap | gap | gap | gap | gap | 1 |
@@ -36,7 +36,7 @@ Cells require reviewed assertion evidence. Candidate counts are source reference
 | `force_undelegate_after_timeout` | gap | gap | gap | gap | gap | 2 |
 | `fund_sol_prize` | gap | gap | gap | gap | gap | 3 |
 | `fund_usdc_prize` | `programs/xfchess-game/tests/tournament_usdc_sponsor_tests.rs::only_the_authority_or_its_named_sponsor_funds_the_usdc_prize` | `programs/xfchess-game/tests/tournament_usdc_sponsor_tests.rs::only_the_authority_or_its_named_sponsor_funds_the_usdc_prize` | gap | gap | gap | 0 |
-| `global_create_game` | gap | gap | gap | gap | gap | 7 |
+| `global_create_game` | gap | gap | gap | gap | gap | 6 |
 | `global_join_game` | gap | gap | gap | gap | gap | 3 |
 | `global_record_move` | gap | gap | gap | gap | gap | 0 |
 | `hold_game` | `programs/xfchess-game/tests/fair_play_tests.rs::a_held_wager_is_not_paid_until_decided`<br>`programs/xfchess-game/tests/fair_play_tests.rs::a_decided_hold_pays_the_decision_and_never_the_review_key` | `programs/xfchess-game/tests/fair_play_tests.rs::a_hold_needs_the_review_key_and_the_wait` | gap | `programs/xfchess-game/tests/fair_play_tests.rs::a_hold_needs_the_review_key_and_the_wait` | gap | 0 |
