@@ -51,6 +51,8 @@ pub struct GameUIParams<'w, 's> {
     #[cfg(feature = "solana")]
     pub solana_integration: Option<Res<'w, SolanaIntegrationState>>,
     #[cfg(feature = "solana")]
+    pub causal_chain: Option<Res<'w, crate::multiplayer::types::CausalChainState>>,
+    #[cfg(feature = "solana")]
     pub profile_view: Option<ResMut<'w, ProfileViewState>>,
     #[cfg(feature = "solana")]
     pub global_session_active:

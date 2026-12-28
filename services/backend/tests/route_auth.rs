@@ -67,6 +67,7 @@ fn table() -> Vec<(String, String, Class)> {
         ("GET", "/api/rates/all", Public),
         ("GET", "/api/rates/platform-fee", Public),
         ("GET", "/api/rates/sol-gbp", Public),
+        ("GET", "/api/skr/{wallet}", Public),
         ("GET", "/api/tournaments", Public),
         ("GET", "/tournaments", Public),
         ("GET", "/api/tournaments/my", Public),

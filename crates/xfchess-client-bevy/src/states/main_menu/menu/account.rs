@@ -287,11 +287,7 @@ pub(super) fn render_profile_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
         }
 
         if let Some(ref pk) = cx.wallet_bridge.known_pubkey.clone() {
-            let short = format!(
-                "{}...{}",
-                &pk[..6.min(pk.len())],
-                &pk[pk.len().saturating_sub(4)..]
-            );
+            let short = crate::multiplayer::network::vps::wallet_label(pk);
             ui.horizontal(|ui| {
                 ui.label(
                     egui::RichText::new("Wallet")

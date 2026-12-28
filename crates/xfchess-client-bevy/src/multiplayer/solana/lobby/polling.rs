@@ -238,7 +238,8 @@ pub(super) fn poll_lobby_tasks(
     // Poll opponent-joined receiver.
     if let Some(ref mut rx) = lobby.opponent_poll_rx {
         match rx.try_recv() {
-            Ok(Ok(())) => {
+            Ok(Ok(opponent)) => {
+                lobby.joined_opponent = Some(opponent);
                 let game_id = match lobby.status {
                     LobbyStatus::WaitingForOpponent { game_id } => game_id,
                     _ => 0,
@@ -285,7 +286,8 @@ pub(super) fn poll_lobby_tasks(
     // Poll lookup receiver.
     if let Some(ref mut rx) = lobby.lookup_rx {
         match rx.try_recv() {
-            Ok(Ok((wager_lamports, game_id))) => {
+            Ok(Ok((wager_lamports, game_id, host))) => {
+                lobby.fetched_host = Some(host);
                 let wager_sol = wager_lamports as f64 / 1_000_000_000.0;
                 lobby.status = LobbyStatus::Fetched { wager_sol, game_id };
                 lobby.lookup_rx = None;

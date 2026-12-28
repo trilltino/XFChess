@@ -411,6 +411,10 @@ pub(super) fn render_join_tab(
             crate::ui::money::sol(lobby.cached_balance.into())
         );
         ui.label(egui::RichText::new(balance_line).size(12.0));
+        if let Some(host) = lobby.fetched_host {
+            let host = crate::multiplayer::network::vps::wallet_label(&host.to_string());
+            ui.label(egui::RichText::new(format!("Host: {host}")).size(12.0));
+        }
 
         let sufficient = lobby.cached_balance >= wager_sol + 0.002;
         let has_global_session = lobby.cached_global_session_keypair_bytes.is_some();

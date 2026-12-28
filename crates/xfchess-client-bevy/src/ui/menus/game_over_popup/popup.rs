@@ -88,6 +88,20 @@ pub fn game_over_popup_system(
                     );
                 }
 
+                if let Some(wallet) = payout_info
+                    .as_ref()
+                    .and_then(|info| info.opponent_wallet.as_deref())
+                {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "Opponent: {}",
+                            crate::multiplayer::network::vps::wallet_label(wallet)
+                        ))
+                        .size(crate::ui::responsive::small(11.0))
+                        .color(text_secondary),
+                    );
+                }
+
                 if let Some(info) = payout_info.as_ref() {
                     if !info.is_rated {
                         ui.add_space(6.0);

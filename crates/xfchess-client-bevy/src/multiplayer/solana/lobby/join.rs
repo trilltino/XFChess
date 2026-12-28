@@ -3,7 +3,7 @@ use super::*;
 pub fn spawn_lookup_game(
     rpc_url: String,
     game_id: u64,
-    tx: oneshot::Sender<Result<(u64, u64), String>>,
+    tx: oneshot::Sender<Result<(u64, u64, Pubkey), String>>,
 ) {
     let program_id: solana_sdk::pubkey::Pubkey = SOLANA_PROGRAM_ID.parse().unwrap_or_default();
 
@@ -27,7 +27,7 @@ pub fn spawn_poll_game_start(game_id: u64, tx: oneshot::Sender<Result<(), String
 pub fn spawn_poll_opponent_joined(
     rpc_url: String,
     game_id: u64,
-    tx: oneshot::Sender<Result<(), String>>,
+    tx: oneshot::Sender<Result<Pubkey, String>>,
 ) {
     let program_id: solana_sdk::pubkey::Pubkey = SOLANA_PROGRAM_ID.parse().unwrap_or_default();
 
@@ -68,7 +68,7 @@ pub(super) fn poll_opponent_joined(
     rpc_url: String,
     program_id: solana_sdk::pubkey::Pubkey,
     game_id: u64,
-) -> Result<(), String> {
+) -> Result<Pubkey, String> {
     use std::time::{Duration, Instant};
     const POLL_INTERVAL: Duration = Duration::from_secs(3);
     const TIMEOUT: Duration = Duration::from_secs(300);
@@ -95,7 +95,7 @@ pub(super) fn poll_opponent_joined(
                 let black_bytes = &data[BLACK_OFFSET..BLACK_OFFSET + 32];
                 let default_bytes = [0u8; 32];
                 if black_bytes != default_bytes {
-                    return Ok(());
+                    return Pubkey::try_from(black_bytes).map_err(|e| format!("black: {e}"));
                 }
             }
             Ok(_) => {}
@@ -141,7 +141,7 @@ pub(super) async fn async_lookup_game(
     rpc_url: String,
     program_id: solana_sdk::pubkey::Pubkey,
     game_id: u64,
-) -> Result<(u64, u64), String> {
+) -> Result<(u64, u64, Pubkey), String> {
     let game_pda = solana_sdk::pubkey::Pubkey::find_program_address(
         &[GAME_SEED, &game_id.to_le_bytes()],
         &program_id,
@@ -190,7 +190,9 @@ pub(super) async fn async_lookup_game(
             .try_into()
             .map_err(|_| "slice error")?,
     );
-    Ok((wager_lamports, game_id))
+    // white, the host: after the discriminator and game_id.
+    let host = Pubkey::try_from(&data[16..48]).map_err(|e| format!("host: {e}"))?;
+    Ok((wager_lamports, game_id, host))
 }
 
 pub(super) async fn async_join_game(

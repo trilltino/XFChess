@@ -82,6 +82,19 @@ pub struct CausalChainState {
 }
 
 impl CausalChainState {
+    /// The other player's wallet in `game_id`, from the chain-verified pair.
+    pub fn opponent_wallet(
+        &self,
+        game_id: u64,
+        local: crate::rendering::pieces::PieceColor,
+    ) -> Option<&str> {
+        let (white, black) = self.verified_wallets.get(&game_id)?;
+        Some(match local {
+            crate::rendering::pieces::PieceColor::White => black,
+            crate::rendering::pieces::PieceColor::Black => white,
+        })
+    }
+
     /// `(last_seq, head)` for `agent_key`, falling back to the game's resume
     /// seed when this agent has no lane yet.
     pub fn lane(&self, agent_key: &(u64, Vec<u8>)) -> (u64, String) {
