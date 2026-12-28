@@ -41,7 +41,7 @@ pub(in super::super) fn ui_solana_lobby(ui: &mut egui::Ui, ctx: &mut MainMenuUIC
             ui.separator();
             ui.horizontal(|ui| {
                 ui.colored_label(
-                    egui::Color32::from_rgb(255, 220, 50),
+                    egui::Color32::from_rgb(200, 200, 210),
                     format!("Game {rejoin_id} is still in progress. Its clock keeps running."),
                 );
                 if let Some(resume) = ctx.resume.as_mut() {
@@ -73,7 +73,7 @@ pub(in super::super) fn ui_solana_lobby(ui: &mut egui::Ui, ctx: &mut MainMenuUIC
         }
         if lobby.rejoin_lookup_error.is_some() {
             ui.colored_label(
-                egui::Color32::from_rgb(255, 200, 100),
+                egui::Color32::from_rgb(200, 200, 210),
                 "Could not check for an existing game. Try again when connected.",
             );
         }
@@ -87,7 +87,7 @@ pub(in super::super) fn ui_solana_lobby(ui: &mut egui::Ui, ctx: &mut MainMenuUIC
             let balance_text = format!("Wallet balance: {balance:.4} devnet SOL");
             ui.label(egui::RichText::new(balance_text).color(egui::Color32::GOLD));
         } else {
-            ui.colored_label(egui::Color32::YELLOW, "Wallet not connected");
+            ui.colored_label(egui::Color32::from_rgb(200, 200, 210), "Wallet not connected");
             if ui.button("Connect Wallet").clicked() {
                 wallet_signer::open_wallet_connect();
             }
@@ -269,7 +269,7 @@ pub(in super::super) fn ui_solana_lobby(ui: &mut egui::Ui, ctx: &mut MainMenuUIC
                 ui.spinner();
                 ui.label(
                     egui::RichText::new("Submitting transaction...")
-                        .color(egui::Color32::from_rgb(200, 200, 50)),
+                        .color(egui::Color32::from_rgb(200, 200, 210)),
                 );
             }
 
@@ -296,7 +296,7 @@ pub(in super::super) fn ui_solana_lobby(ui: &mut egui::Ui, ctx: &mut MainMenuUIC
                 ui.spinner();
                 ui.label(
                     egui::RichText::new("Waiting for opponent to join...")
-                        .color(egui::Color32::from_rgb(255, 200, 80)),
+                        .color(egui::Color32::from_rgb(200, 200, 210)),
                 );
                 Layout::small_space(ui);
 
@@ -328,8 +328,8 @@ pub(in super::super) fn ui_solana_lobby(ui: &mut egui::Ui, ctx: &mut MainMenuUIC
 
                 if let Some(ref warning) = lobby.announce_warning {
                     ui.label(
-                        egui::RichText::new(format!("⚠ {}", warning))
-                            .color(egui::Color32::from_rgb(230, 180, 60))
+                        egui::RichText::new(warning)
+                            .color(egui::Color32::from_rgb(200, 200, 210))
                             .size(crate::ui::responsive::small(11.0)),
                     );
                 }
@@ -459,7 +459,7 @@ pub(in super::super) fn ui_solana_lobby(ui: &mut egui::Ui, ctx: &mut MainMenuUIC
                 ui.spinner();
                 ui.label(
                     egui::RichText::new("Joined! Waiting for the host to start the match...")
-                        .color(egui::Color32::from_rgb(200, 200, 50)),
+                        .color(egui::Color32::from_rgb(200, 200, 210)),
                 );
                 Layout::small_space(ui);
                 ui.label(
@@ -476,7 +476,7 @@ pub(in super::super) fn ui_solana_lobby(ui: &mut egui::Ui, ctx: &mut MainMenuUIC
             LobbyStatus::Cancelling { .. } => {
                 ui.spinner();
                 ui.label("Cancelling game and removing it from the lobby...");
-                ui.colored_label(egui::Color32::GOLD, "Please wait for the refund result.");
+                ui.colored_label(egui::Color32::from_rgb(200, 200, 210), "Please wait for the refund result.");
             }
 
             LobbyStatus::Cancelled {
@@ -652,7 +652,7 @@ pub(super) fn render_stake_recovery(
                 });
             if !scan.complete {
                 ui.colored_label(
-                    egui::Color32::from_rgb(255, 200, 100),
+                    egui::Color32::from_rgb(200, 200, 210),
                     "Chain check incomplete. Some games may be missing.",
                 );
             }
@@ -773,7 +773,7 @@ pub(super) fn render_session_health_hint(
             | crate::solana::session::SessionHealth::Invalid
             | crate::solana::session::SessionHealth::LoadFailed => {
                 ui.colored_label(
-                    egui::Color32::from_rgb(255, 200, 50),
+                    egui::Color32::from_rgb(200, 200, 210),
                     session
                         .recovery_message
                         .as_deref()
@@ -794,7 +794,7 @@ pub(super) fn render_session_health_hint(
 
     if !wallet_connected {
         ui.colored_label(
-            egui::Color32::from_rgb(160, 130, 80),
+            egui::Color32::from_rgb(200, 200, 210),
             "Connect wallet to create or join on-chain games.",
         );
     } else if has_global_session {
@@ -804,7 +804,7 @@ pub(super) fn render_session_health_hint(
         );
     } else if global_session_setup_in_progress {
         ui.colored_label(
-            egui::Color32::from_rgb(200, 180, 120),
+            egui::Color32::from_rgb(200, 200, 210),
             "Verifying quick-sign session support...",
         );
     } else if let Some(reason) = global_session_unavailable_reason {

@@ -125,38 +125,7 @@ pub(super) fn render_create_tab(
                     lobby.wager_sol = value.max(0.0).min(max_wager);
                 }
             }
-            ui.label(
-                egui::RichText::new(if crate::core::IS_DEVNET {
-                    "Test SOL has no cash value."
-                } else {
-                    "(USD rate loading — showing SOL for now)"
-                })
-                .size(crate::ui::responsive::small(10.0))
-                .color(egui::Color32::from_rgb(160, 130, 80))
-                .italics(),
-            );
         }
-    } else {
-        ui.label(
-            egui::RichText::new("(Connect wallet to add a wager)")
-                .size(crate::ui::responsive::small(11.0))
-                .color(egui::Color32::from_rgb(160, 130, 80))
-                .italics(),
-        );
-    }
-
-    // The program moves ratings only for stakes of at least MIN_RATED_WAGER_LAMPORTS.
-    let min_rated = xfchess_game::constants::MIN_RATED_WAGER_LAMPORTS;
-    if lobby.wager_lamports() < min_rated {
-        ui.label(
-            egui::RichText::new(format!(
-                "Unrated below {:.3} SOL: the result is recorded, ratings do not change.",
-                min_rated as f64 / 1_000_000_000.0
-            ))
-            .size(crate::ui::responsive::small(11.0))
-            .color(egui::Color32::from_rgb(160, 130, 80))
-            .italics(),
-        );
     }
 
     Layout::small_space(ui);
@@ -240,7 +209,7 @@ pub(super) fn render_create_tab(
 
     if global_session_pending {
         ui.colored_label(
-            egui::Color32::from_rgb(200, 180, 120),
+            egui::Color32::from_rgb(200, 200, 210),
             "⏳ Setting up one-time session signing…",
         );
         Layout::small_space(ui);
@@ -488,7 +457,7 @@ pub(super) fn render_join_tab(
         }
         if global_session_pending {
             ui.colored_label(
-                egui::Color32::from_rgb(200, 180, 120),
+                egui::Color32::from_rgb(200, 200, 210),
                 "⏳ Setting up one-time session signing…",
             );
         } else if !has_global_session {
