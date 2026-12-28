@@ -20,6 +20,7 @@ pub mod p2p_relay;
 pub mod player_reports;
 pub mod privy;
 pub mod routes;
+pub mod siws;
 pub mod social;
 pub mod solana;
 pub mod storage;

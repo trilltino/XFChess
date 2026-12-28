@@ -201,6 +201,8 @@ Runtime Axum inventory, including mounted aliases and explicit methods. `ANY` de
 | POST | `/api/auth/register` | gap | gap |
 | POST | `/api/auth/register-email` | gap | gap |
 | POST | `/api/auth/siws-challenge` | gap | gap |
+| POST | `/api/auth/siws-signin` | `services/backend/tests/e2e_api.rs::siws_sign_in_registers_once_and_refuses_a_replay` | `services/backend/tests/e2e_api.rs::siws_sign_in_refuses_unissued_nonces_and_bad_messages` |
+| POST | `/api/auth/siws-signin-challenge` | `services/backend/tests/e2e_api.rs::siws_sign_in_registers_once_and_refuses_a_replay` | `services/backend/tests/e2e_api.rs::siws_sign_in_refuses_unissued_nonces_and_bad_messages` |
 | POST | `/api/auth/siws-verify` | gap | gap |
 | POST | `/api/auth/sync-profile` | gap | gap |
 | POST | `/api/client-events` | gap | gap |

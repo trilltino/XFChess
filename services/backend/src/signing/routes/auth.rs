@@ -209,6 +209,8 @@ pub fn auth_routes() -> Router<AppState> {
         .route("/delete", post(delete_account))
         .route("/siws-challenge", post(siws_challenge))
         .route("/siws-verify", post(siws_verify))
+        .route("/siws-signin-challenge", post(siws_signin_challenge))
+        .route("/siws-signin", post(siws_signin))
         .route("/privy-login", post(privy_login))
 }
 
@@ -1430,6 +1432,133 @@ async fn siws_verify(
         token,
         username,
         wallet: req.wallet,
+    }))
+}
+
+// Sign In With Solana: the wallet signs while it connects, so the nonce is issued before the
+// wallet is known. The message rules are in `signing::siws`.
+
+/// Unused sign-in nonces the server keeps at once; they also expire after five minutes.
+const SIGN_IN_NONCE_CAP: usize = 10_000;
+
+fn sign_in_nonce_key(nonce: &str) -> String {
+    format!("signin:{nonce}")
+}
+
+#[derive(Serialize)]
+struct SiwsSignInChallengeResp {
+    nonce: String,
+    issued_at: String,
+}
+
+async fn siws_signin_challenge(
+    State(state): State<AppState>,
+) -> Result<Json<SiwsSignInChallengeResp>, (StatusCode, String)> {
+    let now = chrono::Utc::now();
+    let now_secs = u64::try_from(now.timestamp()).unwrap_or(0);
+    let nonce = uuid::Uuid::new_v4().simple().to_string();
+
+    let mut nonces = state.siws_nonces.lock().await;
+    if nonces.len() >= SIGN_IN_NONCE_CAP {
+        nonces.retain(|_, (_, expires_at)| *expires_at > now_secs);
+        if nonces.len() >= SIGN_IN_NONCE_CAP {
+            return Err((
+                StatusCode::TOO_MANY_REQUESTS,
+                "Too many sign-ins right now. Please try again shortly.".to_string(),
+            ));
+        }
+    }
+    nonces.insert(
+        sign_in_nonce_key(&nonce),
+        (String::new(), now_secs + AUTH_SIG_MAX_AGE_SECS),
+    );
+
+    Ok(Json(SiwsSignInChallengeResp {
+        nonce,
+        issued_at: now.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+    }))
+}
+
+#[derive(Deserialize)]
+struct SiwsSignInReq {
+    wallet: String,
+    /// The signed SIWS message, base64.
+    message: String,
+    /// The wallet's signature over it, base58.
+    signature: String,
+}
+
+/// Log in, or register on first use, with a signed SIWS message.
+async fn siws_signin(
+    State(state): State<AppState>,
+    Json(req): Json<SiwsSignInReq>,
+) -> Result<Json<AuthResp>, (StatusCode, String)> {
+    use base64::Engine as _;
+    let bad = |what: &str| (StatusCode::BAD_REQUEST, what.to_string());
+    let wallet = Pubkey::from_str(&req.wallet).map_err(|_| bad("Invalid wallet address"))?;
+    let signature =
+        Signature::from_str(&req.signature).map_err(|_| bad("Invalid signature format"))?;
+    let message = base64::engine::general_purpose::STANDARD
+        .decode(&req.message)
+        .map_err(|_| bad("Invalid message encoding"))?;
+
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let nonce = crate::signing::siws::verify_sign_in(
+        &message,
+        &signature,
+        &wallet,
+        now,
+        AUTH_SIG_MAX_AGE_SECS,
+        AUTH_SIG_FUTURE_SKEW_SECS,
+    )
+    .map_err(|error| (StatusCode::UNAUTHORIZED, error.to_string()))?;
+
+    // Used up only by a message that passed every check, and only once.
+    let expires_at = state
+        .siws_nonces
+        .lock()
+        .await
+        .remove(&sign_in_nonce_key(nonce))
+        .map(|(_, expires_at)| expires_at)
+        .ok_or((
+            StatusCode::UNAUTHORIZED,
+            "Unknown or already-used nonce".to_string(),
+        ))?;
+    if now > expires_at {
+        return Err((StatusCode::UNAUTHORIZED, "Nonce expired".to_string()));
+    }
+
+    // The canonical base58 form, as every account is keyed.
+    let wallet = wallet.to_string();
+    let username = match state.store.find_user_by_wallet(&wallet).await {
+        Some(user) => user.1,
+        None => {
+            let username: String = wallet.chars().take(8).collect();
+            if state.store.username_taken(&username).await {
+                return Err((StatusCode::CONFLICT, "Username already taken".to_string()));
+            }
+            state
+                .store
+                .create_wallet_user(&wallet, &username, None)
+                .await
+                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            username
+        }
+    };
+
+    let token = state
+        .jwt
+        .issue(&wallet)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    info!("[SIWS] signed in {}", wallet);
+    Ok(Json(AuthResp {
+        token,
+        username,
+        wallet,
     }))
 }
 

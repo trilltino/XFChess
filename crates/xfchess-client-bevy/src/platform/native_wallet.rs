@@ -25,6 +25,10 @@ pub enum WalletOp {
     /// Whether this build can offer the provider at all (Privy needs an app id). Replies
     /// with one byte, 1 or 0.
     Available = 6,
+    /// Connect and Sign In With Solana in one approval (MWA). The payload is JSON
+    /// `{"nonce", "issuedAt"}`; replies with JSON `{"pubkey", "message", "signature"}`,
+    /// the signed message in base64 and the key and signature in base58.
+    SignIn = 7,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -163,6 +167,7 @@ mod tests {
             (WalletOp::SignAndSend, 4),
             (WalletOp::Disconnect, 5),
             (WalletOp::Available, 6),
+            (WalletOp::SignIn, 7),
         ];
         for (op, code) in ops {
             assert_eq!(op as i32, code);

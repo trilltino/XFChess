@@ -941,6 +941,77 @@ async fn offchain_username_does_not_imply_onchain_profile() -> anyhow::Result<()
     Ok(())
 }
 
+/// The request the Android game sends after the wallet signs `nonce` into a SIWS message.
+async fn siws_sign_in_body(kp: &Keypair, nonce: &str, issued_at: &str) -> anyhow::Result<Value> {
+    use base64::Engine as _;
+    let wallet = kp.pubkey().to_string();
+    let message = format!(
+        "xfchess.com wants you to sign in with your Solana account:\n{wallet}\n\n\
+         Sign in to XFChess.\n\nURI: https://xfchess.com\nVersion: 1\nNonce: {nonce}\n\
+         Issued At: {issued_at}"
+    );
+    Ok(json!({
+        "wallet": wallet,
+        "signature": kp.sign_message(message.as_bytes()).to_string(),
+        "message": base64::engine::general_purpose::STANDARD.encode(message),
+    }))
+}
+
+async fn siws_challenge(app: &TestApp) -> anyhow::Result<(String, String)> {
+    let (status, body) = app
+        .post_json("/api/auth/siws-signin-challenge", &json!({}))
+        .await?;
+    assert_eq!(status, StatusCode::OK, "challenge: {body}");
+    Ok((
+        body["nonce"].as_str().context("nonce")?.to_string(),
+        body["issued_at"].as_str().context("issued_at")?.to_string(),
+    ))
+}
+
+#[tokio::test]
+async fn siws_sign_in_registers_once_and_refuses_a_replay() -> anyhow::Result<()> {
+    let app = spawn_app().await?;
+    let kp = Keypair::new();
+
+    let (nonce, issued_at) = siws_challenge(&app).await?;
+    let request = siws_sign_in_body(&kp, &nonce, &issued_at).await?;
+    let (status, first) = app.post_json("/api/auth/siws-signin", &request).await?;
+    assert_eq!(status, StatusCode::OK, "sign in: {first}");
+    assert_eq!(first["wallet"], kp.pubkey().to_string());
+
+    let (status, body) = app.post_json("/api/auth/siws-signin", &request).await?;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "replay: {body}");
+
+    // The next sign-in logs into the same account.
+    let (nonce, issued_at) = siws_challenge(&app).await?;
+    let request = siws_sign_in_body(&kp, &nonce, &issued_at).await?;
+    let (status, second) = app.post_json("/api/auth/siws-signin", &request).await?;
+    assert_eq!(status, StatusCode::OK, "sign in again: {second}");
+    assert_eq!(second["username"], first["username"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn siws_sign_in_refuses_unissued_nonces_and_bad_messages() -> anyhow::Result<()> {
+    let app = spawn_app().await?;
+    let kp = Keypair::new();
+    let (nonce, issued_at) = siws_challenge(&app).await?;
+
+    let unissued = siws_sign_in_body(&kp, "0000000000000000", &issued_at).await?;
+    let (status, body) = app.post_json("/api/auth/siws-signin", &unissued).await?;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "unissued nonce: {body}");
+
+    // Someone else's signature neither signs in nor uses up the nonce.
+    let mut forged = siws_sign_in_body(&kp, &nonce, &issued_at).await?;
+    let good = forged.clone();
+    forged["signature"] = json!(Keypair::new().sign_message(b"other").to_string());
+    let (status, body) = app.post_json("/api/auth/siws-signin", &forged).await?;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "forged: {body}");
+    let (status, body) = app.post_json("/api/auth/siws-signin", &good).await?;
+    assert_eq!(status, StatusCode::OK, "still usable: {body}");
+    Ok(())
+}
+
 async fn siws_token(app: &TestApp, kp: &Keypair) -> anyhow::Result<String> {
     let wallet = kp.pubkey().to_string();
     let (status, body) = app
