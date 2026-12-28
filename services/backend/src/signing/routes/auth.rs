@@ -195,6 +195,7 @@ pub fn auth_routes() -> Router<AppState> {
         .route("/login-email", post(login_email))
         .route("/link-wallet", post(link_wallet))
         .route("/me", get(me))
+        .route("/seeker-badge", get(seeker_badge))
         .route("/add-email", post(add_email))
         .route("/sync-profile", post(sync_profile))
         .route("/init-profile-tx", post(init_profile_tx))
@@ -681,6 +682,22 @@ async fn me(
         login_methods,
         is_embedded_wallet,
     }))
+}
+
+/// The cosmetic Seeker owner badge for the signed-in wallet. Takes no wallet argument:
+/// only the one proven at sign-in is checked.
+async fn seeker_badge(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let wallet = authed_wallet(&state, &headers).await?;
+    let seeker = crate::signing::seeker_badge::has_badge(
+        &state.store.pool(),
+        state.config.solana_mainnet_rpc_url.as_deref(),
+        &wallet,
+    )
+    .await;
+    Ok(Json(serde_json::json!({ "seeker": seeker })))
 }
 
 #[derive(Deserialize)]

@@ -15,6 +15,7 @@ use std::sync::Arc;
 mod identity;
 mod native_onboarding;
 mod resources;
+mod seeker_badge;
 mod ui_root;
 mod wallet_bridge;
 pub use identity::*;
@@ -62,6 +63,7 @@ impl Plugin for MainMenuPlugin {
             .init_resource::<tournament_replay::PgnReplayFetch>()
             .init_resource::<WalletBridgePoller>()
             .init_resource::<FontsLoaded>()
+            .add_systems(Update, seeker_badge::sync_seeker_badge)
             .add_systems(
                 OnEnter(GameState::MainMenu),
                 (

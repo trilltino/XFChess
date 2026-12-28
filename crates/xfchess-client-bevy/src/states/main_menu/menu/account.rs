@@ -223,6 +223,9 @@ pub(super) fn render_profile_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
                 .strong()
                 .family(egui::FontFamily::Proportional),
         );
+        if cx.player_identity.seeker_owner {
+            crate::ui::game::game_ui::seeker_badge(ui);
+        }
         ui.add_space(4.0);
 
         let elo = cx.player_identity.display_elo();

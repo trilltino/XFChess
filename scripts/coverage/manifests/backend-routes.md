@@ -200,6 +200,7 @@ Runtime Axum inventory, including mounted aliases and explicit methods. `ANY` de
 | POST | `/api/auth/privy-login` | gap | gap |
 | POST | `/api/auth/register` | gap | gap |
 | POST | `/api/auth/register-email` | gap | gap |
+| GET | `/api/auth/seeker-badge` | `services/backend/src/signing/seeker_badge.rs::the_badge_route_needs_a_sign_in` | `services/backend/src/signing/seeker_badge.rs::the_badge_route_needs_a_sign_in` |
 | POST | `/api/auth/siws-challenge` | gap | gap |
 | POST | `/api/auth/siws-verify` | gap | gap |
 | POST | `/api/auth/sync-profile` | gap | gap |
