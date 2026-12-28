@@ -2185,7 +2185,6 @@ async fn skr_name_lookup_answers_for_a_wallet_without_a_name() -> anyhow::Result
         .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(json!({
             "jsonrpc": "2.0", "id": 1, "result": {"value": null}
         })))
-        .expect(1)
         .mount(&rpc)
         .await;
     let mut app = spawn_app().await?;
@@ -2197,6 +2196,8 @@ async fn skr_name_lookup_answers_for_a_wallet_without_a_name() -> anyhow::Result
     let (status, body) = app.get(&format!("/api/skr/{wallet}")).await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, json!({ "name": null }));
+    let asked = rpc.received_requests().await.map_or(0, |seen| seen.len());
+    assert_eq!(asked, 1, "only the main domain account is read");
     Ok(())
 }
 

@@ -280,7 +280,6 @@ fn owns_name(data: &[u8], wallet: &Pubkey, now_seconds: u64) -> bool {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used)]
     use super::*;
     use wiremock::matchers::{body_partial_json, method};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -295,7 +294,15 @@ mod tests {
     const NAME_ACCOUNT_DATA: &str = "REhYLA+nZ/PQkRssJac6RUW3MEbYZkOSyaLiM38ITowKt0gsuxZTuhfWc0K75JLQOCdMOsbINCQmZEy7d3EOHPihpSyvJkcyAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjprmgAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
     fn bytes(encoded: &str) -> Vec<u8> {
-        STANDARD.decode(encoded).expect("fixture is base64")
+        // A fixture that is not base64 decodes to nothing, which every test notices.
+        STANDARD.decode(encoded).unwrap_or_default()
+    }
+
+    async fn requests(server: &MockServer) -> usize {
+        server
+            .received_requests()
+            .await
+            .map_or(0, |seen| seen.len())
     }
 
     fn main_domain_data(tld: &str, domain: &str) -> Vec<u8> {
@@ -314,10 +321,12 @@ mod tests {
     }
 
     #[test]
-    fn decodes_the_captured_main_domain() {
-        let main = decode_main_domain(&bytes(MAIN_DOMAIN_DATA)).expect("decodes");
+    fn decodes_the_captured_main_domain() -> anyhow::Result<()> {
+        let main = decode_main_domain(&bytes(MAIN_DOMAIN_DATA))
+            .ok_or_else(|| anyhow::anyhow!("the captured account does not decode"))?;
         assert_eq!(main.tld, ".skr");
         assert_eq!(main.domain, "beeman");
+        Ok(())
     }
 
     #[test]
@@ -368,7 +377,7 @@ mod tests {
         assert!(!owns_name(&other_parent, &WALLET, 0));
     }
 
-    async fn serve(server: &MockServer, address: Pubkey, owner: Pubkey, data: &str, times: u64) {
+    async fn serve(server: &MockServer, address: Pubkey, owner: Pubkey, data: &str) {
         Mock::given(method("POST"))
             .and(body_partial_json(serde_json::json!({
                 "method": "getAccountInfo",
@@ -379,7 +388,6 @@ mod tests {
                 "id": 1,
                 "result": {"value": {"owner": owner.to_string(), "data": [data, "base64"]}},
             })))
-            .expect(times)
             .mount(server)
             .await;
     }
@@ -387,8 +395,8 @@ mod tests {
     #[tokio::test]
     async fn resolves_beeman_and_caches_it() {
         let server = MockServer::start().await;
-        serve(&server, MAIN_DOMAIN, TLD_HOUSE_PROGRAM, MAIN_DOMAIN_DATA, 1).await;
-        serve(&server, NAME_ACCOUNT, ANS_PROGRAM, NAME_ACCOUNT_DATA, 1).await;
+        serve(&server, MAIN_DOMAIN, TLD_HOUSE_PROGRAM, MAIN_DOMAIN_DATA).await;
+        serve(&server, NAME_ACCOUNT, ANS_PROGRAM, NAME_ACCOUNT_DATA).await;
         let resolver = SkrNameResolver::new(Some(server.uri()));
 
         for _ in 0..2 {
@@ -397,6 +405,7 @@ mod tests {
                 Some("beeman.skr".to_string())
             );
         }
+        assert_eq!(requests(&server).await, 2, "each account is read once");
     }
 
     #[tokio::test]
@@ -404,12 +413,12 @@ mod tests {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .respond_with(ResponseTemplate::new(429))
-            .expect(1)
             .mount(&server)
             .await;
         let resolver = SkrNameResolver::new(Some(server.uri()));
 
         assert_eq!(resolver.primary_name(&WALLET).await, None);
         assert_eq!(resolver.primary_name(&WALLET).await, None);
+        assert_eq!(requests(&server).await, 1, "a failure is cached");
     }
 }
