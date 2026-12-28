@@ -51,6 +51,13 @@ pub(super) fn render_updates_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
                 .size(crate::ui::responsive::small(11.0))
                 .color(egui::Color32::from_rgb(220, 235, 255)),
             );
+            if cx.update_check.store_managed {
+                ui.label(
+                    egui::RichText::new("Update it from the Solana dApp Store.")
+                        .size(crate::ui::responsive::small(11.0))
+                        .color(egui::Color32::from_rgb(190, 200, 220)),
+                );
+            }
             if let Some(date) = release.published_date() {
                 ui.label(
                     egui::RichText::new(format!("Published {date}"))
@@ -138,6 +145,11 @@ pub(super) fn render_updates_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
             *cx.menu_panel = MenuPanel::Main;
         }
     });
+
+    // A store install is updated by its store, so it is not offered downloads here.
+    if cx.update_check.store_managed {
+        return;
+    }
 
     ui.add_space(10.0);
     section_sized(ui, "Downloads", 12.0);

@@ -325,8 +325,6 @@ pub(super) fn render_extras_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext)
     }
     ui.add_space(SP);
 
-    // Android updates through the dApp Store, not these desktop installers.
-    #[cfg(not(target_os = "android"))]
     render_update_entry(ui, cx, W);
     ui.add_space(SP);
 
@@ -441,7 +439,6 @@ pub(super) fn render_fair_play_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIConte
     }
 }
 
-#[cfg(not(target_os = "android"))]
 fn render_update_entry(ui: &mut egui::Ui, cx: &mut MainMenuUIContext, width: f32) {
     let update_label = match &cx.update_check.status {
         UpdateStatus::Available(release) => format!("Update Available: {}", release.version),
@@ -451,15 +448,13 @@ fn render_update_entry(ui: &mut egui::Ui, cx: &mut MainMenuUIContext, width: f32
         UpdateStatus::Idle => "Check for Updates".to_string(),
     };
     let update_tip = match &cx.update_check.status {
-        UpdateStatus::Available(_) => {
-            "Download the latest XFChess release for your operating system."
-        }
+        UpdateStatus::Available(_) => "A newer XFChess release is out. See how to get it.",
         UpdateStatus::Checking => "XFChess is asking GitHub for the latest release.",
         UpdateStatus::UpToDate => {
-            "You are on the latest published release. Open release downloads anyway."
+            "You are on the latest published release. Open this to see the version you have."
         }
         UpdateStatus::Failed(_) => "Retry the release check or open the download links.",
-        UpdateStatus::Idle => "Check GitHub releases and show platform downloads.",
+        UpdateStatus::Idle => "Check whether this is the latest XFChess release.",
     };
     if item_expandable_tip(ui, &update_label, update_tip, width) {
         if !cx.update_check.is_checking() {
