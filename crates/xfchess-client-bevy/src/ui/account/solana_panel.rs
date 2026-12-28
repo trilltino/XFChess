@@ -47,7 +47,7 @@ pub fn render_solana_panel(
             ui.label(egui::RichText::new("WALLET").strong());
             if let Some(pubkey) = &wallet.pubkey {
                 let pk_str = pubkey.to_string();
-                let short_pk = format!("{}...{}", &pk_str[..6], &pk_str[pk_str.len() - 4..]);
+                let short_pk = crate::multiplayer::network::vps::wallet_label(&pk_str);
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new(&short_pk).color(UiColors::TEXT_SECONDARY));
                     if ui
@@ -169,7 +169,9 @@ pub fn render_solana_panel(
                     ui.label(
                         egui::RichText::new(format!(
                             "Imported wallet: {}",
-                            imported.short_wallet()
+                            crate::multiplayer::network::vps::wallet_label(
+                                &imported.wallet_pubkey.to_string()
+                            )
                         ))
                         .size(crate::ui::responsive::small(10.0))
                         .color(UiColors::TEXT_SECONDARY)

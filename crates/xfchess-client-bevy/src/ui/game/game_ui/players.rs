@@ -24,6 +24,17 @@ pub(super) fn resolve_opponent_display_name(
         .to_string()
 }
 
+/// An opponent without a name of their own is shown by wallet.
+#[cfg(feature = "solana")]
+fn name_or_wallet(name: String, wallet: Option<&str>) -> String {
+    match wallet {
+        Some(wallet) if name.trim().is_empty() || name == "Anonymous" => {
+            crate::multiplayer::network::vps::wallet_label(wallet)
+        }
+        _ => name,
+    }
+}
+
 /// The players' names in a watched game, or the colours when the link named nobody.
 fn spectated_names(
     details: Option<&crate::multiplayer::spectator::SpectatorMatchDetails>,
@@ -116,6 +127,14 @@ pub(crate) fn resolve_player_names(
                         .as_ref()
                         .and_then(|c| c.opponent_display_name.as_deref()),
                     comp.opponent_username.as_str(),
+                );
+                let opponent_name = name_or_wallet(
+                    opponent_name,
+                    params
+                        .causal_chain
+                        .as_ref()
+                        .zip(params.solana_sync.as_ref().and_then(|sync| sync.game_id))
+                        .and_then(|(causal, game_id)| causal.opponent_wallet(game_id, local_color)),
                 );
                 let is_white_local = local_color == PieceColor::White;
                 if is_white_local {
@@ -302,6 +321,15 @@ mod tests {
             spectated_names(None),
             ("White".to_string(), "Black".to_string())
         );
+    }
+
+    #[test]
+    fn only_a_nameless_opponent_is_shown_by_wallet() {
+        // Too short to look up, so no request is made.
+        assert_eq!(name_or_wallet(String::new(), Some("abc")), "abc");
+        assert_eq!(name_or_wallet("Anonymous".into(), Some("abc")), "abc");
+        assert_eq!(name_or_wallet("Ada".into(), Some("abc")), "Ada");
+        assert_eq!(name_or_wallet(String::new(), None), "");
     }
 
     #[test]

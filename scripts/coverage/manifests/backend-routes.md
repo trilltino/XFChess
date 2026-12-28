@@ -69,6 +69,7 @@ Runtime Axum inventory, including mounted aliases and explicit methods. `ANY` de
 | GET | `/api/rates/all` | gap | gap |
 | GET | `/api/rates/platform-fee` | gap | gap |
 | GET | `/api/rates/sol-gbp` | gap | gap |
+| GET | `/api/skr/{wallet}` | `services/backend/tests/e2e_api.rs::skr_name_lookup_answers_for_a_wallet_without_a_name` | `services/backend/tests/e2e_api.rs::skr_name_lookup_rejects_a_bad_wallet` |
 | GET | `/api/runtime-info` | gap | gap |
 | GET | `/api/tournament/{id}` | gap | gap |
 | GET | `/api/tournament/{id}/bracket` | gap | gap |

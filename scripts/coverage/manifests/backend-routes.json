@@ -473,6 +473,17 @@
   },
   {
     "method": "GET",
+    "path": "/api/skr/{wallet}",
+    "success": [
+      "services/backend/tests/e2e_api.rs::skr_name_lookup_answers_for_a_wallet_without_a_name"
+    ],
+    "failure": [
+      "services/backend/tests/e2e_api.rs::skr_name_lookup_rejects_a_bad_wallet"
+    ],
+    "legacy_gap": false
+  },
+  {
+    "method": "GET",
     "path": "/api/runtime-info",
     "success": [],
     "failure": [],

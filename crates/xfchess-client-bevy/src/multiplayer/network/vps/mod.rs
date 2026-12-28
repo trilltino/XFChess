@@ -12,6 +12,7 @@ pub mod p2p;
 pub mod profile_social;
 pub mod rematch;
 pub mod session;
+mod skr;
 pub mod social;
 pub mod tournament;
 
@@ -49,6 +50,7 @@ pub use session::{
     abandon_session, activate_session, create_session, fetch_wager_prices, session_status,
     track_global_session_game, verify_global_session, SessionStatus, WagerPrices,
 };
+pub use skr::wallet_label;
 pub use social::{
     fetch_region, get_contacts, get_node_presence, get_online, get_pending_requests, poll_social,
     push_lobby_invite, remove_contact, respond_friend_request, send_friend_request,

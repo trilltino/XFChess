@@ -2105,3 +2105,34 @@ async fn the_server_stops_promptly_with_a_game_stream_open() -> anyhow::Result<(
     assert!(rest.is_none(), "the stream ends cleanly, not with an error");
     Ok(())
 }
+
+#[tokio::test]
+async fn skr_name_lookup_answers_for_a_wallet_without_a_name() -> anyhow::Result<()> {
+    // A mainnet RPC where no account exists.
+    let rpc = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::method("POST"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(json!({
+            "jsonrpc": "2.0", "id": 1, "result": {"value": null}
+        })))
+        .expect(1)
+        .mount(&rpc)
+        .await;
+    let mut app = spawn_app().await?;
+    app.state.skr_names = std::sync::Arc::new(backend::signing::skr_names::SkrNameResolver::new(
+        Some(rpc.uri()),
+    ));
+
+    let wallet = Keypair::new().pubkey();
+    let (status, body) = app.get(&format!("/api/skr/{wallet}")).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({ "name": null }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn skr_name_lookup_rejects_a_bad_wallet() -> anyhow::Result<()> {
+    let app = spawn_app().await?;
+    let (status, _) = app.get("/api/skr/not-a-wallet").await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    Ok(())
+}

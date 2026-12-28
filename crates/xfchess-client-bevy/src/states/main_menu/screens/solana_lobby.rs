@@ -379,6 +379,11 @@ pub(in super::super) fn ui_solana_lobby(ui: &mut egui::Ui, ctx: &mut MainMenuUIC
                         .color(egui::Color32::from_rgb(100, 255, 100))
                         .strong(),
                 );
+                if let Some(opponent) = lobby.joined_opponent {
+                    let opponent =
+                        crate::multiplayer::network::vps::wallet_label(&opponent.to_string());
+                    ui.label(egui::RichText::new(format!("Opponent: {opponent}")).size(12.0));
+                }
                 Layout::small_space(ui);
                 ui.label(
                     egui::RichText::new("Click 'Host Game' to start the match.")

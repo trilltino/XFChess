@@ -20,6 +20,7 @@ pub mod p2p_relay;
 pub mod player_reports;
 pub mod privy;
 pub mod routes;
+pub mod skr_names;
 pub mod social;
 pub mod solana;
 pub mod storage;
@@ -79,6 +80,8 @@ pub struct AppState {
     pub elimination_service: EliminationService,
     pub usdc_mint_pubkey: Pubkey,
     pub rate_cache: crate::signing::routes::rates::RateCache,
+    /// Display names for wallets, read from mainnet.
+    pub skr_names: Arc<skr_names::SkrNameResolver>,
     pub tournament_trigger: Option<tokio::sync::mpsc::Sender<TournamentTrigger>>,
     pub orchestrator_tx: Option<tokio::sync::mpsc::Sender<OrchestratorEvent>>,
     pub braid_hub: Arc<ResourceHub>,
@@ -230,6 +233,9 @@ impl AppState {
             rate_cache.spawn_background_refresh();
         }
         let metrics = Arc::new(crate::telemetry::metrics::Metrics::new());
+        let skr_names = Arc::new(skr_names::SkrNameResolver::new(
+            config.solana_mainnet_rpc_url.clone(),
+        ));
 
         let solana_rpc_url = config.solana_rpc_url.clone();
         let solana_rpc = Arc::new(solana::rpc::make_rpc(&solana_rpc_url)?);
@@ -265,6 +271,7 @@ impl AppState {
             elimination_service,
             usdc_mint_pubkey,
             rate_cache,
+            skr_names,
             tournament_trigger: None,
             orchestrator_tx: None,
             braid_hub,
@@ -380,6 +387,7 @@ pub fn build_router(state: AppState) -> Router<AppState> {
             ),
         )
         .nest("/api/rates", crate::signing::routes::rates::rates_routes())
+        .nest("/api/skr", crate::signing::routes::skr::skr_routes())
         // Public RPC proxy for the distributed client — see routes::rpc_proxy docs.
         .nest(
             "/api",

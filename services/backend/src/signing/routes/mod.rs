@@ -21,6 +21,7 @@ pub mod offline_tournament;
 pub mod puzzle;
 pub mod rates;
 pub mod rpc_proxy;
+pub mod skr;
 pub mod spectate;
 pub mod tournament;
 pub mod wallet;
