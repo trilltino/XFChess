@@ -1400,6 +1400,16 @@
     "legacy_gap": true
   },
   {
+    "method": "GET",
+    "path": "/api/auth/seeker-badge",
+    "success": [
+      "services/backend/src/signing/seeker_badge.rs::the_badge_route_needs_a_sign_in"
+    ],
+    "failure": [
+      "services/backend/src/signing/seeker_badge.rs::the_badge_route_needs_a_sign_in"
+    ]
+  },
+  {
     "method": "POST",
     "path": "/api/auth/siws-challenge",
     "success": [],

@@ -153,6 +153,7 @@ pub(crate) fn render_compact_user_row(
     name: &str,
     _elo: &str,
     online: Option<bool>,
+    seeker: bool,
 ) {
     let display_name = if name.is_empty() { "Player" } else { name };
     ui.horizontal(|ui| {
@@ -198,7 +199,26 @@ pub(crate) fn render_compact_user_row(
                 .color(UiColors::TEXT_PRIMARY)
                 .strong(),
         );
+        if seeker {
+            seeker_badge(ui);
+        }
     });
+}
+
+/// Small "Seeker" tag for a verified Seeker Genesis Token owner. Cosmetic only.
+pub(crate) fn seeker_badge(ui: &mut egui::Ui) {
+    egui::Frame::NONE
+        .fill(egui::Color32::from_rgb(30, 90, 100))
+        .corner_radius(8.0)
+        .inner_margin(egui::Margin::symmetric(6, 1))
+        .show(ui, |ui| {
+            ui.label(
+                egui::RichText::new("Seeker")
+                    .size(crate::ui::responsive::small(10.0))
+                    .color(egui::Color32::WHITE)
+                    .strong(),
+            );
+        });
 }
 
 pub fn identicon_color(name: &str) -> egui::Color32 {

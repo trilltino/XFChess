@@ -36,6 +36,8 @@ pub struct PlayerBarData {
     pub is_dark_captures: bool,
     pub capture_delta: i32,
     pub online: Option<bool>,
+    /// Show the cosmetic Seeker owner tag.
+    pub seeker: bool,
 }
 
 impl PlayerBarData {
@@ -52,6 +54,7 @@ impl PlayerBarData {
             is_dark_captures: false,
             capture_delta: 0,
             online: None,
+            seeker: false,
         }
     }
 }
@@ -203,6 +206,7 @@ pub fn build_player_bar_data(
         is_dark_captures: top_is_dark,
         capture_delta: top_delta,
         online: opponent_online,
+        seeker: false,
     };
     let bottom = PlayerBarData {
         name: bot_name,
@@ -216,6 +220,12 @@ pub fn build_player_bar_data(
         is_dark_captures: bot_is_dark,
         capture_delta: bot_delta,
         online: None,
+        // The bottom bar is the signed-in player, except in watched and shared-screen games.
+        seeker: (is_online || *params.game_mode == crate::core::GameMode::SinglePlayer)
+            && params
+                .player_identity
+                .as_ref()
+                .is_some_and(|identity| identity.seeker_owner),
     };
     (top, bottom)
 }
@@ -231,6 +241,7 @@ pub fn render_player_bar(ui: &mut egui::Ui, data: &PlayerBarData) {
                         &data.name,
                         &data.elo,
                         data.online,
+                        data.seeker,
                     );
                     ui.label(
                         egui::RichText::new(&data.status_line)
@@ -308,7 +319,7 @@ pub fn render_compact_player(ui: &mut egui::Ui, data: &PlayerBarData) {
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     // A long name is cut off at the clock.
                     ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
-                    render_compact_user_row(ui, &data.name, &data.elo, data.online);
+                    render_compact_user_row(ui, &data.name, &data.elo, data.online, data.seeker);
                 });
             });
             // The row is always there, so a capture does not move the buttons below.

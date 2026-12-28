@@ -311,6 +311,10 @@ impl SessionStore {
         .bind(wallet)
         .execute(&self.pool)
         .await?;
+        sqlx::query("DELETE FROM seeker_badges WHERE wallet = ?")
+            .bind(wallet)
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 
