@@ -280,6 +280,7 @@ fn owns_name(data: &[u8], wallet: &Pubkey, now_seconds: u64) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::expect_used)]
     use super::*;
     use wiremock::matchers::{body_partial_json, method};
     use wiremock::{Mock, MockServer, ResponseTemplate};

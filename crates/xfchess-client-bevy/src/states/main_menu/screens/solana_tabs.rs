@@ -167,7 +167,7 @@ pub(super) fn render_create_tab(
 
     let stake_too_small = lobby.wager_sol > 0.0 && lobby.wager_sol < min_stake_sol;
     if let Some(prices) = prices {
-        render_wager_costs(ui, lobby, &prices, live_rate, stake_too_small);
+        render_wager_costs(ui, lobby, &prices, stake_too_small);
     }
 
     let is_free_casual = lobby.wager_sol == 0.0 && lobby.match_type == 0;
@@ -308,7 +308,6 @@ fn render_wager_costs(
     ui: &mut egui::Ui,
     lobby: &crate::multiplayer::solana::lobby::SolanaLobbyState,
     prices: &crate::multiplayer::vps_client::WagerPrices,
-    usd_per_sol: Option<f64>,
     stake_too_small: bool,
 ) {
     let money = crate::ui::money::lamports;
@@ -352,7 +351,6 @@ pub(super) fn render_join_tab(
     lobby: &mut crate::multiplayer::solana::lobby::SolanaLobbyState,
     node_id: Option<&str>,
     secret_key_bytes: Option<[u8; 32]>,
-    usd_per_sol: Option<f64>,
     global_session_setup_in_progress: bool,
     global_session_unavailable_reason: Option<&str>,
     imported_session: Option<&crate::solana::session::SessionState>,
@@ -403,12 +401,12 @@ pub(super) fn render_join_tab(
         let wager_line = format!(
             "Game #{} requires a {} wager",
             game_id,
-            crate::ui::money::sol(wager_sol.into())
+            crate::ui::money::sol(wager_sol)
         );
         ui.label(egui::RichText::new(wager_line).color(egui::Color32::GOLD));
         let balance_line = format!(
             "Your balance: {}",
-            crate::ui::money::sol(lobby.cached_balance.into())
+            crate::ui::money::sol(lobby.cached_balance)
         );
         ui.label(egui::RichText::new(balance_line).size(12.0));
         if let Some(host) = lobby.fetched_host {
@@ -541,7 +539,6 @@ pub(super) fn render_solana_browse_tab(
     ui: &mut egui::Ui,
     lobby: &mut crate::multiplayer::solana::lobby::SolanaLobbyState,
     mut vps_state: Option<&mut crate::multiplayer::network::p2p_vps::P2PVpsState>,
-    usd_per_sol: Option<f64>,
 ) {
     use crate::multiplayer::solana::lobby::{spawn_join_game, LobbyStatus};
 

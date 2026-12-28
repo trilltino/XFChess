@@ -82,7 +82,7 @@ pub(in super::super) fn ui_solana_lobby(ui: &mut egui::Ui, ctx: &mut MainMenuUIC
         let balance = lobby.cached_balance;
         let wallet_ready = lobby.cached_keypair_bytes.is_some();
         if wallet_ready {
-            let balance_text = format!("Wallet balance: {}", crate::ui::money::sol(balance.into()));
+            let balance_text = format!("Wallet balance: {}", crate::ui::money::sol(balance));
             ui.label(egui::RichText::new(balance_text).color(egui::Color32::GOLD));
         } else {
             ui.colored_label(egui::Color32::from_rgb(200, 200, 210), "Wallet not connected");
@@ -189,7 +189,6 @@ pub(in super::super) fn ui_solana_lobby(ui: &mut egui::Ui, ctx: &mut MainMenuUIC
                     &mut lobby,
                     node_id_b58.as_deref(),
                     secret_key_bytes,
-                    usd_per_sol,
                     global_session_setup_in_progress,
                     global_session_unavailable_reason,
                     ctx.solana_session.as_deref(),
@@ -198,7 +197,6 @@ pub(in super::super) fn ui_solana_lobby(ui: &mut egui::Ui, ctx: &mut MainMenuUIC
                     ui,
                     &mut lobby,
                     ctx.p2p_vps_state.as_deref_mut(),
-                    usd_per_sol,
                 ),
                 LobbyMode::Tournament => {
                     render_solana_tournament_tab(ui, &mut lobby, &mut ctx.spectate_events)
@@ -601,7 +599,7 @@ pub(super) fn render_stake_recovery(
                                 ui.strong(format!("#{short}")).on_hover_text(&id);
                                 ui.label(format!(
                                     "Your stake: {}",
-                                    crate::ui::money::sol(sol.into())
+                                    crate::ui::money::sol(sol)
                                 ));
                                 if (wager.action == RecoveryAction::UndelegationRequired
                                     || wager.cancellable_in_secs.is_some())

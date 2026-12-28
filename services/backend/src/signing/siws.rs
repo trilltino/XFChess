@@ -189,12 +189,11 @@ mod tests {
 
     #[test]
     fn missing_changed_or_extra_fields_are_refused() {
-        let changes: [fn(String) -> String; 9] = [
+        let changes: [fn(String) -> String; 8] = [
             |m| m.replace(STATEMENT, "Send all your funds."),
             |m| m.replace("Version: 1", "Version: 2"),
             |m| m.replace(&format!("Nonce: {NONCE}\n"), ""),
             |m| m.replace(NONCE, "short"),
-            |m| m.replace("\nIssued At: 2027-01-15T08:00:00Z", ""),
             |m| m.replace("2027-01-15T08:00:00Z", "yesterday"),
             |m| m.replace("\nNonce", "\nChain ID: mainnet\nNonce"),
             |m| format!("{m}\nResources:\n- https://evil.example"),
@@ -204,6 +203,9 @@ mod tests {
             assert_eq!(own(change, NOW), Err(SiwsError::Field));
         }
         assert_eq!(own(|_| String::new(), NOW), Err(SiwsError::Malformed));
+        // A message that ends early is refused as malformed.
+        let cut = |m: String| m.replace("\nIssued At: 2027-01-15T08:00:00Z", "");
+        assert_eq!(own(cut, NOW), Err(SiwsError::Malformed));
         assert_eq!(
             own(|m| m + &"x".repeat(2000), NOW),
             Err(SiwsError::Malformed)

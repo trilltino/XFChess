@@ -48,3 +48,52 @@ impl Plugin for GameOverPopupPlugin {
         );
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_report_can_be_sent_again_and_a_sent_one_cannot() {
+        let mut report = ReportStatus::Failed(7);
+        report.update(7);
+        assert!(report.button().2);
+        let mut report = ReportStatus::Sent(7);
+        report.update(7);
+        assert_eq!(report.button().0, "Reported");
+        assert!(!report.button().2);
+        // The next game starts fresh.
+        report.update(8);
+        assert!(report.button().2);
+    }
+
+    #[cfg(feature = "solana")]
+    #[test]
+    fn the_popup_knows_this_players_side_and_game() {
+        use crate::multiplayer::network::p2p::P2PConnectionState;
+        let mut app = App::new();
+        app.insert_resource(GameOverState::WhiteWon)
+            .insert_resource(crate::core::GameMode::OnlineMultiplayer)
+            .insert_resource(crate::multiplayer::solana::addon::SolanaGameSync {
+                game_id: Some(42),
+                wager_amount: 1_000_000,
+                ..Default::default()
+            })
+            .insert_resource(P2PConnectionState {
+                player_color: Some(PieceColor::White),
+                ..Default::default()
+            })
+            .init_resource::<GameOverPayoutInfo>()
+            .add_systems(Update, fetch_game_payout_info);
+        app.update();
+        let info = app.world().resource::<GameOverPayoutInfo>();
+        assert_eq!(info.game_id, 42);
+        assert_eq!(info.player_color, Some(PieceColor::White));
+    }
+
+    #[test]
+    fn fetch_game_payout_info_estimate_is_unconfirmed() {
+        let info = GameOverPayoutInfo::default();
+        assert!(!info.fee_breakdown_confirmed);
+    }
+}

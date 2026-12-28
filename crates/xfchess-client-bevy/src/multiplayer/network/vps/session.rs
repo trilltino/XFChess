@@ -58,6 +58,9 @@ pub fn create_session(game_id: u64, wallet_pubkey: &str) -> Result<(String, u64)
 /// What a wagered game costs right now, as the contract will price it.
 #[derive(Debug, Clone, Copy, Deserialize)]
 pub struct WagerPrices {
+    /// The minimum stake in US cents; with `min_wager_lamports`, the price of SOL.
+    #[serde(default)]
+    pub min_wager_usd_cents: u32,
     pub min_wager_lamports: u64,
     pub platform_fee_lamports: u64,
     pub network_cost_lamports: u64,

@@ -28,10 +28,7 @@ pub fn wager_ui_system(wager_state: Res<WagerState>, mut contexts: EguiContexts)
                 // Wager amount
                 ui.horizontal(|ui| {
                     ui.label("Your Wager:");
-                    let text = wager_state
-                        .wager_amount
-                        .map(usd_or_sol)
-                        .unwrap_or_else(|| wager_state.wager_display());
+                    let text = wager_state.wager_display();
                     ui.label(
                         egui::RichText::new(text)
                             .color(egui::Color32::GOLD)
@@ -42,10 +39,7 @@ pub fn wager_ui_system(wager_state: Res<WagerState>, mut contexts: EguiContexts)
                 // Total pot
                 ui.horizontal(|ui| {
                     ui.label("Total Pot:");
-                    let text = wager_state
-                        .total_pot
-                        .map(usd_or_sol)
-                        .unwrap_or_else(|| wager_state.pot_display());
+                    let text = wager_state.pot_display();
                     ui.label(
                         egui::RichText::new(text)
                             .color(egui::Color32::GREEN)
