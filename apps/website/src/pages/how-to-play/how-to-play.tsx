@@ -43,13 +43,13 @@ const SECTIONS: Section[] = [
         ],
     },
     {
-        title: 'Play for test SOL',
+        title: 'Play for stakes',
         body: [
             'Choose Play Online, then Solana Multiplayer, and connect a wallet: Phantom, Solflare, or Continue with Google.',
             'The first time, you set up a profile: a chess handle, your country, your date of birth and an email address. You must be 18 or over. Your wallet approves one transaction to create the profile.',
-            'Create a game with your stake and time control, or join one from the open games. When your opponent has joined, the host clicks Host Game to start. Your wallet asks you to approve each step that moves SOL.',
+            'Create a game with your stake and time control, or join one from the open games. When your opponent has joined, the host clicks Host Game to start. Your wallet asks you to approve each step that moves money.',
             <>
-                Out of test SOL? Click your wallet address at the top of the menu to copy it, paste it into{' '}
+                Out of test funds? Click your wallet address at the top of the menu to copy it, paste it into{' '}
                 <a href={FAUCET_URL} target="_blank" rel="noopener noreferrer">faucet.solana.com</a>, and come back to play.
             </>,
         ],
@@ -58,14 +58,14 @@ const SECTIONS: Section[] = [
         title: 'Finish a game',
         body: [
             'Checkmate, stalemate, repetition and running out of time end the game on their own. During a game you can resign, or offer a draw for your opponent to accept or decline.',
-            'In a game for test SOL, the result settles on Solana and the winner is paid to their wallet. Some games are checked for fair play first, which can delay the payment.',
+            'In a game for stakes, the result settles on Solana and the winner is paid to their wallet. Some games are checked for fair play first, which can delay the payment.',
         ],
     },
     {
         title: 'More',
         body: [
             'Friends keeps your friends and invitations. Extras lets you replay a saved game from a PGN file and check for a newer version of XFChess.',
-            'During the beta, XFChess runs on Solana devnet, so wagers use free test SOL with no cash value.',
+            'During the beta, XFChess runs on Solana devnet, so wagers use free test funds with no cash value.',
         ],
     },
 ];
@@ -77,7 +77,7 @@ export function HowToPlay() {
             <div className="mp-eyebrow">How to play</div>
             <h1 className="mp-title">From download to your first game</h1>
             <p className="mp-lede">
-                Install XFChess, learn the controls, and play the computer, a friend, or a game for test SOL.
+                Install XFChess, learn the controls, and play the computer, a friend, or a game with test funds.
             </p>
             <div className="mp-rows">
                 {SECTIONS.map(({ title, body }) => (

@@ -33,7 +33,7 @@ const SHOWCASE: Showcase[] = [
     },
     {
         title: 'Stake Your Rating',
-        text: 'Play casual games, or back your rating in 1v1s wagered with Solana devnet test SOL.',
+        text: 'Play casual games, or back your rating in 1v1s wagered with free test funds on Solana devnet.',
         image: wagerLobby,
         alt: 'Solana wager lobby with wager amount and time controls',
     },

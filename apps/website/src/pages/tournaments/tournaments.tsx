@@ -2,14 +2,13 @@ import { useEffect, useMemo, useState } from 'react';
 import { listTournaments, type TournamentSummaryResponse } from '../../lib/api';
 import { SeoHead } from '../../components/SeoHead';
 import { PAGE_METADATA } from '../../lib/seo/metadata';
+import { formatUsdc, getUsdPerSol, lamportsToUsdc } from '../../lib/money';
 
 
-const LAMPORTS_PER_SOL = 1_000_000_000;
-
-function sol(lamports: number): string {
+/** An entry fee or prize pool in USDC. */
+function money(lamports: number, usdPerSol: number | null): string {
     if (!lamports) return 'Free';
-    const amount = lamports / LAMPORTS_PER_SOL;
-    return `${amount < 0.01 ? amount.toFixed(4) : amount.toFixed(2)} SOL`;
+    return formatUsdc(lamportsToUsdc(lamports, usdPerSol));
 }
 
 /** "Sat 6 Sep · 19:00" in the viewer's own timezone. */
@@ -47,12 +46,16 @@ type Group = { heading: string; events: TournamentSummaryResponse[] };
 
 export function Tournaments() {
     const [tournaments, setTournaments] = useState<TournamentSummaryResponse[] | null>(null);
+    const [usdPerSol, setUsdPerSol] = useState<number | null>(null);
     const [failed, setFailed] = useState(false);
     const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
 
     useEffect(() => {
         let mounted = true;
         const load = async () => {
+            void getUsdPerSol().then((rate) => {
+                if (mounted) setUsdPerSol(rate);
+            });
             try {
                 const rows = await listTournaments();
                 if (mounted) {
@@ -126,7 +129,7 @@ export function Tournaments() {
                 <section className="cal-day">
                     <h2 className="cal-heading">In progress</h2>
                     {live.map((t) => (
-                        <EventRow key={t.tournament_id} t={t} now={now} live />
+                        <EventRow key={t.tournament_id} t={t} now={now} usdPerSol={usdPerSol} live />
                     ))}
                 </section>
             )}
@@ -135,7 +138,7 @@ export function Tournaments() {
                 <section className="cal-day" key={group.heading}>
                     <h2 className="cal-heading">{group.heading}</h2>
                     {group.events.map((t) => (
-                        <EventRow key={t.tournament_id} t={t} now={now} />
+                        <EventRow key={t.tournament_id} t={t} now={now} usdPerSol={usdPerSol} />
                     ))}
                 </section>
             ))}
@@ -144,7 +147,7 @@ export function Tournaments() {
                 <section className="cal-day">
                     <h2 className="cal-heading">Open, no start time yet</h2>
                     {unscheduled.map((t) => (
-                        <EventRow key={t.tournament_id} t={t} now={now} />
+                        <EventRow key={t.tournament_id} t={t} now={now} usdPerSol={usdPerSol} />
                     ))}
                 </section>
             )}
@@ -153,7 +156,17 @@ export function Tournaments() {
 }
 
 // Tournament entry happens in the desktop client; rows have no detail-page links.
-function EventRow({ t, now, live }: { t: TournamentSummaryResponse; now: number; live?: boolean }) {
+function EventRow({
+    t,
+    now,
+    usdPerSol,
+    live,
+}: {
+    t: TournamentSummaryResponse;
+    now: number;
+    usdPerSol: number | null;
+    live?: boolean;
+}) {
     const full = t.registered >= t.max_players;
     return (
         <div className="cal-row">
@@ -179,8 +192,8 @@ function EventRow({ t, now, live }: { t: TournamentSummaryResponse; now: number;
             </div>
 
             <div className="cal-money">
-                <span className="cal-pot">{sol(t.prize_pool)}</span>
-                <span className="cal-sub">{sol(t.entry_fee_lamports)} entry</span>
+                <span className="cal-pot">{money(t.prize_pool, usdPerSol)}</span>
+                <span className="cal-sub">{money(t.entry_fee_lamports, usdPerSol)} entry</span>
             </div>
         </div>
     );

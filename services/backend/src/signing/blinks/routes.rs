@@ -23,13 +23,13 @@ use crate::signing::routes::tournament::{
 use crate::signing::solana::tournament_account::{
     fetch_prize_ledger, fetch_registered_players, RegisteredPlayer,
 };
-use crate::signing::solana::usdc_prize::format_usdc_amount;
 use crate::signing::storage::tournament::TournamentStatus;
+use crate::signing::wager_prices::{self, usdc_label, WagerPrices};
 use crate::signing::{
     blinks::core::{
         build_claim_prize_transaction, build_fund_usdc_prize_transaction,
         build_register_transaction, build_start_tournament_transactions, check_wallet_balance,
-        format_sol, join_card, validate_registration, ActionMetadata, BalanceResult,
+        join_card, prize_label, validate_registration, ActionMetadata, BalanceResult,
         RegisterTransactionRequest, TransactionResponse, ValidationResult,
     },
     AppState, TournamentTrigger,
@@ -124,6 +124,14 @@ async fn usdc_prize_funded(state: &AppState, id: u64) -> Option<bool> {
     .flatten()
 }
 
+/// Pyth's prices, read only when there is a SOL amount to show.
+async fn prices_for(state: &AppState, lamports: u64) -> Option<WagerPrices> {
+    if lamports == 0 {
+        return None;
+    }
+    wager_prices::current(&state.config.solana_rpc_url, &state.program_id).await
+}
+
 #[derive(Deserialize)]
 struct ConfirmRegistrationRequest {
     account: String,
@@ -140,7 +148,9 @@ async fn get_tournament_action(
     } else {
         None
     };
-    Ok(Json(join_card(&tournament, funded)))
+    let amounts = tournament.entry_fee_lamports.max(tournament.prize_pool);
+    let prices = prices_for(&state, amounts).await;
+    Ok(Json(join_card(&tournament, funded, prices.as_ref())))
 }
 
 async fn register_transaction(
@@ -422,18 +432,12 @@ async fn get_claim_prize_action(
     State(state): State<AppState>,
 ) -> Result<Json<ActionMetadata>, ActionFailure> {
     let tournament = stored_tournament(&state, id).await?;
-    let mut prizes = vec![format!("{} SOL", format_sol(tournament.prize_pool))];
-    if tournament.usdc_mint.is_some() && tournament.usdc_prize_units > 0 {
-        prizes.push(format!(
-            "{} USDC",
-            format_usdc_amount(tournament.usdc_prize_units)
-        ));
-    }
+    let prices = prices_for(&state, tournament.prize_pool).await;
+    let prize = prize_label(&tournament, prices.as_ref()).unwrap_or_else(|| usdc_label(Some(0)));
     let title = format!("Claim your prize: {}", tournament.name);
     let description = format!(
-        "Prize pool {}. Winners are paid automatically when the tournament ends; if your \
-         share has not arrived, claim it here with the wallet you played with.",
-        prizes.join(" + ")
+        "Prize pool {prize}. Winners are paid automatically when the tournament ends; if your \
+         share has not arrived, claim it here with the wallet you played with."
     );
     if tournament.status != TournamentStatus::Completed {
         return Ok(Json(ActionMetadata::unavailable(
@@ -481,10 +485,10 @@ async fn get_fund_prize_action(
             "This tournament has no sponsored prize",
         ));
     }
-    let amount = format_usdc_amount(tournament.usdc_prize_units);
+    let amount = usdc_label(Some(tournament.usdc_prize_units));
     let title = format!("Fund the prize: {}", tournament.name);
     let description = format!(
-        "Put up the {amount} USDC prize for this tournament. It is held by the tournament \
+        "Put up the {amount} prize for this tournament. It is held by the tournament \
          until the winners are paid; if the tournament is cancelled it comes back to you."
     );
     if usdc_prize_funded(&state, id).await == Some(true) {
@@ -497,7 +501,7 @@ async fn get_fund_prize_action(
     Ok(Json(ActionMetadata::offering(
         title,
         description,
-        format!("Fund {amount} USDC"),
+        format!("Fund {amount}"),
         format!("/api/actions/tournament/{id}/fund-prize"),
     )))
 }

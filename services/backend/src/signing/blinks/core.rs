@@ -9,12 +9,12 @@ use crate::signing::solana::tournament_account::{
     fetch_prize_ledger, PrizeLedger, TOURNAMENT_STATUS_COMPLETED, TOURNAMENT_STATUS_REGISTRATION,
 };
 use crate::signing::solana::usdc_prize::{
-    associated_token_address, create_associated_token_account_idempotent_ix, format_usdc_amount,
-    fund_usdc_prize_ix,
+    associated_token_address, create_associated_token_account_idempotent_ix, fund_usdc_prize_ix,
 };
 use crate::signing::solana::{claim_prize_ix, register_player_ix, start_tournament_ix};
 
 use crate::signing::storage::tournament::TournamentStore;
+use crate::signing::wager_prices::{self, usdc_label, usdc_units, WagerPrices};
 
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine};
 
@@ -200,15 +200,22 @@ pub struct BalanceResult {
     pub required_lamports: u64,
 }
 
-/// A SOL amount for people: "0.05", "1", "0".
-pub fn format_sol(lamports: u64) -> String {
-    let whole = lamports / 1_000_000_000;
-    let fraction = lamports % 1_000_000_000;
-    if fraction == 0 {
-        return whole.to_string();
-    }
-    let digits = format!("{fraction:09}");
-    format!("{whole}.{}", digits.trim_end_matches('0'))
+/// A tournament's whole prize as one USDC figure (its SOL pool converted, plus a
+/// sponsor's USDC), or `None` when it offers no prize.
+pub fn prize_label(
+    tournament: &crate::signing::storage::tournament::TournamentRecord,
+    prices: Option<&WagerPrices>,
+) -> Option<String> {
+    let sponsored = match tournament.usdc_mint {
+        Some(_) => tournament.usdc_prize_units,
+        None => 0,
+    };
+    (tournament.prize_pool > 0 || sponsored > 0).then(|| {
+        usdc_label(
+            usdc_units(tournament.prize_pool, prices)
+                .and_then(|units| units.checked_add(sponsored)),
+        )
+    })
 }
 
 /// What a tournament's Join card says, from its stored record and, for a USDC
@@ -216,6 +223,7 @@ pub fn format_sol(lamports: u64) -> String {
 pub fn join_card(
     tournament: &crate::signing::storage::tournament::TournamentRecord,
     usdc_prize_funded: Option<bool>,
+    prices: Option<&WagerPrices>,
 ) -> ActionMetadata {
     use crate::signing::storage::tournament::{TournamentFormat, TournamentStatus};
 
@@ -226,23 +234,10 @@ pub fn join_card(
     };
     let entry = match tournament.entry_fee_lamports {
         0 => "Free entry".to_string(),
-        fee => format!("Entry {} SOL", format_sol(fee)),
+        fee => format!("Entry {}", usdc_label(usdc_units(fee, prices))),
     };
-    let mut prizes = Vec::new();
-    if tournament.prize_pool > 0 {
-        prizes.push(format!("{} SOL", format_sol(tournament.prize_pool)));
-    }
-    if tournament.usdc_mint.is_some() && tournament.usdc_prize_units > 0 {
-        prizes.push(format!(
-            "{} USDC",
-            format_usdc_amount(tournament.usdc_prize_units)
-        ));
-    }
-    let prize = if prizes.is_empty() {
-        String::new()
-    } else {
-        format!(" Prize {}.", prizes.join(" + "))
-    };
+    let prize = prize_label(tournament, prices)
+        .map_or_else(String::new, |total| format!(" Prize {total}."));
     let description = format!(
         "{}-player {format} chess tournament on XFChess. {entry}.{prize} {}/{} registered.",
         tournament.max_players,
@@ -267,7 +262,7 @@ pub fn join_card(
     }
     let button = match tournament.entry_fee_lamports {
         0 => "Register for free".to_string(),
-        fee => format!("Pay {} SOL and register", format_sol(fee)),
+        fee => format!("Pay {} and register", usdc_label(usdc_units(fee, prices))),
     };
     ActionMetadata::offering(
         title,
@@ -325,7 +320,10 @@ pub async fn build_register_transaction(
 
     let entry = match tournament.entry_fee_lamports {
         0 => "free entry".to_string(),
-        fee => format!("{} SOL entry fee", format_sol(fee)),
+        fee => {
+            let prices = wager_prices::current(&solana::rpc_url_or_devnet(), program_id).await;
+            format!("{} entry fee", usdc_label(usdc_units(fee, prices.as_ref())))
+        }
     };
     Ok(
         TransactionResponse::new(transaction_base64, tournament.entry_fee_lamports)
@@ -459,9 +457,10 @@ pub async fn build_fund_usdc_prize_transaction(
     let held: u64 = balance.amount.parse().unwrap_or(0);
     anyhow::ensure!(
         held >= offer.amount,
-        "Wallet {sponsor} holds {} USDC but the prize is {} USDC",
-        format_usdc_amount(held),
-        format_usdc_amount(offer.amount)
+        "Wallet {sponsor} holds {} but the prize is {}",
+        // Rounded down, so a balance just short never reads as enough.
+        usdc_label(Some(held - held % 10_000)),
+        usdc_label(Some(offer.amount))
     );
 
     let instruction = fund_usdc_prize_ix(
@@ -481,8 +480,8 @@ pub async fn build_fund_usdc_prize_transaction(
     Ok(
         TransactionResponse::new(BASE64_STANDARD.encode(&transaction_bytes), 5000).with_message(
             format!(
-                "Fund the {} USDC prize of tournament {tournament_id}",
-                format_usdc_amount(offer.amount)
+                "Fund the {} prize of tournament {tournament_id}",
+                usdc_label(Some(offer.amount))
             ),
         ),
     )
@@ -670,14 +669,6 @@ mod tests {
     }
 
     #[test]
-    fn sol_amounts_read_naturally() {
-        assert_eq!(format_sol(0), "0");
-        assert_eq!(format_sol(1_000_000_000), "1");
-        assert_eq!(format_sol(50_000_000), "0.05");
-        assert_eq!(format_sol(1_234_500_000), "1.2345");
-    }
-
-    #[test]
     fn the_cluster_comes_from_the_setting_then_the_rpc_url() {
         assert_eq!(cluster_id(Some("mainnet-beta"), ""), SOLANA_MAINNET_ID);
         assert_eq!(
@@ -700,7 +691,7 @@ mod tests {
 
     #[test]
     fn a_free_open_event_offers_free_registration() -> anyhow::Result<()> {
-        let card = serde_json::to_value(join_card(&open_event(0), None))?;
+        let card = serde_json::to_value(join_card(&open_event(0), None, None))?;
         assert_eq!(card["type"], "action");
         assert_eq!(card["icon"], BLINK_ICON);
         assert!(card.get("disabled").is_none());
@@ -715,10 +706,24 @@ mod tests {
 
     #[test]
     fn a_paid_event_names_its_fee() -> anyhow::Result<()> {
-        let card = serde_json::to_value(join_card(&open_event(50_000_000), None))?;
+        // $100 per SOL.
+        let prices = WagerPrices {
+            min_wager_usd_cents: 200,
+            platform_fee_usd_cents: 25,
+            min_wager_lamports: 20_000_000,
+            platform_fee_lamports: 2_500_000,
+            network_cost_lamports: 0,
+        };
+        let event = open_event(50_000_000);
+        let card = serde_json::to_value(join_card(&event, None, Some(&prices)))?;
         assert_eq!(
             card["links"]["actions"][0]["label"],
-            "Pay 0.05 SOL and register"
+            "Pay 5.00 USDC and register"
+        );
+        let card = serde_json::to_value(join_card(&event, None, None))?;
+        assert_eq!(
+            card["links"]["actions"][0]["label"],
+            "Pay — USDC and register"
         );
         Ok(())
     }
@@ -744,16 +749,16 @@ mod tests {
                 "Opens once the prize is funded",
             ),
         ] {
-            let card = serde_json::to_value(join_card(&record, funded))?;
+            let card = serde_json::to_value(join_card(&record, funded, None))?;
             assert_eq!(card["disabled"], true, "{reason}");
             assert_eq!(card["label"], reason);
             assert!(card.get("links").is_none(), "{reason}");
         }
-        let card = serde_json::to_value(join_card(&unfunded, Some(true)))?;
+        let card = serde_json::to_value(join_card(&unfunded, Some(true), None))?;
         assert!(card.get("disabled").is_none());
         assert!(card["description"]
             .as_str()
-            .is_some_and(|d| d.contains("Prize 500 USDC")));
+            .is_some_and(|d| d.contains("Prize 500.00 USDC")));
         Ok(())
     }
 

@@ -178,7 +178,12 @@ async fn fetch_primary_rates() -> Result<HashMap<String, f64>, String> {
         .build()
         .map_err(|e| format!("http client: {e}"))?;
 
-    let sol_usd = fetch_sol_usd_helius(&client).await?;
+    // Pyth's feed is what the contract prices wagers with; the others stand in for it.
+    let rpc_url = crate::signing::solana::rpc_url_or_devnet();
+    let sol_usd = match crate::signing::wager_prices::sol_usd(&rpc_url).await {
+        Some(price) => price,
+        None => fetch_sol_usd_helius(&client).await?,
+    };
     let fx = fetch_usd_fx_rates(&client).await?;
 
     let mut rates = HashMap::new();
@@ -189,7 +194,7 @@ async fn fetch_primary_rates() -> Result<HashMap<String, f64>, String> {
     }
 
     info!(
-        "[RATES] Fetched SOL rates via Helius+Frankfurter: {:?}",
+        "[RATES] Fetched SOL rates (Pyth or Helius, FX from Frankfurter): {:?}",
         rates
     );
     Ok(rates)

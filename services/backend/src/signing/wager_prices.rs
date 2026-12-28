@@ -15,6 +15,8 @@ const DEFAULT_PLATFORM_FEE_CENTS: u32 = 25;
 /// join, delegate and undelegate fees (20,000) and the settlement fee (10,000).
 pub const NETWORK_COST_LAMPORTS: u64 = 3_030_000;
 const CACHE_FOR: Duration = Duration::from_secs(30);
+/// How old Pyth's price may be for the exchange rates before another source is used.
+const FEED_MAX_AGE_SECS: i64 = 300;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct WagerPrices {
@@ -63,6 +65,30 @@ fn lamports((price, decimals): (u64, u32), cents: u32) -> Option<u64> {
     u64::try_from(numerator.div_ceil(u128::from(price) * 100)).ok()
 }
 
+/// Lamports as USDC base units (millionths) at Pyth's price; `None` without one.
+pub fn usdc_units(lamports: u64, prices: Option<&WagerPrices>) -> Option<u64> {
+    if lamports == 0 {
+        return Some(0);
+    }
+    let prices = prices?;
+    let per = u128::from(prices.min_wager_lamports);
+    let units = (u128::from(lamports) * u128::from(prices.min_wager_usd_cents) * 10_000 + per / 2)
+        .checked_div(per)?;
+    u64::try_from(units).ok()
+}
+
+/// USDC base units as players read them: "12.34 USDC", or "— USDC" when the amount
+/// could not be converted.
+pub fn usdc_label(units: Option<u64>) -> String {
+    match units {
+        Some(units) => {
+            let cents = units.saturating_add(5_000) / 10_000;
+            format!("{}.{:02} USDC", cents / 100, cents % 100)
+        }
+        None => "— USDC".to_string(),
+    }
+}
+
 pub fn parse(config: &[u8], feed: &[u8]) -> Option<WagerPrices> {
     let (min_wager_usd_cents, platform_fee_usd_cents) = cents(config)?;
     let sol = sol_price(feed)?;
@@ -89,6 +115,31 @@ pub fn fetch(
         return None;
     }
     parse(&config.data, &feed.data)
+}
+
+/// Pyth's price of one SOL in US dollars; `None` when the feed cannot be read or is
+/// more than five minutes old.
+pub async fn sol_usd(rpc_url: &str) -> Option<f64> {
+    let rpc_url = rpc_url.to_string();
+    tokio::task::spawn_blocking(move || {
+        let rpc = crate::signing::solana::make_rpc(&rpc_url).ok()?;
+        let feed = rpc.get_account(&SOL_USD_FEED).ok()?;
+        let published = i64::from_le_bytes(read(&feed.data, 93)?);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_secs();
+        if feed.owner != PYTH_RECEIVER
+            || i64::try_from(now).ok()?.saturating_sub(published) > FEED_MAX_AGE_SECS
+        {
+            return None;
+        }
+        let (price, decimals) = sol_price(&feed.data)?;
+        Some(price as f64 / 10f64.powi(i32::try_from(decimals).ok()?))
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 static CACHED: Mutex<Option<(Instant, WagerPrices)>> = Mutex::new(None);
@@ -144,5 +195,17 @@ mod tests {
         assert_eq!(parse(&config, &feed(0)), None);
         assert_eq!(parse(&config[..310], &feed(6_100_000_000)), None);
         Ok(())
+    }
+
+    #[test]
+    fn amounts_read_as_usdc_to_the_cent() {
+        // $61 per SOL.
+        let prices = parse(&[0; 329], &feed(6_100_000_000));
+        let label = |lamports| usdc_label(usdc_units(lamports, prices.as_ref()));
+        assert_eq!(label(1_000_000_000), "61.00 USDC");
+        assert_eq!(label(50_000_000), "3.05 USDC");
+        assert_eq!(label(0), "0.00 USDC");
+        assert_eq!(usdc_label(usdc_units(1, None)), "— USDC");
+        assert_eq!(usdc_label(Some(12_345_000)), "12.35 USDC");
     }
 }

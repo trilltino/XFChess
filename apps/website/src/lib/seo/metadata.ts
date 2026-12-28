@@ -37,7 +37,7 @@ export const PAGE_METADATA: Record<string, PageMetadata> = {
   howToPlay: page(
     '/how-to-play',
     'How to Play',
-    'Install XFChess, learn the controls, and play the computer, a friend, or a game for devnet test SOL.',
+    'Install XFChess, learn the controls, and play the computer, a friend, or a game with free test funds.',
   ),
   features: page(
     '/features',
