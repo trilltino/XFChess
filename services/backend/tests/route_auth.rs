@@ -131,6 +131,7 @@ fn table() -> Vec<(String, String, Class)> {
         ("POST", "/api/rpc/mainnet", Public),
         // ── Wallet JWT enforced before the handler ──────────────────────────────────
         ("GET", "/api/auth/me", Wallet),
+        ("GET", "/api/auth/seeker-badge", Wallet),
         ("POST", "/api/auth/logout", Wallet),
         ("POST", "/api/auth/sync-profile", Wallet),
         ("GET", "/api/money-actions/by-scope", Wallet),
