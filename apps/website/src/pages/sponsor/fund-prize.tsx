@@ -16,6 +16,7 @@ import {
     shortAddress,
     type SponsoredTournament,
 } from '../../lib/api/sponsor';
+import { formatUsdc } from '../../lib/money';
 
 /** The cluster the tournament program runs on. The endpoint name also tells
  * wallets which network to send on. */
@@ -104,7 +105,7 @@ function FundPrize() {
                 <>
                     <p className="mp-lede">
                         <strong>{tournament.name}</strong>: a prize of{' '}
-                        <strong>{prize.amount} USDC</strong>, split between the winners and paid to them
+                        <strong>{formatUsdc(Number(prize.amount))}</strong>, split between the winners and paid to them
                         automatically when the tournament ends.
                     </p>
                     <p>
@@ -121,7 +122,7 @@ function FundPrize() {
 
                     {prize.funded ? (
                         <p className="mp-lede">
-                            Funded: {prize.funded_amount} USDC is held for the winners.
+                            Funded: {formatUsdc(Number(prize.funded_amount))} is held for the winners.
                         </p>
                     ) : (
                         <>
@@ -142,7 +143,7 @@ function FundPrize() {
                                     onClick={fund}
                                     disabled={phase.kind === 'working'}
                                 >
-                                    Fund {prize.amount} USDC
+                                    Fund {formatUsdc(Number(prize.amount))}
                                 </button>
                             )}
                         </>

@@ -784,10 +784,17 @@ pub async fn activate_session(
                 "[VPS] game {}: {activating_wallet} may not play for {wager} lamports yet",
                 req.game_id
             );
+            use crate::signing::wager_prices;
+            let prices =
+                wager_prices::current(&state.config.solana_rpc_url, &state.program_id).await;
+            let limit = wager_prices::usdc_label(wager_prices::usdc_units(
+                crate::signing::fair_play::NEW_WALLET_MAX_WAGER_LAMPORTS,
+                prices.as_ref(),
+            ));
             return Err((
                 StatusCode::FORBIDDEN,
                 format!(
-                    "new_wallet_limit: a wallet may play for up to 1 SOL per game until it has {} checked games",
+                    "new_wallet_limit: a wallet may play for up to {limit} per game until it has {} checked games",
                     crate::signing::fair_play::KNOWN_WALLET_CHECKED_GAMES
                 ),
             ));

@@ -49,7 +49,7 @@ const FEATURES: Feature[] = [
         title: 'Wagered play',
         desc: (
             <>
-                Wager on your games with on-chain settlement. XFChess runs on devnet during the beta, so wagers use free test SOL with no cash value. Powered by <a href="https://solana.com" target="_blank" rel="noopener noreferrer">Solana</a>.
+                Wager on your games with on-chain settlement. XFChess runs on devnet during the beta, so wagers use free test funds with no cash value. Powered by <a href="https://solana.com" target="_blank" rel="noopener noreferrer">Solana</a>.
             </>
         ),
         Icon: SolanaIcon,
