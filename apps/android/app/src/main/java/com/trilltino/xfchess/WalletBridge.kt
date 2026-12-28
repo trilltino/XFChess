@@ -12,6 +12,7 @@ import com.solana.mobilewalletadapter.clientlib.Solana
 import com.solana.mobilewalletadapter.clientlib.TransactionResult
 import com.solana.mobilewalletadapter.clientlib.protocol.JsonRpc20Client
 import com.solana.mobilewalletadapter.common.ProtocolContract
+import com.solana.mobilewalletadapter.common.signin.SignInWithSolana
 import io.privy.auth.oAuth.OAuthProvider
 import io.privy.logging.PrivyLogLevel
 import io.privy.sdk.Privy
@@ -21,6 +22,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+import java.util.Base64
 
 /**
  * Wallet requests from the game (MainActivity.walletRequest). The game blocks a
@@ -72,7 +75,7 @@ class WalletBridge(private val context: Context, private val sender: ActivityRes
     private suspend fun mwaRequest(op: Int, payload: ByteArray): ByteArray {
         // Connecting asks the wallet afresh. A saved token the wallet no longer accepts
         // would otherwise fail every attempt, with no way out but reinstalling.
-        if (op == WalletOps.CONNECT) forgetMwaToken()
+        if (op == WalletOps.CONNECT || op == WalletOps.SIGN_IN) forgetMwaToken()
         val hadToken = mwa.authToken != null
         val reply = mwaOnce(op, payload)
         // A wallet that forgot this app refuses the saved token; start over once.
@@ -94,6 +97,7 @@ class WalletBridge(private val context: Context, private val sender: ActivityRes
                 WalletReplies.connected(Base58.encodeToString(key))
             }
         }
+        WalletOps.SIGN_IN -> signIn(payload)
         WalletOps.SIGN_MESSAGE -> mwaResult(
             mwa.transact(sender) { auth ->
                 val key = auth.accounts.firstOrNull()?.publicKey
@@ -114,6 +118,40 @@ class WalletBridge(private val context: Context, private val sender: ActivityRes
             WalletReplies.bytes(ByteArray(0))
         }
         else -> WalletReplies.failure(WalletReplies.UNSUPPORTED, "Unknown wallet request $op")
+    }
+
+    /**
+     * Connect and Sign In With Solana in one approval. [payload] is the JSON
+     * `{"nonce": ..., "issuedAt": ...}` the server issued. A wallet without sign-in support
+     * is asked to sign the same message in the same visit, by the client library itself.
+     */
+    private suspend fun signIn(payload: ByteArray): ByteArray {
+        val request = JSONObject(String(payload, Charsets.UTF_8))
+        val identity = Uri.parse(IDENTITY_URI)
+        val result = mwa.signIn(
+            sender,
+            SignInWithSolana.Payload(
+                identity.host, null, SIGN_IN_STATEMENT, identity, "1", null,
+                request.getString("nonce"), request.getString("issuedAt"), null, null, null, null,
+            ),
+        )
+        if (result is TransactionResult.Failure && signInUnsupported(result.e)) {
+            Log.i(TAG, "Wallet cannot sign in: ${result.message}", result.e)
+            return WalletReplies.failure(WalletReplies.UNSUPPORTED, "Sign In With Solana")
+        }
+        return mwaResult(result) { signed, auth ->
+            // Later signatures come from the first account, so it must be the one signed in.
+            val first = auth.accounts.firstOrNull()?.publicKey
+            if (first == null || !first.contentEquals(signed.publicKey)) {
+                WalletReplies.failure(WalletReplies.UNSUPPORTED, "Sign In With Solana for this account")
+            } else {
+                WalletReplies.signedIn(
+                    Base58.encodeToString(signed.publicKey),
+                    Base64.getEncoder().encodeToString(signed.signedMessage),
+                    Base58.encodeToString(signed.signature),
+                )
+            }
+        }
     }
 
     private fun <T> mwaResult(
@@ -190,8 +228,12 @@ class WalletBridge(private val context: Context, private val sender: ActivityRes
         private const val PREFS = "xfchess_wallet"
         private const val KEY_MWA_TOKEN = "mwa_auth_token"
         // The wallet shows this name and icon on its approval screens.
+        // Its host must serve /.well-known/assetlinks.json naming this app's certificate, and
+        // the server expects it in sign-in messages (services/backend/src/signing/siws.rs).
         const val IDENTITY_URI = "https://xfchess.com"
-        const val ICON_PATH = "favicon.ico"
+        // Relative to IDENTITY_URI; a file the website really serves.
+        const val ICON_PATH = "apple-touch-icon.png"
+        const val SIGN_IN_STATEMENT = "Sign in to XFChess."
         const val IDENTITY_NAME = "XFChess"
         // Must match the PrivyRedirectActivity intent filter and the Privy dashboard.
         const val PRIVY_URL_SCHEME = "xfchess-privy"
@@ -228,6 +270,14 @@ class WalletBridge(private val context: Context, private val sender: ActivityRes
             return WalletReplies.failure(WalletReplies.ERROR, message ?: error?.message ?: "Wallet error")
         }
 
+        /** Whether a sign-in failed because the wallet cannot do it, not because of the person. */
+        fun signInUnsupported(error: Throwable?): Boolean =
+            generateSequence(error) { it.cause }.any {
+                it is JsonRpc20Client.JsonRpc20RemoteException &&
+                    (it.code == JSON_RPC_METHOD_NOT_FOUND || it.code == JSON_RPC_INVALID_PARAMS) ||
+                    it is JsonRpc20Client.JsonRpc20InvalidResponseException
+            }
+
         fun classifyPrivyFailure(error: Throwable): ByteArray {
             val text = error.message ?: error.toString()
             return if (text.contains("cancel", ignoreCase = true)) {
@@ -238,6 +288,7 @@ class WalletBridge(private val context: Context, private val sender: ActivityRes
         }
 
         private const val JSON_RPC_METHOD_NOT_FOUND = -32601
+        private const val JSON_RPC_INVALID_PARAMS = -32602
         private const val NOT_AUTHORIZED_TEXT =
             "The wallet did not authorize XFChess. If you did not decline, unlock the wallet, " +
                 "switch it to devnet (Phantom: Settings > Developer settings > Testnet mode) and try again."

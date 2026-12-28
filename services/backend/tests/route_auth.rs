@@ -157,6 +157,8 @@ fn table() -> Vec<(String, String, Class)> {
         // ── Credential checked inside the handler ───────────────────────────────────
         ("POST", "/api/auth/siws-challenge", Handler),
         ("POST", "/api/auth/siws-verify", Handler),
+        ("POST", "/api/auth/siws-signin", Handler),
+        ("POST", "/api/auth/siws-signin-challenge", Public),
         ("POST", "/api/auth/login", Handler),
         ("POST", "/api/auth/login-email", Handler),
         ("POST", "/api/auth/register", Handler),

@@ -54,6 +54,11 @@ from a fresh worktree needs them copied in.
   the browser.
 - **Wallet adapter is scoped to the sponsor page.** Nothing else connects a
   wallet; tournament sign-up happens in the game or through a Blink.
+- **`public/.well-known/assetlinks.json`** ties the Android app to xfchess.com;
+  wallets check it before trusting the app. It is written from the release
+  signing certificate by `scripts/build/android-assetlinks.ps1` (never by hand),
+  then committed, so a deploy from a clean checkout carries it. nginx has its own
+  location for it, because it otherwise refuses dot paths.
 - **`public/actions.json`** maps Blink URLs to `/api/actions/`. nginx serves it
   to every origin; keep it valid JSON.
 - **`src/lib/xfchess_game.json`** is a copy of the program IDL. The site does

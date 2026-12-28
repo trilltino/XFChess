@@ -1418,6 +1418,28 @@
   },
   {
     "method": "POST",
+    "path": "/api/auth/siws-signin",
+    "success": [
+      "services/backend/tests/e2e_api.rs::siws_sign_in_registers_once_and_refuses_a_replay"
+    ],
+    "failure": [
+      "services/backend/tests/e2e_api.rs::siws_sign_in_refuses_unissued_nonces_and_bad_messages"
+    ],
+    "legacy_gap": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/siws-signin-challenge",
+    "success": [
+      "services/backend/tests/e2e_api.rs::siws_sign_in_registers_once_and_refuses_a_replay"
+    ],
+    "failure": [
+      "services/backend/tests/e2e_api.rs::siws_sign_in_refuses_unissued_nonces_and_bad_messages"
+    ],
+    "legacy_gap": false
+  },
+  {
+    "method": "POST",
     "path": "/api/auth/siws-verify",
     "success": [],
     "failure": [],
