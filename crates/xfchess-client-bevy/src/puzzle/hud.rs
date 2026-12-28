@@ -8,7 +8,6 @@ use crate::core::state::GameState;
 use crate::rendering::pieces::PieceColor;
 use crate::ui::styles::colors::UiColors;
 
-
 pub(super) fn puzzle_hud(
     mut contexts: EguiContexts,
     mut session: ResMut<PuzzleSession>,

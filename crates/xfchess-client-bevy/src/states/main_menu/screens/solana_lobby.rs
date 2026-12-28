@@ -597,10 +597,7 @@ pub(super) fn render_stake_recovery(
                             };
                             ui.horizontal_wrapped(|ui| {
                                 ui.strong(format!("#{short}")).on_hover_text(&id);
-                                ui.label(format!(
-                                    "Your stake: {}",
-                                    crate::ui::money::sol(sol)
-                                ));
+                                ui.label(format!("Your stake: {}", crate::ui::money::sol(sol)));
                                 if (wager.action == RecoveryAction::UndelegationRequired
                                     || wager.cancellable_in_secs.is_some())
                                     && ui
