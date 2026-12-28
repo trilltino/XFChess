@@ -187,8 +187,8 @@ pub fn authorize_global_session_if_needed(
     const MIN_BALANCE_FOR_GLOBAL_SESSION_SOL: f64 = 0.115;
     if solana_state.balance < MIN_BALANCE_FOR_GLOBAL_SESSION_SOL {
         solana_state.global_session_unavailable_reason = Some(format!(
-            "wallet balance {:.4} SOL is below the {:.3} SOL needed to set up one-time session signing — fund the wallet and it will retry automatically",
-            solana_state.balance, MIN_BALANCE_FOR_GLOBAL_SESSION_SOL
+            "wallet balance {} is below the {} needed to set up one-time session signing — fund the wallet and it will retry automatically",
+            crate::ui::money::sol(solana_state.balance), crate::ui::money::sol(MIN_BALANCE_FOR_GLOBAL_SESSION_SOL)
         ));
         crate::multiplayer::network::vps::emit_client_event(
             crate::multiplayer::network::vps::ClientEvent::new("solana_global_session_unavailable")

@@ -36,25 +36,6 @@ pub struct GameOverPayoutInfo {
 }
 
 impl GameOverPayoutInfo {
-    pub(super) fn format_sol_usd(lamports: u64, usd_per_sol: Option<f64>) -> String {
-        let sol = lamports as f64 / 1_000_000_000.0;
-        let sol_str = Self::format_sol_dynamic(sol);
-        match usd_per_sol.filter(|r| *r > 0.0) {
-            Some(rate) => format!("${:.2} (≈{})", sol * rate, sol_str),
-            None => sol_str,
-        }
-    }
-
-    pub(super) fn format_sol_dynamic(sol: f64) -> String {
-        if sol == 0.0 {
-            "0 SOL".to_string()
-        } else if sol.abs() >= 0.001 {
-            format!("{:.3} SOL", sol)
-        } else {
-            format!("{:.6} SOL", sol)
-        }
-    }
-
     pub fn is_wager_game(&self) -> bool {
         self.wager_amount > 0
     }

@@ -23,7 +23,6 @@ impl Plugin for SolanaIntegrationPlugin {
             (
                 initialize_solana_integration,
                 update_wallet_balance,
-                update_wallet_usd_rate,
                 handle_pending_solana_tasks,
                 check_profile_on_connect,
                 handle_profile_check_tasks,

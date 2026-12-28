@@ -109,10 +109,10 @@ pub fn check_global_session_can_afford_wager(
 
     if spendable < required {
         return Err(format!(
-            "Quick-sign session balance too low for this wager: has {:.4} SOL spendable, \
-             needs ~{:.4} SOL (wager + game setup cost). Re-authorize quick-sign to top up.",
-            spendable as f64 / 1_000_000_000.0,
-            required as f64 / 1_000_000_000.0,
+            "Quick-sign session balance too low for this wager: has {} spendable, \
+             needs about {} (wager + game setup cost). Re-authorize quick-sign to top up.",
+            crate::ui::money::lamports(spendable),
+            crate::ui::money::lamports(required),
         ));
     }
     Ok(())

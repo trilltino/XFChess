@@ -313,7 +313,7 @@ fn render_my_progress(ui: &mut egui::Ui, tc: &mut TournamentClientState) {
             if let Some(lamports) = tc.prize_lamports.filter(|l| *l > 0) {
                 ui.add_space(4.0);
                 ui.label(
-                    egui::RichText::new(format!("Prize: {:.4} SOL", lamports as f64 / 1e9))
+                    egui::RichText::new(format!("Prize: {}", crate::ui::money::lamports(lamports)))
                         .size(14.0)
                         .color(egui::Color32::GOLD)
                         .strong(),
@@ -448,7 +448,7 @@ fn render_card_summary(ui: &mut egui::Ui, t: &TournamentSummary) {
             let entry = if t.entry_fee_lamports == 0 {
                 "Free".to_string()
             } else {
-                format!("{:.3} SOL entry", t.entry_fee_lamports as f64 / 1e9)
+                format!("{} entry", crate::ui::money::lamports(t.entry_fee_lamports))
             };
             ui.label(
                 egui::RichText::new(entry)
@@ -483,7 +483,7 @@ fn prize_text(t: &TournamentSummary) -> String {
     if t.usdc_mint.is_some() {
         format!("{:.2} USDC", t.prize_pool as f64 / 1_000_000.0)
     } else {
-        format!("{:.3} SOL", t.prize_pool as f64 / 1e9)
+        crate::ui::money::lamports(t.prize_pool)
     }
 }
 
@@ -999,9 +999,13 @@ fn render_register_button(
                 egui::Color32::from_rgb(220, 80, 80)
             };
             ui.label(
-                egui::RichText::new(format!("Cost: {:.3} SOL  (bal: {:.3})", entry_sol, balance))
-                    .size(crate::ui::responsive::small(10.0))
-                    .color(bal_col),
+                egui::RichText::new(format!(
+                    "Cost: {}  (balance: {})",
+                    crate::ui::money::sol(entry_sol),
+                    crate::ui::money::sol(balance)
+                ))
+                .size(crate::ui::responsive::small(10.0))
+                .color(bal_col),
             );
         }
     });

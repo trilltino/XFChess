@@ -20,18 +20,7 @@ pub fn game_over_popup_system(
     player_identity: Res<crate::states::main_menu::PlayerIdentity>,
     mut report: Local<ReportStatus>,
     mut rematch: ResMut<crate::multiplayer::rematch::Rematch>,
-    #[cfg(feature = "solana")] sol_usd_rate: Option<
-        Res<crate::multiplayer::solana::wager_rate::SolUsdRate>,
-    >,
 ) {
-    #[cfg(feature = "solana")]
-    let usd_per_sol = sol_usd_rate
-        .as_ref()
-        .and_then(|r| r.snapshot())
-        .map(|s| s.usd_per_sol);
-    #[cfg(not(feature = "solana"))]
-    let usd_per_sol: Option<f64> = None;
-
     let alpha: u8 = 220;
 
     let Ok(ctx) = contexts.ctx_mut() else { return };
@@ -209,10 +198,8 @@ pub fn game_over_popup_system(
                                         let sign = if *lamports < 0 { "- " } else { "+ " };
                                         let color =
                                             if *is_positive { text_green } else { text_red };
-                                        let sol = GameOverPayoutInfo::format_sol_usd(
-                                            (*lamports).unsigned_abs(),
-                                            usd_per_sol,
-                                        );
+                                        let sol =
+                                            crate::ui::money::lamports((*lamports).unsigned_abs());
                                         ui.label(
                                             egui::RichText::new(format!("{}{}", sign, sol))
                                                 .size(crate::ui::responsive::small(11.0))
@@ -256,12 +243,9 @@ pub fn game_over_popup_system(
                                         );
                                     } else {
                                         ui.label(
-                                            egui::RichText::new(
-                                                GameOverPayoutInfo::format_sol_usd(
-                                                    info.player_winnings(),
-                                                    usd_per_sol,
-                                                ),
-                                            )
+                                            egui::RichText::new(crate::ui::money::lamports(
+                                                info.player_winnings(),
+                                            ))
                                             .size(16.0)
                                             .strong()
                                             .color(text_gold),
@@ -288,10 +272,7 @@ pub fn game_over_popup_system(
                                 ui.label(
                                     egui::RichText::new(format!(
                                         "Both players receive: {}",
-                                        GameOverPayoutInfo::format_sol_usd(
-                                            info.player_winnings(),
-                                            usd_per_sol
-                                        )
+                                        crate::ui::money::lamports(info.player_winnings())
                                     ))
                                     .size(crate::ui::responsive::small(11.0))
                                     .italics()

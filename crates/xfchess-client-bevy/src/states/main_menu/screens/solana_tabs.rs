@@ -54,7 +54,7 @@ pub(super) fn render_create_tab(
 
     if wallet_connected {
         if let Some(rate) = live_rate {
-            ui.label(egui::RichText::new("Wager amount (USD)").size(14.0));
+            ui.label(egui::RichText::new("Wager amount (USDC)").size(14.0));
             let max_wager_usd = (max_wager as f64 * rate) as f32;
             let wager_usd = (lobby.wager_sol as f64 * rate) as f32;
 
@@ -72,9 +72,9 @@ pub(super) fn render_create_tab(
                     let response = ui.add_enabled_ui(affordable, |ui| {
                         crate::ui::styles::StyledButton::chip(
                             ui,
-                            &format!("${:.0}", preset),
+                            &format!("{preset:.2} USDC"),
                             selected,
-                            egui::Vec2::new(48.0, 28.0),
+                            egui::Vec2::new(76.0, 28.0),
                         )
                     });
                     if response.inner.clicked() {
@@ -88,7 +88,7 @@ pub(super) fn render_create_tab(
                     }
                 }
                 ui.add_space(6.0);
-                ui.label(egui::RichText::new("Custom $").size(13.0));
+                ui.label(egui::RichText::new("Custom").size(13.0));
                 let edit_response = ui.add(
                     egui::TextEdit::singleline(&mut lobby.wager_amount_input)
                         .id(input_id)
@@ -102,29 +102,10 @@ pub(super) fn render_create_tab(
                 }
             });
         } else {
-            ui.label(
-                egui::RichText::new(if crate::core::IS_DEVNET {
-                    "Wager amount (devnet test SOL)"
-                } else {
-                    "Wager amount (SOL)"
-                })
-                .size(14.0),
-            );
-            let input_id = egui::Id::new("wager_custom_amount_sol");
-            let editing = ui.memory(|m| m.has_focus(input_id));
-            if !editing {
-                lobby.wager_amount_input = format!("{:.3}", lobby.wager_sol);
-            }
-            let edit_response = ui.add(
-                egui::TextEdit::singleline(&mut lobby.wager_amount_input)
-                    .id(input_id)
-                    .desired_width(80.0),
-            );
-            if edit_response.changed() {
-                if let Ok(value) = lobby.wager_amount_input.trim().parse::<f32>() {
-                    lobby.wager_sol = value.max(0.0).min(max_wager);
-                }
-            }
+            // Without a price a stake cannot be shown, so only free games are offered.
+            lobby.wager_sol = 0.0;
+            ui.label(egui::RichText::new("Wager amount (USDC)").size(14.0));
+            ui.label("Price unavailable. You can still host a free game.");
         }
     }
 
@@ -313,7 +294,10 @@ pub(super) fn render_create_tab(
     if !can_create && wallet_connected && balance < 0.003 {
         ui.colored_label(
             egui::Color32::RED,
-            "Insufficient balance (need = 0.003 SOL)",
+            format!(
+                "Insufficient balance (need {})",
+                crate::ui::money::sol(0.003)
+            ),
         );
     }
 }
@@ -327,13 +311,7 @@ fn render_wager_costs(
     usd_per_sol: Option<f64>,
     stake_too_small: bool,
 ) {
-    let money = |lamports: u64| {
-        let sol = lamports as f64 / 1e9;
-        match usd_per_sol {
-            Some(rate) => format!("${:.2} ({sol:.4} SOL)", sol * rate),
-            None => format!("{sol:.4} SOL"),
-        }
-    };
+    let money = crate::ui::money::lamports;
     let grey = egui::Color32::from_rgb(160, 160, 160);
     if lobby.wager_sol <= 0.0 {
         ui.colored_label(
@@ -422,24 +400,16 @@ pub(super) fn render_join_tab(
     if let LobbyStatus::Fetched { wager_sol, game_id } = lobby.status {
         ui.separator();
         Layout::small_space(ui);
-        let wager_line = match usd_per_sol.filter(|r| *r > 0.0) {
-            Some(rate) => format!(
-                "Game #{} requires ${:.2} (≈{:.4} SOL) wager",
-                game_id,
-                wager_sol * rate,
-                wager_sol
-            ),
-            None => format!("Game #{} requires {:.4} SOL wager", game_id, wager_sol),
-        };
+        let wager_line = format!(
+            "Game #{} requires a {} wager",
+            game_id,
+            crate::ui::money::sol(wager_sol.into())
+        );
         ui.label(egui::RichText::new(wager_line).color(egui::Color32::GOLD));
-        let balance_line = match usd_per_sol.filter(|r| *r > 0.0) {
-            Some(rate) => format!(
-                "Your balance: ${:.2} (≈{:.4} SOL)",
-                lobby.cached_balance * rate,
-                lobby.cached_balance
-            ),
-            None => format!("Your balance: {:.4} SOL", lobby.cached_balance),
-        };
+        let balance_line = format!(
+            "Your balance: {}",
+            crate::ui::money::sol(lobby.cached_balance.into())
+        );
         ui.label(egui::RichText::new(balance_line).size(12.0));
 
         let sufficient = lobby.cached_balance >= wager_sol + 0.002;
@@ -619,10 +589,7 @@ pub(super) fn render_solana_browse_tab(
             let inc  = game.increment_seconds;
             let time_str = if inc > 0 { format!("{}+{}", mins, inc) } else { format!("{} min", mins) };
             let stake_str = if game.stake_amount > 0.0 {
-                match usd_per_sol.filter(|r| *r > 0.0) {
-                    Some(rate) => format!("${:.2}", game.stake_amount * rate),
-                    None => format!("{:.3} SOL", game.stake_amount),
-                }
+                crate::ui::money::sol(game.stake_amount)
             } else {
                 "Free".to_string()
             };

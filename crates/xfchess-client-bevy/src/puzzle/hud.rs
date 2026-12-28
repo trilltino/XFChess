@@ -8,7 +8,6 @@ use crate::core::state::GameState;
 use crate::rendering::pieces::PieceColor;
 use crate::ui::styles::colors::UiColors;
 
-const LAMPORTS_PER_SOL: f64 = 1_000_000_000.0;
 
 pub(super) fn puzzle_hud(
     mut contexts: EguiContexts,
@@ -65,8 +64,8 @@ pub(super) fn puzzle_hud(
             if let Some(lamports) = puzzle.reward_lamports {
                 ui.label(
                     egui::RichText::new(format!(
-                        "Reward: {:.3} SOL",
-                        lamports as f64 / LAMPORTS_PER_SOL
+                        "Reward: {}",
+                        crate::ui::money::lamports(lamports.max(0) as u64)
                     ))
                     .color(UiColors::SUCCESS),
                 );
@@ -95,8 +94,8 @@ pub(super) fn puzzle_hud(
                 if result.paid_lamports > 0 {
                     ui.label(
                         egui::RichText::new(format!(
-                            "Paid {:.3} SOL",
-                            result.paid_lamports as f64 / LAMPORTS_PER_SOL
+                            "Paid {}",
+                            crate::ui::money::lamports(result.paid_lamports.max(0) as u64)
                         ))
                         .color(UiColors::SUCCESS),
                     );

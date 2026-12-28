@@ -79,12 +79,10 @@ pub(in super::super) fn ui_solana_lobby(ui: &mut egui::Ui, ctx: &mut MainMenuUIC
         }
         Layout::item_space(ui);
 
-        // Report the actual chain denomination. A fiat conversion of devnet
-        // test SOL must not appear to be a spendable dollar wallet balance.
         let balance = lobby.cached_balance;
         let wallet_ready = lobby.cached_keypair_bytes.is_some();
         if wallet_ready {
-            let balance_text = format!("Wallet balance: {balance:.4} devnet SOL");
+            let balance_text = format!("Wallet balance: {}", crate::ui::money::sol(balance.into()));
             ui.label(egui::RichText::new(balance_text).color(egui::Color32::GOLD));
         } else {
             ui.colored_label(egui::Color32::from_rgb(200, 200, 210), "Wallet not connected");
@@ -337,18 +335,11 @@ pub(in super::super) fn ui_solana_lobby(ui: &mut egui::Ui, ctx: &mut MainMenuUIC
                 // Pot preview
                 let wager = lobby.wager_sol;
                 if wager > 0.0 {
-                    let pot_line = match usd_per_sol.filter(|r| *r > 0.0) {
-                        Some(rate) => format!(
-                            "Your escrow: ${:.2}  |  Total pot: ${:.2}",
-                            wager as f64 * rate,
-                            wager as f64 * 2.0 * rate
-                        ),
-                        None => format!(
-                            "Your escrow: {:.4} SOL  |  Total pot: {:.4} SOL",
-                            wager,
-                            wager * 2.0
-                        ),
-                    };
+                    let pot_line = format!(
+                        "Your escrow: {}  |  Total pot: {}",
+                        crate::ui::money::sol(wager.into()),
+                        crate::ui::money::sol(f64::from(wager) * 2.0)
+                    );
                     ui.label(
                         egui::RichText::new(pot_line)
                             .color(egui::Color32::GOLD)
@@ -603,7 +594,10 @@ pub(super) fn render_stake_recovery(
                             };
                             ui.horizontal_wrapped(|ui| {
                                 ui.strong(format!("#{short}")).on_hover_text(&id);
-                                ui.label(format!("Your stake: {sol:.5} SOL"));
+                                ui.label(format!(
+                                    "Your stake: {}",
+                                    crate::ui::money::sol(sol.into())
+                                ));
                                 if (wager.action == RecoveryAction::UndelegationRequired
                                     || wager.cancellable_in_secs.is_some())
                                     && ui

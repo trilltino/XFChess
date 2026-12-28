@@ -307,9 +307,6 @@ pub(super) fn wallet_connect_overlay_message(poller: &WalletBridgePoller) -> &'s
 #[derive(Default, Clone)]
 pub struct WalletBridgeData {
     pub sol_balance: f64,
-    pub usd_balance: Option<f64>,
-    pub sol_usd_rate: f64,
-    pub sol_gbp_rate: f64,
     pub balance_loaded: bool,
 }
 
@@ -340,7 +337,7 @@ pub struct BridgeStatus {
 pub struct WalletBridgePoller {
     pub status_rx: Option<crossbeam_channel::Receiver<Result<BridgeStatus, String>>>,
     pub bridge_status_error: Option<String>,
-    pub balance_rx: Option<crossbeam_channel::Receiver<(f64, f64, f64)>>,
+    pub balance_rx: Option<crossbeam_channel::Receiver<f64>>,
     pub me_rx: Option<crossbeam_channel::Receiver<Result<BridgeMeResp, String>>>,
     pub timer: f32,
     pub profile_retry_timer: f32,
@@ -585,17 +582,10 @@ pub(super) fn poll_wallet_bridge(
                         poller.balance_rx = Some(brx);
                         let data_arc = poller.data.clone();
                         crate::core::net_task::spawn_detached("main_menu", move || {
-                            let (sol, usd_per_sol, gbp_per_sol) = fetch_sol_rates(&pk);
-                            let _ = btx.send((sol, usd_per_sol, gbp_per_sol));
+                            let sol = fetch_sol_balance(&pk);
+                            let _ = btx.send(sol);
                             let mut d = data_arc.lock();
                             d.sol_balance = sol;
-                            d.usd_balance = if usd_per_sol > 0.0 {
-                                Some(sol * usd_per_sol)
-                            } else {
-                                None
-                            };
-                            d.sol_usd_rate = usd_per_sol;
-                            d.sol_gbp_rate = gbp_per_sol;
                             d.balance_loaded = true;
                         });
                     }
@@ -614,18 +604,11 @@ pub(super) fn poll_wallet_bridge(
     }
 
     if let Some(ref rx) = poller.balance_rx {
-        if let Ok((sol, usd_per_sol, gbp_per_sol)) = rx.try_recv() {
+        if let Ok(sol) = rx.try_recv() {
             poller.balance_rx = None;
             let mut d = poller.data.lock();
             d.sol_balance = sol;
-            d.usd_balance = if usd_per_sol > 0.0 {
-                Some(sol * usd_per_sol)
-            } else {
-                None
-            };
             d.balance_loaded = true;
-            d.sol_usd_rate = usd_per_sol;
-            d.sol_gbp_rate = gbp_per_sol;
         }
     }
 
@@ -691,9 +674,6 @@ pub(super) fn sync_bridge_pubkey_to_solana(
         let data = poller.data.lock();
         if data.sol_balance > 0.0 {
             state.balance = data.sol_balance;
-        }
-        if let Some(usd) = data.usd_balance {
-            state.cached_usd_balance = Some(usd);
         }
     }
 
@@ -998,13 +978,12 @@ fn login_token(_client: &reqwest::blocking::Client) -> Result<String, String> {
         .ok_or_else(|| "Not signed in".to_string())
 }
 
-pub(super) fn fetch_sol_rates(pubkey: &str) -> (f64, f64, f64) {
-    let client = match reqwest::blocking::Client::builder()
+pub(super) fn fetch_sol_balance(pubkey: &str) -> f64 {
+    let Ok(client) = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(8))
         .build()
-    {
-        Ok(c) => c,
-        Err(_) => return (0.0, 0.0, 0.0),
+    else {
+        return 0.0;
     };
 
     // Read the balance from the network the game plays on: this value gates wagers.
@@ -1017,65 +996,18 @@ pub(super) fn fetch_sol_rates(pubkey: &str) -> (f64, f64, f64) {
             "/mainnet"
         }
     );
-    let pubkey = pubkey.to_string();
-    let balance_client = client.clone();
-    let balance_handle = std::thread::spawn(move || {
-        let body = serde_json::json!({
-            "jsonrpc": "2.0", "id": 1,
-            "method": "getBalance",
-            "params": [pubkey, { "commitment": "confirmed" }]
-        });
-        balance_client
-            .post(&balance_url)
-            .json(&body)
-            .send()
-            .ok()
-            .and_then(|r| r.json::<serde_json::Value>().ok())
-            .and_then(|j| j["result"]["value"].as_u64())
-            .map(|lamports| lamports as f64 / 1_000_000_000.0)
-            .unwrap_or(0.0)
+    let body = serde_json::json!({
+        "jsonrpc": "2.0", "id": 1,
+        "method": "getBalance",
+        "params": [pubkey, { "commitment": "confirmed" }]
     });
-
-    // Test SOL has no cash value, so devnet builds show SOL and never a converted price.
-    if crate::core::IS_DEVNET {
-        return (balance_handle.join().unwrap_or(0.0), 0.0, 0.0);
-    }
-
-    // Fetch conversion rates through vps_base so release builds use their configured backend.
-    let rates_url = format!(
-        "{}/api/rates/all",
-        crate::multiplayer::network::vps::vps_base()
-    );
-    let rates_json = client
-        .get(rates_url)
+    client
+        .post(&balance_url)
+        .json(&body)
         .send()
         .ok()
-        .and_then(|r| r.json::<serde_json::Value>().ok());
-
-    let usd_per_sol = rates_json
-        .as_ref()
-        .and_then(|j| j["rates"]["usd"].as_f64())
-        .or_else(|| {
-            client
-                .get("https://api.coingecko.com/api/v3/simple/price?ids=solana&vs_currencies=usd")
-                .send()
-                .ok()
-                .and_then(|r| r.json::<serde_json::Value>().ok())
-                .and_then(|j| j["solana"]["usd"].as_f64())
-        })
-        .unwrap_or(0.0);
-
-    let gbp_per_sol = rates_json
-        .and_then(|j| j["rates"]["gbp"].as_f64())
-        .unwrap_or({
-            if usd_per_sol > 0.0 {
-                usd_per_sol * 0.787
-            } else {
-                0.0
-            }
-        });
-
-    let sol = balance_handle.join().unwrap_or(0.0);
-
-    (sol, usd_per_sol, gbp_per_sol)
+        .and_then(|r| r.json::<serde_json::Value>().ok())
+        .and_then(|j| j["result"]["value"].as_u64())
+        .map(|lamports| lamports as f64 / 1_000_000_000.0)
+        .unwrap_or(0.0)
 }

@@ -136,10 +136,7 @@ pub(super) fn render_welcome_panel(
                         ui,
                         "Play 3D chess against the engine, friends, or players online.",
                     );
-                    para(
-                        ui,
-                        "Wagered games use devnet test SOL, which has no cash value.",
-                    );
+                    para(ui, "Beta wagers are for testing and have no cash value.");
                     para(ui, "Help shape what XFChess becomes.");
 
                     ui.add_space(2.0);
@@ -517,7 +514,7 @@ pub(super) fn render_play_online_panel(ui: &mut egui::Ui, cx: &mut MainMenuUICon
     if item_expandable_tip(
         ui,
         "Solana Multiplayer",
-        "Wager devnet test SOL on the outcome — payouts settle on-chain. Test SOL has no cash value. Requires a connected wallet.",
+        "Wager on the outcome — payouts settle on-chain. Beta wagers have no cash value. Requires a connected wallet.",
         W,
     ) {
         *cx.menu_panel = MenuPanel::SolanaConnect;
@@ -902,7 +899,6 @@ pub(super) fn render_settings_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContex
             {
                 let mut d = cx.wallet_bridge.data.lock();
                 d.sol_balance = 0.0;
-                d.usd_balance = None;
                 d.balance_loaded = false;
             }
             #[cfg(feature = "solana")]

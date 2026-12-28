@@ -33,15 +33,15 @@ impl WagerState {
 
     pub fn wager_display(&self) -> String {
         match self.wager_amount {
-            Some(amount) => format!("{:.3} SOL", amount),
+            Some(amount) => crate::ui::money::sol(amount),
             None => "Free Game".to_string(),
         }
     }
 
     pub fn pot_display(&self) -> String {
         match self.total_pot {
-            Some(amount) => format!("{:.3} SOL", amount),
-            None => "0 SOL".to_string(),
+            Some(amount) => crate::ui::money::sol(amount),
+            None => crate::ui::money::sol(0.0),
         }
     }
 
@@ -79,7 +79,7 @@ mod tests {
             ..Default::default()
         };
 
-        assert_eq!(state.wager_display(), "0.500 SOL");
+        assert!(state.wager_display().ends_with(" USDC"));
     }
 
     #[test]

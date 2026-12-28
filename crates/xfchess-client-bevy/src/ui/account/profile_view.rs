@@ -327,9 +327,8 @@ pub fn profile_view_ui(
                                 if entry.stake_amount > 0.0 {
                                     ui.add_space(4.0);
                                     ui.label(
-                                        egui::RichText::new(format!(
-                                            "{:.3} SOL",
-                                            entry.stake_amount
+                                        egui::RichText::new(crate::ui::money::sol(
+                                            entry.stake_amount,
                                         ))
                                         .color(egui::Color32::from_rgb(230, 57, 70))
                                         .size(crate::ui::responsive::small(10.0)),

@@ -6,6 +6,7 @@ pub mod egui_ext;
 pub mod game;
 pub mod menus;
 pub mod modal;
+pub mod money;
 pub mod performance;
 pub mod responsive;
 pub mod styles;

@@ -275,16 +275,6 @@ pub(in super::super) fn render_braid_lobby_screen(ui: &mut egui::Ui, ctx: &mut M
 
     let region_label = &ctx.backend_region.label;
     let region_latency = ctx.backend_region.latency_ms;
-    #[cfg(feature = "solana")]
-    let usd_per_sol = ctx
-        .sol_usd_wager_rate
-        .as_ref()
-        .and_then(|r| r.current.as_ref())
-        .map(|s| s.usd_per_sol)
-        .filter(|r| *r > 0.0);
-    #[cfg(not(feature = "solana"))]
-    let usd_per_sol: Option<f64> = None;
-
     egui::ScrollArea::vertical().show(ui, |ui| {
         for game in &games {
             let name = game.username.as_deref().unwrap_or(game.display_name.as_str());
@@ -296,10 +286,7 @@ pub(in super::super) fn render_braid_lobby_screen(ui: &mut egui::Ui, ctx: &mut M
                 format!("{} min", mins)
             };
             let stake_str = if game.stake_amount > 0.0 {
-                match usd_per_sol {
-                    Some(rate) => format!("${:.2}", game.stake_amount * rate),
-                    None => format!("{:.3} SOL", game.stake_amount),
-                }
+                crate::ui::money::sol(game.stake_amount)
             } else {
                 "Free".to_string()
             };
