@@ -123,16 +123,6 @@ pub fn wager_ui_system(
                         ui.label(egui::RichText::new(color_text).color(color_value).strong());
                     });
                 }
-
-                // Warning for wager games
-                if wager_state.has_wager() {
-                    ui.separator();
-                    ui.label(
-                        egui::RichText::new("This is a real money game!")
-                            .color(egui::Color32::YELLOW)
-                            .small(),
-                    );
-                }
             });
         });
 }
