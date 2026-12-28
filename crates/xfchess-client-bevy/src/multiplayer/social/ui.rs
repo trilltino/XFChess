@@ -150,6 +150,15 @@ fn view(
                         ui.add(egui::Spinner::new().size(14.0));
                     });
                 }
+                // On a phone the dialog scrolls and the Close button at its end starts out of
+                // sight, so there is a second one up here.
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    // Plain "X": the menu fonts have no "✕" glyph.
+                    let close = egui::Button::new("X").min_size(ui.spacing().interact_size);
+                    if ui.add(close).clicked() {
+                        navigation = Some(Navigation::Close);
+                    }
+                });
             });
             if let Some(profile) = friends.profile.as_ref() {
                 ui.label(format!("Local profile: {}", profile.display));
