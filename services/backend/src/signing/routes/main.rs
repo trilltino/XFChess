@@ -1667,7 +1667,7 @@ pub async fn finalize_game(
         if let Some(payees) = payees {
             solana::usdc_accounts::ensure_usdc_accounts(&rpc, fee_payer.next(), &payees)?;
         }
-        Ok(solana::sign_and_submit(&rpc, &session_kp, &[ix])?)
+        solana::sign_and_submit(&rpc, &session_kp, &[ix])
     })
     .await
     .map_err(|e| {

@@ -102,6 +102,7 @@ const SESSION_SCRIPTS: &[Script] = scripts!("session":
     "016_wallet_social",
     "017_rematches",
     "018_sponsored_transactions",
+    "019_seeker_badges",
 );
 
 /// `vault.db`: identity and KYC data, kept apart from game data.

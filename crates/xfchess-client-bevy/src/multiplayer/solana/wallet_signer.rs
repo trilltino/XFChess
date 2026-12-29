@@ -1,13 +1,7 @@
 use bevy::prelude::info;
 use solana_client::rpc_client::RpcClient;
 use solana_commitment_config::CommitmentConfig;
-use solana_sdk::{
-    instruction::Instruction,
-    message::{v0, VersionedMessage},
-    pubkey::Pubkey,
-    signature::{Keypair, NullSigner, Signature, Signer},
-    transaction::{Transaction, VersionedTransaction},
-};
+use solana_sdk::{pubkey::Pubkey, signature::Signature, transaction::VersionedTransaction};
 use xfchess_client_compat::prelude::*;
 
 // Signing goes to the desktop wallet bridge (Tauri) on desktop and to the native
@@ -616,6 +610,12 @@ fn submit_signed_to_rpc(rpc_url: &str, signed_bytes: &[u8]) -> Result<Signature,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use solana_sdk::{
+        instruction::Instruction,
+        message::{v0, VersionedMessage},
+        signature::{Keypair, NullSigner, Signer},
+        transaction::Transaction,
+    };
 
     fn transaction_pair() -> Result<(Vec<u8>, Vec<u8>), Box<dyn std::error::Error>> {
         let wallet = Keypair::new();

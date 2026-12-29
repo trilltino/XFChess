@@ -942,6 +942,77 @@ async fn offchain_username_does_not_imply_onchain_profile() -> anyhow::Result<()
     Ok(())
 }
 
+/// The request the Android game sends after the wallet signs `nonce` into a SIWS message.
+async fn siws_sign_in_body(kp: &Keypair, nonce: &str, issued_at: &str) -> anyhow::Result<Value> {
+    use base64::Engine as _;
+    let wallet = kp.pubkey().to_string();
+    let message = format!(
+        "xfchess.com wants you to sign in with your Solana account:\n{wallet}\n\n\
+         Sign in to XFChess.\n\nURI: https://xfchess.com\nVersion: 1\nNonce: {nonce}\n\
+         Issued At: {issued_at}"
+    );
+    Ok(json!({
+        "wallet": wallet,
+        "signature": kp.sign_message(message.as_bytes()).to_string(),
+        "message": base64::engine::general_purpose::STANDARD.encode(message),
+    }))
+}
+
+async fn siws_challenge(app: &TestApp) -> anyhow::Result<(String, String)> {
+    let (status, body) = app
+        .post_json("/api/auth/siws-signin-challenge", &json!({}))
+        .await?;
+    assert_eq!(status, StatusCode::OK, "challenge: {body}");
+    Ok((
+        body["nonce"].as_str().context("nonce")?.to_string(),
+        body["issued_at"].as_str().context("issued_at")?.to_string(),
+    ))
+}
+
+#[tokio::test]
+async fn siws_sign_in_registers_once_and_refuses_a_replay() -> anyhow::Result<()> {
+    let app = spawn_app().await?;
+    let kp = Keypair::new();
+
+    let (nonce, issued_at) = siws_challenge(&app).await?;
+    let request = siws_sign_in_body(&kp, &nonce, &issued_at).await?;
+    let (status, first) = app.post_json("/api/auth/siws-signin", &request).await?;
+    assert_eq!(status, StatusCode::OK, "sign in: {first}");
+    assert_eq!(first["wallet"], kp.pubkey().to_string());
+
+    let (status, body) = app.post_json("/api/auth/siws-signin", &request).await?;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "replay: {body}");
+
+    // The next sign-in logs into the same account.
+    let (nonce, issued_at) = siws_challenge(&app).await?;
+    let request = siws_sign_in_body(&kp, &nonce, &issued_at).await?;
+    let (status, second) = app.post_json("/api/auth/siws-signin", &request).await?;
+    assert_eq!(status, StatusCode::OK, "sign in again: {second}");
+    assert_eq!(second["username"], first["username"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn siws_sign_in_refuses_unissued_nonces_and_bad_messages() -> anyhow::Result<()> {
+    let app = spawn_app().await?;
+    let kp = Keypair::new();
+    let (nonce, issued_at) = siws_challenge(&app).await?;
+
+    let unissued = siws_sign_in_body(&kp, "0000000000000000", &issued_at).await?;
+    let (status, body) = app.post_json("/api/auth/siws-signin", &unissued).await?;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "unissued nonce: {body}");
+
+    // Someone else's signature neither signs in nor uses up the nonce.
+    let mut forged = siws_sign_in_body(&kp, &nonce, &issued_at).await?;
+    let good = forged.clone();
+    forged["signature"] = json!(Keypair::new().sign_message(b"other").to_string());
+    let (status, body) = app.post_json("/api/auth/siws-signin", &forged).await?;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "forged: {body}");
+    let (status, body) = app.post_json("/api/auth/siws-signin", &good).await?;
+    assert_eq!(status, StatusCode::OK, "still usable: {body}");
+    Ok(())
+}
+
 async fn siws_token(app: &TestApp, kp: &Keypair) -> anyhow::Result<String> {
     let wallet = kp.pubkey().to_string();
     let (status, body) = app
@@ -1240,7 +1311,7 @@ async fn treasury_refund_never_signs_in_process() -> anyhow::Result<()> {
         .body(Body::from(
             serde_json::to_vec(&json!({
                 "wallet": wallet,
-                "lamports": 1_000_000,
+                "amount": "1.00",
                 "reason": "test refund",
                 "admin_token": "test-admin-token",
             }))
@@ -1261,7 +1332,8 @@ async fn treasury_refund_never_signs_in_process() -> anyhow::Result<()> {
     assert_eq!(handoff["binary"], "treasury_signer", "{body}");
     let args = handoff["args"].as_array().context("args array")?;
     assert_eq!(args[0], wallet.as_str());
-    assert_eq!(args[1], "1000000");
+    assert_eq!(args[1], "1.00");
+    assert_eq!(body["amount_units"], 1_000_000, "{body}");
     assert!(handoff.get("command").is_none(), "no shell line: {body}");
 
     Ok(())
@@ -2105,5 +2177,129 @@ async fn the_server_stops_promptly_with_a_game_stream_open() -> anyhow::Result<(
     tokio::time::timeout(Duration::from_secs(5), server).await???;
     let rest = tokio::time::timeout(Duration::from_secs(5), stream.chunk()).await??;
     assert!(rest.is_none(), "the stream ends cleanly, not with an error");
+    Ok(())
+}
+
+#[tokio::test]
+async fn skr_name_lookup_answers_for_a_wallet_without_a_name() -> anyhow::Result<()> {
+    // A mainnet RPC where no account exists.
+    let rpc = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::method("POST"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(json!({
+            "jsonrpc": "2.0", "id": 1, "result": {"value": null}
+        })))
+        .mount(&rpc)
+        .await;
+    let mut app = spawn_app().await?;
+    app.state.skr_names = std::sync::Arc::new(backend::signing::skr_names::SkrNameResolver::new(
+        Some(rpc.uri()),
+    ));
+
+    let wallet = Keypair::new().pubkey();
+    let (status, body) = app.get(&format!("/api/skr/{wallet}")).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({ "name": null }));
+    let asked = rpc.received_requests().await.map_or(0, |seen| seen.len());
+    assert_eq!(asked, 1, "only the main domain account is read");
+    Ok(())
+}
+
+#[tokio::test]
+async fn skr_name_lookup_rejects_a_bad_wallet() -> anyhow::Result<()> {
+    let app = spawn_app().await?;
+    let (status, _) = app.get("/api/skr/not-a-wallet").await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    Ok(())
+}
+
+/// An RPC that knows one running game (#77) between `white` and `black`.
+async fn rpc_with_a_game(
+    white: solana_sdk::pubkey::Pubkey,
+    black: solana_sdk::pubkey::Pubkey,
+) -> wiremock::MockServer {
+    use base64::Engine as _;
+    let mut game = vec![0u8; 2_000];
+    game[8..16].copy_from_slice(&77u64.to_le_bytes());
+    game[16..48].copy_from_slice(white.as_ref());
+    game[48..80].copy_from_slice(black.as_ref());
+    game[80] = 2; // Active
+    let data = base64::engine::general_purpose::STANDARD.encode(game);
+    let answer = move |request: &wiremock::Request| {
+        let call: Value = serde_json::from_slice(&request.body).unwrap_or_default();
+        let value = match call["method"].as_str() {
+            Some("getAccountInfo") => json!({
+                "data": [data, "base64"], "executable": false, "lamports": 1, "rentEpoch": 0,
+                "owner": "6idpQeH5YzXUT4sg8mG8dzxdK7ytmxfEyWkzUcNJJv4N", "space": 2_000,
+            }),
+            Some("getBalance") => json!(1_000_000_000u64),
+            Some("getLatestBlockhash") => json!({
+                "blockhash": solana_sdk::hash::Hash::new_from_array([7; 32]).to_string(),
+                "lastValidBlockHeight": 100,
+            }),
+            _ => Value::Null,
+        };
+        wiremock::ResponseTemplate::new(200).set_body_json(json!({
+            "jsonrpc": "2.0", "id": call["id"],
+            "result": { "context": { "slot": 1 }, "value": value },
+        }))
+    };
+    let rpc = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::method("POST"))
+        .respond_with(answer)
+        .mount(&rpc)
+        .await;
+    rpc
+}
+
+#[tokio::test]
+async fn a_player_gets_a_paid_resignation_to_sign() -> anyhow::Result<()> {
+    use base64::Engine as _;
+    let (white, black) = (Keypair::new(), Keypair::new());
+    let rpc = rpc_with_a_game(white.pubkey(), black.pubkey()).await;
+    let mut app = spawn_app().await?;
+    app.state.solana_rpc =
+        std::sync::Arc::new(solana_client::rpc_client::RpcClient::new(rpc.uri()));
+    let payer = app.state.feepayer.all()[0].pubkey();
+
+    let token = app.state.jwt.issue(&white.pubkey().to_string())?;
+    let action = json!({ "action": "resign" });
+    let (status, body) = app
+        .send_auth("POST", "/game/77/action", Some(&token), Some(&action))
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["er_endpoint"].is_null());
+
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(body["transaction"].as_str().context("transaction")?)?;
+    let tx: solana_sdk::transaction::Transaction = bincode::deserialize(&bytes)?;
+    assert_eq!(tx.message.account_keys[0], payer, "we pay");
+    assert_eq!(tx.message.header.num_required_signatures, 2);
+    assert_eq!(
+        tx.message.account_keys[1],
+        white.pubkey(),
+        "the player signs"
+    );
+    let unsigned = solana_sdk::signature::Signature::default();
+    assert_ne!(tx.signatures[0], unsigned);
+    assert_eq!(tx.signatures[1], unsigned);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_game_action_is_refused_to_anyone_but_the_players() -> anyhow::Result<()> {
+    let rpc = rpc_with_a_game(Keypair::new().pubkey(), Keypair::new().pubkey()).await;
+    let mut app = spawn_app().await?;
+    app.state.solana_rpc =
+        std::sync::Arc::new(solana_client::rpc_client::RpcClient::new(rpc.uri()));
+    let action = json!({ "action": "resign" });
+
+    let (status, _) = app.post_json("/game/77/action", &action).await?;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "not signed in");
+
+    let token = app.state.jwt.issue(&Keypair::new().pubkey().to_string())?;
+    let (status, body) = app
+        .send_auth("POST", "/game/77/action", Some(&token), Some(&action))
+        .await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a stranger: {body}");
     Ok(())
 }

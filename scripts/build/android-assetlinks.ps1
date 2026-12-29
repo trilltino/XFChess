@@ -2,7 +2,8 @@
 # that https://xfchess.com and the XFChess app belong together. Wallets that check the
 # connecting app's identity (Mobile Wallet Adapter) read this file.
 #
-# Run it once the release signing key exists, then deploy the website:
+# Run it once the release signing key exists, commit the file, then deploy the website and
+# its nginx config (infra/ops/nginx/routes.conf):
 #
 #   android-assetlinks.ps1 -Apk path\to\XFChess-android-arm64-<ver>.apk
 #       reads the certificate from a release APK (for example the one CI attached to a release)

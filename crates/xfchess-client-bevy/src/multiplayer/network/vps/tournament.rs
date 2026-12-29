@@ -109,8 +109,7 @@ fn player_label(name: &Option<String>, pubkey: &Option<String>) -> String {
         return n.clone();
     }
     match pubkey.as_deref() {
-        Some(p) if p.len() > 8 => format!("{}…{}", &p[..4], &p[p.len() - 4..]),
-        Some(p) => p.to_string(),
+        Some(p) => super::wallet_label(p),
         None => "TBD".to_string(),
     }
 }

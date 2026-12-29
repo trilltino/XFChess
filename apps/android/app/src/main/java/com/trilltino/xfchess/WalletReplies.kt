@@ -28,6 +28,10 @@ object WalletReplies {
 
     /** `{"pubkey":"<base58>"}`, the connect reply. Base58 never needs escaping. */
     fun connected(pubkeyBase58: String): ByteArray = text("{\"pubkey\":\"$pubkeyBase58\"}")
+
+    /** The sign-in reply: the signed message in base64, the key and signature in base58. */
+    fun signedIn(pubkeyBase58: String, messageBase64: String, signatureBase58: String): ByteArray =
+        text("{\"pubkey\":\"$pubkeyBase58\",\"message\":\"$messageBase64\",\"signature\":\"$signatureBase58\"}")
 }
 
 /** Request numbers, shared with WalletOp in native_wallet.rs. */
@@ -38,6 +42,7 @@ object WalletOps {
     const val SIGN_AND_SEND = 4
     const val DISCONNECT = 5
     const val AVAILABLE = 6
+    const val SIGN_IN = 7
 
     const val PROVIDER_MWA = 1
     const val PROVIDER_PRIVY = 2

@@ -17,7 +17,6 @@
   "GET /api/auth/lichess/callback": "No screen yet, see WIRING_PLAN 6: Lichess login and external ratings.",
   "GET /api/debug/tx/{signature}": "For operators, called by hand.",
   "GET /api/external-elo/status/{pubkey}": "No screen yet, see WIRING_PLAN 6: Lichess login and external ratings.",
-  "GET /api/rates/sol-gbp": "Public read-only data; no client of ours reads it yet.",
   "GET /api/tournament/{id}/build-register-tx": "Public read-only data; no client of ours reads it yet.",
   "GET /api/tournament/{id}/current-round": "Public read-only data; no client of ours reads it yet.",
   "GET /api/tournament/{id}/my-match": "Public read-only data; no client of ours reads it yet.",

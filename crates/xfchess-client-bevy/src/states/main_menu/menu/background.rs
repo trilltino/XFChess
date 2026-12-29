@@ -17,6 +17,10 @@ pub struct MenuCameraOrbit {
     pub height: f32,
     pub speed: f32,
     pub ortho: bool,
+    /// How fast the board is turning now; a swipe or drag changes it.
+    pub velocity: f32,
+    /// The finger (`Some(id)`) or mouse (`None`) holding the board, and its last x.
+    drag: Option<(Option<u64>, f32)>,
 }
 
 impl Default for MenuCameraOrbit {
@@ -27,7 +31,76 @@ impl Default for MenuCameraOrbit {
             height: 14.0,
             speed: 0.10,
             ortho: false,
+            velocity: 0.10,
+            drag: None,
         }
+    }
+}
+
+/// A drag across the whole window turns the board this far.
+const DRAG_TURN: f32 = std::f32::consts::TAU;
+/// The fastest a flick can spin the board, in radians a second.
+const MAX_SPIN: f32 = 12.0;
+/// How quickly a flick dies down to the idle turn, per second.
+const SPIN_FRICTION: f32 = 2.0;
+
+impl MenuCameraOrbit {
+    /// One frame of spin. `dragged` is how far a held board was turned this frame.
+    fn step(&mut self, dt: f32, dragged: Option<f32>) {
+        match dragged {
+            Some(turn) => {
+                self.angle += turn;
+                if dt > 0.0 {
+                    // Averaged, so one uneven frame at release doesn't decide the flick.
+                    let now = (turn / dt).clamp(-MAX_SPIN, MAX_SPIN);
+                    self.velocity += (now - self.velocity) * 0.5;
+                }
+            }
+            None => {
+                self.velocity =
+                    self.speed + (self.velocity - self.speed) * (-SPIN_FRICTION * dt).exp();
+                self.angle += self.velocity * dt;
+            }
+        }
+    }
+
+    /// Follows the finger or mouse that is holding the board and returns the turn it
+    /// asks for, or `None` when nothing holds it. A press on the menu is left to egui.
+    fn follow_drag(
+        &mut self,
+        window_width: f32,
+        mouse: &ButtonInput<MouseButton>,
+        cursor: Option<Vec2>,
+        touches: &Touches,
+        on_menu: impl Fn(Vec2) -> bool,
+    ) -> Option<f32> {
+        let held = match self.drag {
+            Some((Some(id), last)) => touches
+                .get_pressed(id)
+                .map(|touch| (Some(id), last, touch.position().x)),
+            Some((None, last)) => cursor
+                .filter(|_| mouse.pressed(MouseButton::Left))
+                .map(|at| (None, last, at.x)),
+            None => None,
+        };
+        if let Some((id, last, x)) = held {
+            self.drag = Some((id, x));
+            return Some((x - last) / window_width.max(1.0) * DRAG_TURN);
+        }
+
+        let pressed = touches
+            .iter_just_pressed()
+            .map(|touch| (Some(touch.id()), touch.position()))
+            .next()
+            .or_else(|| {
+                cursor
+                    .filter(|_| mouse.just_pressed(MouseButton::Left))
+                    .map(|at| (None, at))
+            });
+        self.drag = pressed
+            .filter(|(_, at)| !on_menu(*at))
+            .map(|(id, at)| (id, at.x));
+        self.drag.map(|_| 0.0)
     }
 }
 
@@ -256,6 +329,9 @@ pub fn orbit_camera_system(
     mut orbit: ResMut<MenuCameraOrbit>,
     cam: Res<crate::PersistentEguiCamera>,
     mut query: Query<(&mut Transform, &mut Projection), With<Camera3d>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    touches: Res<Touches>,
+    mut contexts: bevy_egui::EguiContexts,
 ) {
     if !dialogs.is_open() && keyboard.just_pressed(KeyCode::KeyV) {
         orbit.ortho = !orbit.ortho;
@@ -290,7 +366,23 @@ pub fn orbit_camera_system(
     if !matches!(*proj, Projection::Perspective(_)) {
         *proj = Projection::default();
     }
-    orbit.angle += orbit.speed * time.delta_secs();
+    let dragged = match (windows.single(), contexts.ctx_mut()) {
+        (Ok(window), Ok(ctx)) => {
+            let zoom = ctx.zoom_factor();
+            orbit.follow_drag(
+                window.width(),
+                &mouse,
+                window.cursor_position(),
+                &touches,
+                |at| {
+                    ctx.layer_id_at(bevy_egui::egui::pos2(at.x / zoom, at.y / zoom))
+                        .is_some()
+                },
+            )
+        }
+        _ => None,
+    };
+    orbit.step(time.delta_secs(), dragged);
     let compact_height = windows
         .single()
         .map(Window::height)
@@ -320,6 +412,39 @@ pub fn orbit_camera_system(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drag_turns_the_board_and_a_flick_slows_to_the_idle_turn() {
+        let mut orbit = MenuCameraOrbit::default();
+        orbit.step(0.016, Some(0.2));
+        assert_eq!(orbit.angle, 0.2);
+        assert!(orbit.velocity > orbit.speed);
+        for _ in 0..600 {
+            orbit.step(0.016, None);
+        }
+        assert!((orbit.velocity - orbit.speed).abs() < 1e-3);
+    }
+
+    #[test]
+    fn only_a_press_off_the_menu_takes_hold_of_the_board() {
+        let mut mouse = ButtonInput::<MouseButton>::default();
+        mouse.press(MouseButton::Left);
+        let touches = Touches::default();
+        let at = |x| Some(Vec2::new(x, 100.0));
+
+        let mut orbit = MenuCameraOrbit::default();
+        assert_eq!(
+            orbit.follow_drag(800.0, &mouse, at(100.0), &touches, |_| true),
+            None
+        );
+        assert_eq!(
+            orbit.follow_drag(800.0, &mouse, at(500.0), &touches, |_| false),
+            Some(0.0)
+        );
+        mouse.clear();
+        let turn = orbit.follow_drag(800.0, &mouse, at(600.0), &touches, |_| false);
+        assert_eq!(turn, Some(DRAG_TURN / 8.0));
+    }
 
     #[test]
     fn the_board_moves_right_by_the_asked_share_of_the_window() {

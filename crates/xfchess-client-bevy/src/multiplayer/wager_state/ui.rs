@@ -68,7 +68,7 @@ pub fn wager_ui_system(wager_state: Res<WagerState>, mut contexts: EguiContexts)
                         } else {
                             "This is a real money game!"
                         })
-                        .color(egui::Color32::YELLOW)
+                        .color(egui::Color32::from_rgb(200, 200, 210))
                         .small(),
                     );
                 }

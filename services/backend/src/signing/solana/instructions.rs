@@ -130,6 +130,7 @@ pub fn hold_game_ix(
 
 /// Decides a held or disputed game. `winner` None is a draw. Signed by the review key or
 /// the dispute key. `usdc_deposit_to`: for a game staked in USDC, its `fee_payer`.
+#[allow(clippy::too_many_arguments)]
 pub fn resolve_dispute_ix(
     program_id: &Pubkey,
     game_id: u64,
@@ -712,6 +713,7 @@ pub fn claim_timeout_ix(program_id: &Pubkey, caller: &Pubkey, game_id: u64) -> I
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn finalize_game_ix(
     program_id: &Pubkey,
     game_id: u64,

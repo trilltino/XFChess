@@ -237,6 +237,9 @@ pub(super) fn render_profile_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
                 .strong()
                 .family(egui::FontFamily::Proportional),
         );
+        if cx.player_identity.seeker_owner {
+            crate::ui::game::game_ui::seeker_badge(ui);
+        }
         ui.add_space(4.0);
 
         let elo = cx.player_identity.display_elo();
@@ -298,11 +301,7 @@ pub(super) fn render_profile_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
         }
 
         if let Some(ref pk) = cx.wallet_bridge.known_pubkey.clone() {
-            let short = format!(
-                "{}...{}",
-                &pk[..6.min(pk.len())],
-                &pk[pk.len().saturating_sub(4)..]
-            );
+            let short = crate::multiplayer::network::vps::wallet_label(pk);
             ui.horizontal(|ui| {
                 ui.label(
                     egui::RichText::new("Wallet")

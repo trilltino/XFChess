@@ -27,6 +27,23 @@ class WalletRepliesTest {
     }
 
     @Test
+    fun sign_in_reply_is_the_json_the_game_parses() {
+        val reply = WalletReplies.signedIn("Key", "bWVz+2FnZQ==", "Sig")
+        assertEquals(
+            "{\"pubkey\":\"Key\",\"message\":\"bWVz+2FnZQ==\",\"signature\":\"Sig\"}",
+            String(reply.copyOfRange(2, reply.size), Charsets.UTF_8),
+        )
+    }
+
+    @Test
+    fun a_wallet_that_cannot_sign_in_differs_from_one_that_declined() {
+        val params = JsonRpc20Client.JsonRpc20RemoteException(-32602, "bad params", null)
+        assertEquals(true, WalletBridge.signInUnsupported(ExecutionException(params)))
+        val declined = JsonRpc20Client.JsonRpc20RemoteException(ProtocolContract.ERROR_NOT_SIGNED, "declined", null)
+        assertEquals(false, WalletBridge.signInUnsupported(ExecutionException(declined)))
+    }
+
+    @Test
     fun a_declined_request_is_reported_as_rejected_even_when_wrapped() {
         val declined = JsonRpc20Client.JsonRpc20RemoteException(ProtocolContract.ERROR_NOT_SIGNED, "declined", null)
         val reply = WalletBridge.classifyMwaFailure("failed", ExecutionException(declined))

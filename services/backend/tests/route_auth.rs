@@ -65,6 +65,7 @@ fn table() -> Vec<(String, String, Class)> {
         ("GET", "/api/runtime-info", Public),
         ("GET", "/api/client/policy", Public),
         ("GET", "/api/rates/platform-fee", Public),
+        ("GET", "/api/skr/{wallet}", Public),
         ("GET", "/api/tournaments", Public),
         ("GET", "/tournaments", Public),
         ("GET", "/api/tournaments/my", Public),
@@ -128,6 +129,7 @@ fn table() -> Vec<(String, String, Class)> {
         ("POST", "/api/rpc/mainnet", Public),
         // ── Wallet JWT enforced before the handler ──────────────────────────────────
         ("GET", "/api/auth/me", Wallet),
+        ("GET", "/api/auth/seeker-badge", Wallet),
         ("POST", "/api/auth/logout", Wallet),
         ("POST", "/api/auth/sync-profile", Wallet),
         ("GET", "/api/money-actions/by-scope", Wallet),
@@ -156,6 +158,8 @@ fn table() -> Vec<(String, String, Class)> {
         // ── Credential checked inside the handler ───────────────────────────────────
         ("POST", "/api/auth/siws-challenge", Handler),
         ("POST", "/api/auth/siws-verify", Handler),
+        ("POST", "/api/auth/siws-signin", Handler),
+        ("POST", "/api/auth/siws-signin-challenge", Public),
         ("POST", "/api/auth/login", Handler),
         ("POST", "/api/auth/login-email", Handler),
         ("POST", "/api/auth/register", Handler),

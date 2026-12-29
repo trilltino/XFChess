@@ -106,8 +106,12 @@ pub struct SolanaLobbyState {
     pub game_id_input: String,
     pub status: LobbyStatus,
     pub tx_rx: Option<oneshot::Receiver<Result<u64, String>>>,
-    pub lookup_rx: Option<oneshot::Receiver<Result<(u64, u64), String>>>,
-    pub opponent_poll_rx: Option<oneshot::Receiver<Result<(), String>>>,
+    pub lookup_rx: Option<oneshot::Receiver<Result<(u64, u64, Pubkey), String>>>,
+    /// Host of the game in [`LobbyStatus::Fetched`].
+    pub fetched_host: Option<Pubkey>,
+    /// Joiner of the game in [`LobbyStatus::OpponentJoined`].
+    pub joined_opponent: Option<Pubkey>,
+    pub opponent_poll_rx: Option<oneshot::Receiver<Result<Pubkey, String>>>,
     pub game_start_poll_rx: Option<oneshot::Receiver<Result<(), String>>>,
     pub cancel_rx: Option<oneshot::Receiver<Result<CancelOutcome, String>>>,
     pub money_flow: crate::multiplayer::solana::money_flow::MoneyFlowState,
@@ -160,6 +164,8 @@ impl Default for SolanaLobbyState {
             status: LobbyStatus::default(),
             tx_rx: None,
             lookup_rx: None,
+            fetched_host: None,
+            joined_opponent: None,
             opponent_poll_rx: None,
             game_start_poll_rx: None,
             cancel_rx: None,

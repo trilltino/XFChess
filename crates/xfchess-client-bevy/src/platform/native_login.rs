@@ -1,10 +1,15 @@
 //! Signing in with a native wallet (Android).
 //!
-//! The same exchange the desktop wallet window makes, done by the game itself:
-//! connect the wallet, ask the backend whether the wallet has an account, sign
-//! `xfchess:login:<ts>` or `xfchess:register:<ts>`, and keep the login token the
-//! backend returns. Both providers use it: a Privy embedded wallet signs the
-//! message without a prompt, an installed wallet app shows one.
+//! An installed wallet app is asked to Sign In With Solana while it connects, so
+//! one approval does both: the backend issues a nonce, the wallet signs a message
+//! carrying it, and the backend checks it and returns the login token.
+//!
+//! Otherwise (Privy, or a wallet or server without sign-in) it is the exchange the
+//! desktop wallet window makes, done by the game itself: connect the wallet, ask
+//! the backend whether the wallet has an account, sign `xfchess:login:<ts>` or
+//! `xfchess:register:<ts>`, and keep the login token the backend returns. A Privy
+//! embedded wallet signs the message without a prompt, an installed wallet app
+//! shows one.
 
 use super::native_wallet::{self, WalletError, WalletOp, WalletReply};
 use super::wallet_session::{self, WalletProvider, WalletSession};
@@ -161,17 +166,112 @@ impl From<WalletError> for ConnectFailure {
     }
 }
 
+#[derive(serde::Deserialize)]
+struct SignInChallenge {
+    nonce: String,
+    issued_at: String,
+}
+
+#[derive(serde::Deserialize)]
+struct SignInReply {
+    pubkey: String,
+    message: String,
+    signature: String,
+}
+
+/// How a one-approval sign-in ended, when it did not fail outright.
+enum SignIn {
+    Done(WalletSession),
+    /// Use the two-step exchange instead, with the wallet's address if it is connected.
+    TwoStep(Option<String>),
+}
+
 fn connect_and_login(provider: WalletProvider) -> Result<WalletSession, ConnectFailure> {
-    let reply = native_wallet::request(WalletOp::Connect, provider, &[])?;
-    let reply: ConnectReply = serde_json::from_slice(&reply.into_bytes())
-        .map_err(|e| format!("The wallet sent an unreadable connect reply: {e}"))?;
-    let key = parse_pubkey(&reply.pubkey)?;
+    let connected = match provider {
+        WalletProvider::Mwa => match sign_in(provider)? {
+            SignIn::Done(session) => return Ok(session),
+            SignIn::TwoStep(connected) => connected,
+        },
+        WalletProvider::Privy => None,
+    };
+    two_step_login(provider, connected)
+}
+
+/// Connect and Sign In With Solana in one wallet approval.
+fn sign_in(provider: WalletProvider) -> Result<SignIn, ConnectFailure> {
+    let base = backend::vps_base();
+    let client = backend::client_fast()?;
+    // A server without this route, or out of reach, is left to the two-step exchange.
+    let challenge = client
+        .post(format!("{base}/api/auth/siws-signin-challenge"))
+        .send()
+        .ok()
+        .filter(|resp| resp.status().is_success())
+        .and_then(|resp| resp.json::<SignInChallenge>().ok());
+    let Some(challenge) = challenge else {
+        return Ok(SignIn::TwoStep(None));
+    };
+
+    set_progress(ConnectProgress::Working(
+        "Approve the sign-in in your wallet…",
+    ));
+    let request = serde_json::json!({
+        "nonce": challenge.nonce,
+        "issuedAt": challenge.issued_at,
+    });
+    let reply =
+        match native_wallet::request(WalletOp::SignIn, provider, request.to_string().as_bytes()) {
+            Ok(reply) => reply,
+            Err(WalletError::Unsupported(_)) => return Ok(SignIn::TwoStep(None)),
+            Err(error) => return Err(error.into()),
+        };
+    let reply: SignInReply = serde_json::from_slice(&reply.into_bytes())
+        .map_err(|e| format!("The wallet sent an unreadable sign-in reply: {e}"))?;
+    parse_pubkey(&reply.pubkey)?;
+
+    set_progress(ConnectProgress::Working("Signing in…"));
+    let resp = client
+        .post(format!("{base}/api/auth/siws-signin"))
+        .json(&serde_json::json!({
+            "wallet": reply.pubkey,
+            "message": reply.message,
+            "signature": reply.signature,
+        }))
+        .send()
+        .map_err(|e| format!("Could not reach XFChess: {e}"))?;
+    let status = resp.status();
+    // A wallet may write the message in a way the server does not take.
+    if status == reqwest::StatusCode::BAD_REQUEST || status == reqwest::StatusCode::UNAUTHORIZED {
+        bevy::log::warn!(
+            %status,
+            detail = %resp.text().unwrap_or_default(),
+            "The server refused the wallet's sign-in message"
+        );
+        return Ok(SignIn::TwoStep(Some(reply.pubkey)));
+    }
+    finish_login(provider, reply.pubkey, resp).map(SignIn::Done)
+}
+
+fn two_step_login(
+    provider: WalletProvider,
+    connected: Option<String>,
+) -> Result<WalletSession, ConnectFailure> {
+    let pubkey = match connected {
+        Some(pubkey) => pubkey,
+        None => {
+            let reply = native_wallet::request(WalletOp::Connect, provider, &[])?;
+            let reply: ConnectReply = serde_json::from_slice(&reply.into_bytes())
+                .map_err(|e| format!("The wallet sent an unreadable connect reply: {e}"))?;
+            reply.pubkey
+        }
+    };
+    let key = parse_pubkey(&pubkey)?;
 
     set_progress(ConnectProgress::Working("Checking your account…"));
     let base = backend::vps_base();
     let client = backend::client_fast()?;
     let registered = match client
-        .get(format!("{base}/api/auth/check-wallet/{}", reply.pubkey))
+        .get(format!("{base}/api/auth/check-wallet/{pubkey}"))
         .send()
     {
         Ok(resp) if resp.status().is_success() => true,
@@ -194,14 +294,14 @@ fn connect_and_login(provider: WalletProvider) -> Result<WalletSession, ConnectF
 
     set_progress(ConnectProgress::Working("Signing in…"));
     let mut body = serde_json::json!({
-        "wallet": reply.pubkey,
+        "wallet": pubkey,
         "signature": bs58::encode(signature).into_string(),
         "timestamp": timestamp,
     });
     let route = if registered {
         "login"
     } else {
-        body["username"] = serde_json::json!(wallet_session::placeholder_username(&reply.pubkey));
+        body["username"] = serde_json::json!(wallet_session::placeholder_username(&pubkey));
         "register"
     };
     let resp = client
@@ -209,6 +309,15 @@ fn connect_and_login(provider: WalletProvider) -> Result<WalletSession, ConnectF
         .json(&body)
         .send()
         .map_err(|e| format!("Could not reach XFChess: {e}"))?;
+    finish_login(provider, pubkey, resp)
+}
+
+/// Read the server's answer to a sign-in and keep the session it grants.
+fn finish_login(
+    provider: WalletProvider,
+    pubkey: String,
+    resp: reqwest::blocking::Response,
+) -> Result<WalletSession, ConnectFailure> {
     if !resp.status().is_success() {
         let status = resp.status();
         let detail = resp.text().unwrap_or_default();
@@ -217,14 +326,14 @@ fn connect_and_login(provider: WalletProvider) -> Result<WalletSession, ConnectF
     let auth: AuthResponse = resp
         .json()
         .map_err(|e| format!("Unreadable sign-in response: {e}"))?;
-    if auth.wallet != reply.pubkey {
+    if auth.wallet != pubkey {
         return Err("The backend signed in a different wallet"
             .to_string()
             .into());
     }
 
     let session = WalletSession {
-        pubkey: reply.pubkey,
+        pubkey,
         provider,
         token: auth.token,
         username: Some(auth.username),

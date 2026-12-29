@@ -20,6 +20,8 @@ pub struct PlayerIdentity {
     /// Whether the account has an email on file: from `/auth/me`, then from the
     /// wallet bridge once the popup saves one. `None` until either has answered.
     pub has_email: Option<bool>,
+    /// The cosmetic Seeker owner badge, as the backend verified it.
+    pub seeker_owner: bool,
 }
 
 impl PlayerIdentity {

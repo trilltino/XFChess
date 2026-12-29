@@ -66,9 +66,8 @@ Runtime Axum inventory, including mounted aliases and explicit methods. `ANY` de
 | GET | `/api/global-session/{wallet}/verify` | gap | gap |
 | GET | `/api/money-actions/by-scope` | gap | gap |
 | GET | `/api/money-actions/{id}` | gap | gap |
-| GET | `/api/rates/all` | gap | gap |
 | GET | `/api/rates/platform-fee` | gap | gap |
-| GET | `/api/rates/sol-gbp` | gap | gap |
+| GET | `/api/skr/{wallet}` | `services/backend/tests/e2e_api.rs::skr_name_lookup_answers_for_a_wallet_without_a_name` | `services/backend/tests/e2e_api.rs::skr_name_lookup_rejects_a_bad_wallet` |
 | GET | `/api/runtime-info` | gap | gap |
 | GET | `/api/tournament/{id}` | gap | gap |
 | GET | `/api/tournament/{id}/bracket` | gap | gap |
@@ -167,7 +166,6 @@ Runtime Axum inventory, including mounted aliases and explicit methods. `ANY` de
 | POST | `/admin/tournament/{id}/cancel` | gap | gap |
 | POST | `/admin/tournament/{id}/fill-bots` | gap | gap |
 | POST | `/admin/tournament/{id}/forbidden-pair` | gap | gap |
-| POST | `/admin/tournament/{id}/fund-prize` | gap | gap |
 | POST | `/admin/tournament/{id}/initialize-swiss` | gap | gap |
 | POST | `/admin/tournament/{id}/manual-pair` | gap | gap |
 | POST | `/admin/tournament/{id}/record-result` | gap | gap |
@@ -200,7 +198,10 @@ Runtime Axum inventory, including mounted aliases and explicit methods. `ANY` de
 | POST | `/api/auth/privy-login` | gap | gap |
 | POST | `/api/auth/register` | gap | gap |
 | POST | `/api/auth/register-email` | gap | gap |
+| GET | `/api/auth/seeker-badge` | `services/backend/src/signing/seeker_badge.rs::the_badge_route_needs_a_sign_in` | `services/backend/src/signing/seeker_badge.rs::the_badge_route_needs_a_sign_in` |
 | POST | `/api/auth/siws-challenge` | gap | gap |
+| POST | `/api/auth/siws-signin` | `services/backend/tests/e2e_api.rs::siws_sign_in_registers_once_and_refuses_a_replay` | `services/backend/tests/e2e_api.rs::siws_sign_in_refuses_unissued_nonces_and_bad_messages` |
+| POST | `/api/auth/siws-signin-challenge` | `services/backend/tests/e2e_api.rs::siws_sign_in_registers_once_and_refuses_a_replay` | `services/backend/tests/e2e_api.rs::siws_sign_in_refuses_unissued_nonces_and_bad_messages` |
 | POST | `/api/auth/siws-verify` | gap | gap |
 | POST | `/api/auth/sync-profile` | gap | gap |
 | POST | `/api/client-events` | gap | gap |
@@ -228,6 +229,7 @@ Runtime Axum inventory, including mounted aliases and explicit methods. `ANY` de
 | POST | `/game/delegate` | gap | gap |
 | POST | `/game/finalize` | gap | gap |
 | POST | `/game/undelegate` | gap | gap |
+| POST | `/game/{game_id}/action` | `services/backend/tests/e2e_api.rs::a_player_gets_a_paid_resignation_to_sign` | `services/backend/tests/e2e_api.rs::a_game_action_is_refused_to_anyone_but_the_players` |
 | POST | `/game/{game_id}/recover` | gap | gap |
 | POST | `/game/{game_id}/seat/claim` | gap | gap |
 | POST | `/identity/delete` | gap | gap |

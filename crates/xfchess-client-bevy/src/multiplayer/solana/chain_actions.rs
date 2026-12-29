@@ -19,7 +19,6 @@
 
 use bevy::prelude::*;
 use bevy_egui::egui;
-use solana_sdk::pubkey::Pubkey;
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 
@@ -589,6 +588,7 @@ impl Plugin for ChainActionsPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use solana_sdk::pubkey::Pubkey;
 
     fn app() -> App {
         let mut app = App::new();

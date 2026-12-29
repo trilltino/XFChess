@@ -239,7 +239,10 @@ pub async fn prepare(
 /// Game set-up transactions handed out for signing, each good for a few minutes: the
 /// session key signs exactly these messages and no other.
 #[derive(Default)]
-pub struct PreparedSetups(parking_lot::Mutex<HashMap<(u64, Pubkey), ([u8; 32], Instant)>>);
+pub struct PreparedSetups(parking_lot::Mutex<HashMap<(u64, Pubkey), Prepared>>);
+
+/// The fingerprint of a transaction, and when it was handed out.
+type Prepared = ([u8; 32], Instant);
 
 const PREPARED_FOR: Duration = Duration::from_secs(300);
 

@@ -120,7 +120,7 @@ async fn terms(state: &AppState, req: &CreateSessionReq, wallet: Pubkey) -> Resu
 fn check_stake(units: u64, prices: &wager_prices::WagerPrices) -> Result<(), Refusal> {
     use xfchess_platform_api::money::{usdc, UNITS_PER_CENT};
     let (min, max) = (prices.min_wager_units, prices.max_wager_units);
-    if !(min..=max).contains(&units) || units % UNITS_PER_CENT != 0 {
+    if !(min..=max).contains(&units) || !units.is_multiple_of(UNITS_PER_CENT) {
         return Err((
             StatusCode::BAD_REQUEST,
             format!(

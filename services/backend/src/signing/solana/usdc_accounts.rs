@@ -93,7 +93,7 @@ pub fn recover_stuck_delegation(
         &dispute_authority.pubkey(),
         staked,
     );
-    Ok(super::sign_and_submit(rpc, dispute_authority, &[ix])?)
+    super::sign_and_submit(rpc, dispute_authority, &[ix])
 }
 
 /// Whether a game's USDC stakes are still held. Blocking.

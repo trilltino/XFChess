@@ -1,5 +1,16 @@
 use super::*;
 
+/// Clears the title and the speaker button, which end 60 points down on a phone.
+const COMPACT_WELCOME_TOP: f32 = 64.0;
+/// Room kept under the card for the famous-game caption.
+const COMPACT_WELCOME_BOTTOM: f32 = 32.0;
+
+/// Height of the welcome card's contents on a phone `screen_height` points tall,
+/// whose frame adds `frame_height` around them.
+fn compact_welcome_height(screen_height: f32, frame_height: f32) -> f32 {
+    (screen_height - COMPACT_WELCOME_TOP - COMPACT_WELCOME_BOTTOM - frame_height).max(120.0)
+}
+
 pub(super) fn render_welcome_panel(
     ctx: &egui::Context,
     _commands: &mut Commands,
@@ -10,6 +21,7 @@ pub(super) fn render_welcome_panel(
         return;
     }
 
+    let compact = crate::ui::responsive::is_compact(ctx);
     let panel_frame = egui::Frame {
         corner_radius: egui::CornerRadius::same(8),
         fill: egui::Color32::from_rgba_unmultiplied(8, 8, 12, 240),
@@ -17,28 +29,46 @@ pub(super) fn render_welcome_panel(
             1.0,
             egui::Color32::from_rgba_unmultiplied(255, 255, 255, 28),
         ),
-        inner_margin: egui::Margin::symmetric(18, 16),
+        inner_margin: if compact {
+            egui::Margin::symmetric(14, 8)
+        } else {
+            egui::Margin::symmetric(18, 16)
+        },
         ..egui::Frame::NONE
     };
-    // Pinned to the far right (vertically centred) and locked in place — the
-    // welcome card is anchored and not draggable.
+    let (width, title_size, body_size) = if compact {
+        (260.0, 14.0, 10.5)
+    } else {
+        (300.0, 17.0, 12.0)
+    };
+    // Pinned to the far right and locked in place (not draggable). A phone has no
+    // room to centre it: it sits between the title/speaker row and the game caption.
+    let (anchor, offset, height) = if compact {
+        (
+            egui::Align2::RIGHT_TOP,
+            egui::vec2(-12.0, COMPACT_WELCOME_TOP),
+            compact_welcome_height(
+                ctx.content_rect().height(),
+                panel_frame.total_margin().sum().y,
+            ),
+        )
+    } else {
+        (egui::Align2::RIGHT_CENTER, egui::vec2(-20.0, 0.0), 380.0)
+    };
     egui::Window::new("xfchess_welcome_panel")
         .title_bar(false)
         .resizable(false)
         .collapsible(false)
         .movable(false)
-        .anchor(egui::Align2::RIGHT_CENTER, egui::vec2(-20.0, 0.0))
-        .fixed_size([
-            300.0,
-            crate::ui::modal::fitted_height(ctx, 380.0, &panel_frame),
-        ])
+        .anchor(anchor, offset)
+        .fixed_size([width, height])
         .frame(panel_frame)
         .show(ctx, |ui| {
             // Header: title + close button.
             ui.horizontal(|ui| {
                 ui.label(
                     egui::RichText::new("XFChess Beta")
-                        .size(17.0)
+                        .size(title_size)
                         .color(egui::Color32::from_rgb(100, 200, 255))
                         .strong(),
                 );
@@ -63,13 +93,18 @@ pub(super) fn render_welcome_panel(
                 });
             });
 
-            ui.add_space(8.0);
+            let gap = if compact { 2.0 } else { 8.0 };
+            ui.add_space(gap);
             ui.add(egui::Separator::default().horizontal());
-            ui.add_space(8.0);
+            ui.add_space(gap);
 
             // Scrollable body so longer copy (and images) never overflow the card.
             egui::ScrollArea::vertical()
-                .max_height(crate::ui::modal::fitted_height(ctx, 380.0, &panel_frame) - 110.0)
+                .max_height(if compact {
+                    ui.available_height()
+                } else {
+                    height - 110.0
+                })
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     // A few short welcome paragraphs. `para` is a small local helper
@@ -77,7 +112,7 @@ pub(super) fn render_welcome_panel(
                     let para = |ui: &mut egui::Ui, text: &str| {
                         ui.label(
                             egui::RichText::new(text)
-                                .size(12.0)
+                                .size(body_size)
                                 .color(egui::Color32::from_rgb(210, 215, 225)),
                         );
                         ui.add_space(8.0);
@@ -89,7 +124,7 @@ pub(super) fn render_welcome_panel(
                         ui.spacing_mut().item_spacing.x = 0.0;
                         let seg = |t: &str| {
                             egui::RichText::new(t)
-                                .size(12.0)
+                                .size(body_size)
                                 .color(egui::Color32::from_rgb(210, 215, 225))
                         };
                         ui.label(seg("Welcome to "));
@@ -112,7 +147,7 @@ pub(super) fn render_welcome_panel(
                     ui.add_space(6.0);
                     ui.label(
                         egui::RichText::new("Pick a mode on the left to begin.")
-                            .size(12.0)
+                            .size(body_size)
                             .color(egui::Color32::from_rgb(100, 200, 255))
                             .strong(),
                     );
@@ -290,8 +325,6 @@ pub(super) fn render_extras_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext)
     }
     ui.add_space(SP);
 
-    // Android updates through the dApp Store, not these desktop installers.
-    #[cfg(not(target_os = "android"))]
     render_update_entry(ui, cx, W);
     ui.add_space(SP);
 
@@ -406,7 +439,6 @@ pub(super) fn render_fair_play_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIConte
     }
 }
 
-#[cfg(not(target_os = "android"))]
 fn render_update_entry(ui: &mut egui::Ui, cx: &mut MainMenuUIContext, width: f32) {
     let update_label = match &cx.update_check.status {
         UpdateStatus::Available(release) => format!("Update Available: {}", release.version),
@@ -416,15 +448,13 @@ fn render_update_entry(ui: &mut egui::Ui, cx: &mut MainMenuUIContext, width: f32
         UpdateStatus::Idle => "Check for Updates".to_string(),
     };
     let update_tip = match &cx.update_check.status {
-        UpdateStatus::Available(_) => {
-            "Download the latest XFChess release for your operating system."
-        }
+        UpdateStatus::Available(_) => "A newer XFChess release is out. See how to get it.",
         UpdateStatus::Checking => "XFChess is asking GitHub for the latest release.",
         UpdateStatus::UpToDate => {
-            "You are on the latest published release. Open release downloads anyway."
+            "You are on the latest published release. Open this to see the version you have."
         }
         UpdateStatus::Failed(_) => "Retry the release check or open the download links.",
-        UpdateStatus::Idle => "Check GitHub releases and show platform downloads.",
+        UpdateStatus::Idle => "Check whether this is the latest XFChess release.",
     };
     if item_expandable_tip(ui, &update_label, update_tip, width) {
         if !cx.update_check.is_checking() {

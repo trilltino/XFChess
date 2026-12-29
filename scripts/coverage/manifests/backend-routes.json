@@ -452,13 +452,6 @@
   },
   {
     "method": "GET",
-    "path": "/api/rates/all",
-    "success": [],
-    "failure": [],
-    "legacy_gap": true
-  },
-  {
-    "method": "GET",
     "path": "/api/rates/platform-fee",
     "success": [],
     "failure": [],
@@ -466,10 +459,14 @@
   },
   {
     "method": "GET",
-    "path": "/api/rates/sol-gbp",
-    "success": [],
-    "failure": [],
-    "legacy_gap": true
+    "path": "/api/skr/{wallet}",
+    "success": [
+      "services/backend/tests/e2e_api.rs::skr_name_lookup_answers_for_a_wallet_without_a_name"
+    ],
+    "failure": [
+      "services/backend/tests/e2e_api.rs::skr_name_lookup_rejects_a_bad_wallet"
+    ],
+    "legacy_gap": false
   },
   {
     "method": "GET",
@@ -1159,13 +1156,6 @@
   },
   {
     "method": "POST",
-    "path": "/admin/tournament/{id}/fund-prize",
-    "success": [],
-    "failure": [],
-    "legacy_gap": true
-  },
-  {
-    "method": "POST",
     "path": "/admin/tournament/{id}/initialize-swiss",
     "success": [],
     "failure": [],
@@ -1400,11 +1390,43 @@
     "legacy_gap": true
   },
   {
+    "method": "GET",
+    "path": "/api/auth/seeker-badge",
+    "success": [
+      "services/backend/src/signing/seeker_badge.rs::the_badge_route_needs_a_sign_in"
+    ],
+    "failure": [
+      "services/backend/src/signing/seeker_badge.rs::the_badge_route_needs_a_sign_in"
+    ]
+  },
+  {
     "method": "POST",
     "path": "/api/auth/siws-challenge",
     "success": [],
     "failure": [],
     "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/siws-signin",
+    "success": [
+      "services/backend/tests/e2e_api.rs::siws_sign_in_registers_once_and_refuses_a_replay"
+    ],
+    "failure": [
+      "services/backend/tests/e2e_api.rs::siws_sign_in_refuses_unissued_nonces_and_bad_messages"
+    ],
+    "legacy_gap": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/siws-signin-challenge",
+    "success": [
+      "services/backend/tests/e2e_api.rs::siws_sign_in_registers_once_and_refuses_a_replay"
+    ],
+    "failure": [
+      "services/backend/tests/e2e_api.rs::siws_sign_in_refuses_unissued_nonces_and_bad_messages"
+    ],
+    "legacy_gap": false
   },
   {
     "method": "POST",
@@ -1594,6 +1616,17 @@
     "success": [],
     "failure": [],
     "legacy_gap": true
+  },
+  {
+    "method": "POST",
+    "path": "/game/{game_id}/action",
+    "success": [
+      "services/backend/tests/e2e_api.rs::a_player_gets_a_paid_resignation_to_sign"
+    ],
+    "failure": [
+      "services/backend/tests/e2e_api.rs::a_game_action_is_refused_to_anyone_but_the_players"
+    ],
+    "legacy_gap": false
   },
   {
     "method": "POST",

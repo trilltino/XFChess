@@ -3,6 +3,7 @@
 //! codes, and the player's own progress once registered.
 
 use super::*;
+#[cfg(feature = "solana")]
 use xfchess_platform_api::money::usdc;
 
 #[cfg(feature = "solana")]

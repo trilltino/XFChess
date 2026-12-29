@@ -233,12 +233,13 @@ pub fn profile_view_ui(
                 });
 
                 if let Some(pk) = solana_state.wallet_pubkey {
-                    let s = pk.to_string();
                     ui.label(
-                        egui::RichText::new(format!("{}…{}", &s[..6], &s[s.len() - 4..]))
-                            .color(egui::Color32::GRAY)
-                            .monospace()
-                            .size(crate::ui::responsive::small(11.0)),
+                        egui::RichText::new(crate::multiplayer::network::vps::wallet_label(
+                            &pk.to_string(),
+                        ))
+                        .color(egui::Color32::GRAY)
+                        .monospace()
+                        .size(crate::ui::responsive::small(11.0)),
                     );
                 }
 

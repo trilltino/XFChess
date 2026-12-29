@@ -47,7 +47,7 @@ pub(super) fn render_create_tab(
             ui.label(
                 egui::RichText::new("Test USDC · no cash value")
                     .size(crate::ui::responsive::small(10.0))
-                    .color(egui::Color32::from_rgb(160, 130, 80))
+                    .color(egui::Color32::from_rgb(200, 200, 210))
                     .italics(),
             );
         }
@@ -55,7 +55,7 @@ pub(super) fn render_create_tab(
         ui.label(
             egui::RichText::new("(Connect wallet to add a stake)")
                 .size(crate::ui::responsive::small(11.0))
-                .color(egui::Color32::from_rgb(160, 130, 80))
+                .color(egui::Color32::from_rgb(200, 200, 210))
                 .italics(),
         );
     }
@@ -69,7 +69,7 @@ pub(super) fn render_create_tab(
                 usdc(min_rated)
             ))
             .size(crate::ui::responsive::small(11.0))
-            .color(egui::Color32::from_rgb(160, 130, 80))
+            .color(egui::Color32::from_rgb(200, 200, 210))
             .italics(),
         );
     }
@@ -420,6 +420,10 @@ pub(super) fn render_join_tab(
         ui.label(egui::RichText::new(stake_line).color(egui::Color32::GOLD));
         let balance_line = format!("Your balance: {}", usdc(lobby.cached_usdc_units));
         ui.label(egui::RichText::new(balance_line).size(12.0));
+        if let Some(host) = lobby.fetched_host {
+            let host = crate::multiplayer::network::vps::wallet_label(&host.to_string());
+            ui.label(egui::RichText::new(format!("Host: {host}")).size(12.0));
+        }
 
         let sufficient = render_usdc_shortfall(ui, lobby, stake_units);
         let can_join = !matches!(lobby.status, LobbyStatus::Pending)

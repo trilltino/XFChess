@@ -13,6 +13,8 @@ pub struct GameOverPayoutInfo {
     // Identity
     pub player_color: Option<PieceColor>,
     pub local_player_pubkey: Option<String>,
+    /// From the chain-verified pair; on-chain games only.
+    pub opponent_wallet: Option<String>,
     pub game_id: u64,
 
     // Settlement
@@ -129,6 +131,7 @@ pub fn fetch_game_payout_info(
     mut payout_info: ResMut<GameOverPayoutInfo>,
     p2p: Option<Res<crate::multiplayer::network::p2p::P2PConnectionState>>,
     game_mode: Res<crate::core::GameMode>,
+    causal: Option<Res<crate::multiplayer::types::CausalChainState>>,
 ) {
     if !game_over.is_game_over() {
         return;
@@ -143,6 +146,12 @@ pub fn fetch_game_payout_info(
     if let Some(sync) = solana_sync {
         // Only games on chain have one; a free lobby game cannot be reported by wallet.
         payout_info.game_id = sync.game_id.unwrap_or(0);
+        payout_info.opponent_wallet = causal
+            .zip(sync.game_id)
+            .zip(payout_info.player_color)
+            .and_then(|((causal, game_id), color)| {
+                causal.opponent_wallet(game_id, color).map(str::to_string)
+            });
         if sync.wager_amount > 0 {
             payout_info.wager_amount = sync.wager_amount;
             // Settlement moves ratings only for stakes of at least MIN_RATED_WAGER.

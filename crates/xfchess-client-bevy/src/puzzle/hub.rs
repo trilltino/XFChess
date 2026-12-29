@@ -158,6 +158,6 @@ fn describe(kind: PuzzleKind) -> &'static str {
         PuzzleKind::Lichess => {
             "Puzzles from your linked Lichess account. Results count on Lichess too."
         }
-        PuzzleKind::Earn => "Puzzles with a SOL bounty, paid to your wallet when solved.",
+        PuzzleKind::Earn => "Puzzles with a bounty, paid to your wallet when solved.",
     }
 }

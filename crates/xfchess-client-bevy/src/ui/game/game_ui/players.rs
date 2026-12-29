@@ -24,6 +24,17 @@ pub(super) fn resolve_opponent_display_name(
         .to_string()
 }
 
+/// An opponent without a name of their own is shown by wallet.
+#[cfg(feature = "solana")]
+fn name_or_wallet(name: String, wallet: Option<&str>) -> String {
+    match wallet {
+        Some(wallet) if name.trim().is_empty() || name == "Anonymous" => {
+            crate::multiplayer::network::vps::wallet_label(wallet)
+        }
+        _ => name,
+    }
+}
+
 /// The players' names in a watched game, or the colours when the link named nobody.
 fn spectated_names(
     details: Option<&crate::multiplayer::spectator::SpectatorMatchDetails>,
@@ -117,6 +128,14 @@ pub(crate) fn resolve_player_names(
                         .and_then(|c| c.opponent_display_name.as_deref()),
                     comp.opponent_username.as_str(),
                 );
+                let opponent_name = name_or_wallet(
+                    opponent_name,
+                    params
+                        .causal_chain
+                        .as_ref()
+                        .zip(params.solana_sync.as_ref().and_then(|sync| sync.game_id))
+                        .and_then(|(causal, game_id)| causal.opponent_wallet(game_id, local_color)),
+                );
                 let is_white_local = local_color == PieceColor::White;
                 if is_white_local {
                     white_name = local_name;
@@ -153,6 +172,7 @@ pub(crate) fn render_compact_user_row(
     name: &str,
     _elo: &str,
     online: Option<bool>,
+    seeker: bool,
 ) {
     let display_name = if name.is_empty() { "Player" } else { name };
     ui.horizontal(|ui| {
@@ -198,7 +218,26 @@ pub(crate) fn render_compact_user_row(
                 .color(UiColors::TEXT_PRIMARY)
                 .strong(),
         );
+        if seeker {
+            seeker_badge(ui);
+        }
     });
+}
+
+/// Small "Seeker" tag for a verified Seeker Genesis Token owner. Cosmetic only.
+pub(crate) fn seeker_badge(ui: &mut egui::Ui) {
+    egui::Frame::NONE
+        .fill(egui::Color32::from_rgb(30, 90, 100))
+        .corner_radius(8.0)
+        .inner_margin(egui::Margin::symmetric(6, 1))
+        .show(ui, |ui| {
+            ui.label(
+                egui::RichText::new("Seeker")
+                    .size(crate::ui::responsive::small(10.0))
+                    .color(egui::Color32::WHITE)
+                    .strong(),
+            );
+        });
 }
 
 pub fn identicon_color(name: &str) -> egui::Color32 {
@@ -302,6 +341,15 @@ mod tests {
             spectated_names(None),
             ("White".to_string(), "Black".to_string())
         );
+    }
+
+    #[test]
+    fn only_a_nameless_opponent_is_shown_by_wallet() {
+        // Too short to look up, so no request is made.
+        assert_eq!(name_or_wallet(String::new(), Some("abc")), "abc");
+        assert_eq!(name_or_wallet("Anonymous".into(), Some("abc")), "abc");
+        assert_eq!(name_or_wallet("Ada".into(), Some("abc")), "Ada");
+        assert_eq!(name_or_wallet(String::new(), None), "");
     }
 
     #[test]

@@ -94,7 +94,7 @@ fn decide_on_chain(
         winner,
         game.usdc_deposit_to(),
     );
-    Ok(solana::sign_and_submit(&rpc, resolver, &[ix])?)
+    solana::sign_and_submit(&rpc, resolver, &[ix])
 }
 
 /// An admin's decision on a held wager: pay it as played, to one player, or as a draw.
