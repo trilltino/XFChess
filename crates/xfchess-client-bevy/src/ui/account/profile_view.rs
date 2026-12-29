@@ -10,7 +10,8 @@ pub struct GameHistoryEntry {
     pub result: String,
     pub opponent: Option<String>,
     pub timestamp: i64,
-    pub stake_amount: f64,
+    /// USDC units; 0 for free games and those from before USDC.
+    pub stake_units: u64,
 }
 
 #[derive(Resource, Default)]
@@ -62,7 +63,10 @@ fn fetch_history_blocking(wallet: String) -> Result<Vec<GameHistoryEntry>, Strin
             result: item["result"].as_str().unwrap_or("unknown").to_string(),
             opponent: item["opponent"].as_str().map(|s| s.to_string()),
             timestamp: item["timestamp"].as_i64().unwrap_or(0),
-            stake_amount: item["stake_amount"].as_f64().unwrap_or(0.0),
+            stake_units: item["stake_units"]
+                .as_u64()
+                .filter(|_| item["currency"] == "USDC")
+                .unwrap_or(0),
         })
         .collect())
 }
@@ -324,12 +328,11 @@ pub fn profile_view_ui(
                                         .color(egui::Color32::LIGHT_GRAY)
                                         .size(crate::ui::responsive::small(11.0)),
                                 );
-                                if entry.stake_amount > 0.0 {
+                                if entry.stake_units > 0 {
                                     ui.add_space(4.0);
                                     ui.label(
-                                        egui::RichText::new(format!(
-                                            "{:.3} SOL",
-                                            entry.stake_amount
+                                        egui::RichText::new(xfchess_platform_api::money::usdc(
+                                            entry.stake_units,
                                         ))
                                         .color(egui::Color32::from_rgb(230, 57, 70))
                                         .size(crate::ui::responsive::small(10.0)),

@@ -24,9 +24,10 @@ pub const WAGER_ESCROW_SEED: &[u8] = b"escrow";
 #[constant]
 pub const SESSION_DELEGATION_SEED: &[u8] = b"session_delegation";
 
-/// Smallest wager that moves ratings. Below it a rated game still settles and counts toward
-/// the record, but cannot be used to farm rating for free. Product policy: tune before mainnet.
-pub const MIN_RATED_WAGER_LAMPORTS: u64 = 1_000_000;
+/// Smallest stake that moves ratings: 1 USDC (0.001 SOL in a game from before USDC). Below
+/// it a rated game still settles and counts toward the record, but cannot be used to farm
+/// rating for free.
+pub const MIN_RATED_WAGER: u64 = 1_000_000;
 
 pub const TOURNAMENT_SEED: &[u8] = b"tournament";
 pub const TOURNAMENT_PLAYERS_SEED: &[u8] = b"tourney_players";
@@ -34,13 +35,15 @@ pub const TOURNAMENT_ESCROW_SEED: &[u8] = b"t_escrow";
 pub const TOURNAMENT_MATCH_SEED: &[u8] = b"t_match";
 pub const TOURNAMENT_USDC_PRIZE_SEED: &[u8] = b"t_usdc_prize";
 pub const TOURNAMENT_PASS_BINDING_SEED: &[u8] = b"t_pass";
-/// Mainnet USDC (EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v). A mainnet build accepts
-/// only this mint for a tournament prize; devnet and localnet take any classic SPL mint
-/// so tests can use their own.
-pub const MAINNET_USDC_MINT: Pubkey = Pubkey::new_from_array([
-    0xc6, 0xfa, 0x7a, 0xf3, 0xbe, 0xdb, 0xad, 0x3a, 0x3d, 0x65, 0xf3, 0x6a, 0xab, 0xc9, 0x74, 0x31,
-    0xb1, 0xbb, 0xe4, 0xc2, 0xd2, 0xf6, 0xe0, 0xe4, 0x7c, 0xa6, 0x02, 0x03, 0x45, 0x2f, 0x5d, 0x61,
-]);
+/// The only token the program accepts: Circle's USDC for this network. Any other token
+/// could be made by a player for nothing.
+#[cfg(feature = "mainnet")]
+pub const USDC_MINT: Pubkey = pubkey!("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
+#[cfg(not(feature = "mainnet"))]
+pub const USDC_MINT: Pubkey = pubkey!("4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU");
+pub const USDC_DECIMALS: u8 = 6;
+/// USDC units (millionths of a dollar) in one cent.
+pub const USDC_UNITS_PER_CENT: u64 = 10_000;
 /// Seed of this program's registrar PDA, the only signer the pass program accepts for eligibility.
 pub const PASS_REGISTRAR_SEED: &[u8] = b"pass_registrar";
 
@@ -214,9 +217,11 @@ pub mod treasury_authority {
     pub const ID: Pubkey = Pubkey::new_from_array(pda_keys::TREASURY_AUTHORITY);
 }
 
-pub const MAX_WAGER_AMOUNT: u64 = 10 * 1_000_000_000; // 10 SOL in lamports
+/// Largest stake per player: 100 USDC, in USDC units.
+pub const MAX_WAGER_AMOUNT: u64 = 100_000_000;
 
-pub const MAX_PLATFORM_FEE_LAMPORTS: u64 = MAX_WAGER_AMOUNT / 10; // 1 SOL
+/// Largest platform fee per game: 10 USDC, in USDC units.
+pub const MAX_PLATFORM_FEE_UNITS: u64 = 10_000_000;
 
 pub const MIN_WAGER_LAMPORTS: u64 = 1_000_000;
 
@@ -238,6 +243,9 @@ pub const CLAIM_PRIZE_COST: u64 = 5_000;
 
 pub const DISPUTE_RESOLUTION_COST_LAMPORTS: u64 = 10_000;
 
+/// Bond a player puts up to dispute a game staked in USDC: 1 USDC, in USDC units.
+pub const DISPUTE_BOND_UNITS: u64 = 1_000_000;
+/// The same bond for a game from before USDC.
 pub const DISPUTE_BOND_LAMPORTS: u64 = 10_000_000;
 
 pub const ELO_FEE_LAMPORTS: u64 = 5_000;

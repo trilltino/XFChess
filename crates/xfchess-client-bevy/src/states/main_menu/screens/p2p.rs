@@ -173,7 +173,7 @@ pub(in super::super) fn render_host_p2p_config_screen(
                         vps.hosting_game_id = Some(game_id.clone());
                         vps.hosting_node_id = Some(host_node_id.clone());
                         vps.host_poll_last = None; // trigger immediately
-                        vps.hosting_stake_amount = 0.0;
+                        vps.hosting_stake_units = 0;
                         vps.hosting_base_secs = ctx.p2p_host.base_time_minutes * 60;
                         vps.hosting_inc = ctx.p2p_host.increment_seconds;
                         vps.pending_joiner = None; // clear any stale joiner from previous session
@@ -182,7 +182,6 @@ pub(in super::super) fn render_host_p2p_config_screen(
                         let gid = game_id.clone();
                         let nid = host_node_id;
                         let dn = display_name;
-                        let stake = 0.0_f64;
                         let base_secs = ctx.p2p_host.base_time_minutes * 60;
                         let inc = ctx.p2p_host.increment_seconds;
                         crate::core::net_task::spawn_detached("screens", move || {
@@ -190,7 +189,7 @@ pub(in super::super) fn render_host_p2p_config_screen(
                                 gid,
                                 &nid,
                                 &dn,
-                                stake,
+                                0,
                                 "P2P",
                                 base_secs,
                                 inc,
@@ -522,8 +521,8 @@ pub(super) fn start_p2p_host_game(ctx: &mut MainMenuUIContext) {
     let stake = ctx
         .p2p_vps_state
         .as_ref()
-        .map(|vps| vps.hosting_stake_amount)
-        .unwrap_or(0.0);
+        .map(|vps| vps.hosting_stake_units)
+        .unwrap_or(0);
 
     let node_id = ctx
         .network_state
@@ -584,14 +583,14 @@ pub(super) fn start_p2p_host_game(ctx: &mut MainMenuUIContext) {
         });
     }
 
-    if stake > 0.0 {
+    if stake > 0 {
         #[cfg(feature = "solana")]
         {
             info!("[LOBBY] Wagered game — routing host to Solana Lobby to create on-chain game.");
             ctx.menu_state.set(crate::core::MenuState::SolanaLobby);
             if let Some(ref mut lobby) = ctx.solana_lobby {
                 lobby.game_id_input = game_id.clone();
-                lobby.wager_sol = stake as f32;
+                lobby.stake_units = stake;
                 lobby.mode = crate::multiplayer::solana::lobby::LobbyMode::Create;
                 lobby.allow_create = true;
             }
@@ -609,7 +608,7 @@ pub(super) fn start_p2p_host_game(ctx: &mut MainMenuUIContext) {
 
     if let Some(ref mut vps) = ctx.p2p_vps_state {
         vps.pending_joiner = None;
-        vps.hosting_stake_amount = 0.0;
+        vps.hosting_stake_units = 0;
     }
 }
 
@@ -658,7 +657,7 @@ pub(super) fn enter_p2p_host_game(ctx: &mut MainMenuUIContext, game_id: &str) {
 
 pub(in super::super) fn cancel_hosting(ctx: &mut MainMenuUIContext) {
     if let Some(game_id) = ctx.p2p_host.game_id.clone() {
-        let wagered = ctx.p2p_host.stake_amount > 0.0;
+        let wagered = ctx.p2p_host.stake_units > 0;
         let node_id = ctx
             .network_state
             .as_ref()
@@ -673,7 +672,7 @@ pub(in super::super) fn cancel_hosting(ctx: &mut MainMenuUIContext) {
             {
                 if let Ok(game_id_u64) = game_id.parse::<u64>() {
                     if let Some(mut lobby) = ctx.solana_lobby.take() {
-                        lobby.wager_sol = ctx.p2p_host.stake_amount as f32;
+                        lobby.stake_units = ctx.p2p_host.stake_units;
                         lobby.cached_node_id = Some(node_id.clone());
                         begin_solana_lobby_cancel(ctx, &mut lobby, game_id_u64);
                         ctx.solana_lobby = Some(lobby);
@@ -711,7 +710,7 @@ pub(in super::super) fn cancel_hosting(ctx: &mut MainMenuUIContext) {
         // Solana cancel path. Free PvP relay cleanup remains local.
     }
 
-    if ctx.p2p_host.stake_amount <= 0.0 {
+    if ctx.p2p_host.stake_units == 0 {
         ctx.online_session.reset();
         ctx.p2p_host.game_id = None;
         ctx.p2p_host.last_heartbeat = None;
@@ -736,7 +735,7 @@ pub(in super::super) fn leave_joiner(ctx: &mut MainMenuUIContext) {
         .and_then(|vps| vps.joining_game_id.take());
     if let Some(ref mut vps) = ctx.p2p_vps_state {
         vps.joining_host_node_id = None;
-        vps.joining_stake_amount = 0.0;
+        vps.joining_stake_units = 0;
         vps.joining_since = None;
     }
     if let Some(game_id) = left_game_id {

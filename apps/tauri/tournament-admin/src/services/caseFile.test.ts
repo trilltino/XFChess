@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { boardFromFen, moveRows, sol, START_FEN } from "./caseFile";
+import { boardFromFen, moveRows, START_FEN } from "./caseFile";
 
 describe("case file", () => {
   it("reads a board from a FEN, rank 8 first", () => {
@@ -24,8 +24,4 @@ describe("case file", () => {
     expect(rows[1]).toEqual({ ply: 1, move: "e7e5", side: "black", think: "–", leftWindow: true, loss: null, engineFirst: null });
   });
 
-  it("shows stakes in SOL", () => {
-    expect(sol(500_000_000)).toBe("0.5 SOL");
-    expect(sol(1_234_567)).toBe("0.001 SOL");
-  });
 });

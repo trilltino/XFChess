@@ -47,8 +47,8 @@ fn window(q: &FeeReportQuery, now: i64) -> Result<(i64, i64), StatusCode> {
 
 pub(super) async fn fee_report(pool: &SqlitePool, q: FeeReportQuery) -> Result<Value, StatusCode> {
     let (from, to) = window(&q, chrono::Utc::now().timestamp())?;
-    let (count, fees, stakes): (i64, i64, f64) = sqlx::query_as(
-        "SELECT COUNT(*), COALESCE(SUM(fee_lamports), 0), COALESCE(SUM(stake_amount), 0.0)
+    let (count, fees, stakes): (i64, i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*), COALESCE(SUM(fee_units), 0), COALESCE(SUM(stake_units), 0)
          FROM games WHERE status = 'completed' AND end_time >= ? AND end_time < ?",
     )
     .bind(from)
@@ -57,12 +57,12 @@ pub(super) async fn fee_report(pool: &SqlitePool, q: FeeReportQuery) -> Result<V
     .await
     .map_err(query_error)?;
     Ok(
-        json!({"total_fee_lamports": fees, "total_fee_sol": fees as f64 / 1e9,
-        "total_wagered_sol": stakes, "game_count": count,
+        json!({"currency": "USDC", "total_fee_units": fees, "total_stake_units": stakes,
+        "game_count": count,
         "period": q.period.as_deref().unwrap_or("week"), "from": from, "to": to,
         "date_basis": "end_time", "interval": "[from,to)", "observed_at": super::now_secs(),
         "source": "games", "status": "recorded", "chain_verified": false,
-        "note": "Completed-game ledger totals; fee defaults and missing game records cannot establish chain revenue. Stake is not payout."}),
+        "note": "Completed-game ledger totals in USDC, per player for stakes; games staked before USDC count as zero. Missing game records cannot establish chain revenue. Stake is not payout."}),
     )
 }
 
@@ -78,7 +78,7 @@ pub(super) async fn payouts(state: &AppState, q: FeeReportQuery) -> Result<Value
     let payouts: Vec<_> = rows.into_iter().map(|r| json!({
         "id": r.id, "game_id": r.game_id.map(|id| id.to_string()), "tournament_id": r.tournament_id,
         "wallet": r.wallet, "winner": null, "operation": r.action_type,
-        "amount_lamports": null, "amount_sol": null, "tx_sig": r.signature,
+        "amount_units": null, "tx_sig": r.signature,
         "settled_at": null, "reconciled_at": r.updated_at, "status": r.status,
         "source": "money_actions", "evidence": "reconciled_instruction",
         "amount_status": "not_recorded"
@@ -253,13 +253,13 @@ pub(super) async fn pvp_summary(
     Query(q): Query<FeeReportQuery>,
 ) -> Result<Json<Value>, StatusCode> {
     let (from, to) = window(&q, chrono::Utc::now().timestamp())?;
-    let (total, completed, playing, stakes): (i64, i64, i64, f64) = sqlx::query_as(
+    let (total, completed, playing, stakes): (i64, i64, i64, i64) = sqlx::query_as(
         "SELECT COUNT(*), COALESCE(SUM(status = 'completed'), 0), COALESCE(SUM(status = 'playing'), 0),
-         COALESCE(SUM(stake_amount), 0.0) FROM games WHERE start_time >= ? AND start_time < ?")
+         COALESCE(SUM(stake_units), 0) FROM games WHERE start_time >= ? AND start_time < ?")
         .bind(from).bind(to).fetch_one(&state.store.pool()).await.map_err(query_error)?;
     Ok(Json(
         json!({"game_count": total, "completed_count": completed, "playing_count": playing,
-        "recorded_stake_sol": stakes, "from": from, "to": to, "date_basis": "start_time",
+        "recorded_stake_units": stakes, "from": from, "to": to, "date_basis": "start_time",
         "source": "games", "observed_at": super::now_secs(),
         "coverage": "persisted_games_including_tournament_games",
         "note": "The games schema has no authoritative PvP/tournament classification; these are all recorded games."}),
@@ -390,11 +390,11 @@ mod tests {
             to: Some(20),
         };
         assert!(fee_report(&pool, q()).await.is_err());
-        sqlx::query("CREATE TABLE games (fee_lamports INTEGER, stake_amount REAL, status TEXT, end_time INTEGER)")
+        sqlx::query("CREATE TABLE games (fee_units INTEGER, stake_units INTEGER, status TEXT, end_time INTEGER)")
             .execute(&pool).await.context("test setup failed")?;
         sqlx::query(
             "WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<250)
-            INSERT INTO games SELECT 7, 0.5, 'completed', 10 FROM n",
+            INSERT INTO games SELECT 7, 5, 'completed', 10 FROM n",
         )
         .execute(&pool)
         .await
@@ -406,8 +406,8 @@ mod tests {
             .map_err(|error| anyhow::anyhow!("{error:?}"))
             .context("test setup failed")?;
         assert_eq!(report["game_count"], 250);
-        assert_eq!(report["total_fee_lamports"], 1750);
-        assert_eq!(report["total_wagered_sol"], 125.0);
+        assert_eq!(report["total_fee_units"], 1750);
+        assert_eq!(report["total_stake_units"], 1250);
         Ok(())
     }
 }

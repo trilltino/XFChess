@@ -53,7 +53,7 @@ pub use account_ix::{
     AuthorizeGlobalSessionArgs, AuthorizeGlobalSessionCtx, CreateSession, InitProfile,
     InitializeConfig, InitializeConfigArgs, LinkExternalElo, RevokeGlobalSessionCtx, RevokeSession,
     SetUsername, UpdateConfig, UpdateConfigArgs, UpdateElo, VerifyProfile, WithdrawExpiredWager,
-    WithdrawGlobalSessionCtx, WithdrawTreasury,
+    WithdrawGlobalSessionCtx, WithdrawTreasury, WithdrawTreasuryUsdc,
 };
 // Devnet reset tool; never part of a mainnet build.
 #[cfg(all(feature = "devnet-reset", not(feature = "mainnet")))]
@@ -270,6 +270,9 @@ pub mod __client_accounts_session_join_game_core {
 }
 pub mod __client_accounts_withdraw_treasury {
     pub use crate::account_ix::treasury::__client_accounts_withdraw_treasury::*;
+}
+pub mod __client_accounts_withdraw_treasury_usdc {
+    pub use crate::account_ix::treasury::__client_accounts_withdraw_treasury_usdc::*;
 }
 #[cfg(all(feature = "devnet-reset", not(feature = "mainnet")))]
 pub mod __client_accounts_admin_close_account {
@@ -489,10 +492,10 @@ pub mod xfchess_game {
         )?;
         crate::recovery_ix::initialize_identity(
             &ctx.accounts.recovery_identity.to_account_info(),
-            &ctx.accounts.core.session_delegation.to_account_info(),
+            &ctx.accounts.core.fee_payer.to_account_info(),
             &ctx.accounts.core.system_program.to_account_info(),
             &record,
-            true,
+            false,
         )?;
         crate::game_ix::global_create::handler(
             Context::new(
@@ -669,8 +672,8 @@ pub mod xfchess_game {
         )
     }
 
-    pub fn recover_stuck_delegation(
-        ctx: Context<RecoverStuckDelegation>,
+    pub fn recover_stuck_delegation<'info>(
+        ctx: Context<'info, RecoverStuckDelegation<'info>>,
         game_id: u64,
     ) -> Result<()> {
         crate::recovery_ix::recover(ctx, game_id)
@@ -716,7 +719,7 @@ pub mod xfchess_game {
         )
     }
 
-    pub fn finalize_game(ctx: Context<EndGame>, game_id: u64) -> Result<()> {
+    pub fn finalize_game<'info>(ctx: Context<'info, EndGame<'info>>, game_id: u64) -> Result<()> {
         crate::recovery_ix::close_identity(ctx.remaining_accounts, game_id)?;
         crate::game_ix::finalize::handler(ctx, game_id)
     }
@@ -771,18 +774,21 @@ pub mod xfchess_game {
         crate::game_ix::timeout::handler(ctx, game_id)
     }
 
-    pub fn withdraw_expired_wager(ctx: Context<WithdrawExpiredWager>, game_id: u64) -> Result<()> {
+    pub fn withdraw_expired_wager<'info>(
+        ctx: Context<'info, WithdrawExpiredWager<'info>>,
+        game_id: u64,
+    ) -> Result<()> {
         crate::recovery_ix::close_identity(ctx.remaining_accounts, game_id)?;
         crate::account_ix::withdraw::handler(ctx, game_id)
     }
 
-    pub fn cancel_game(ctx: Context<CancelGame>, game_id: u64) -> Result<()> {
+    pub fn cancel_game<'info>(ctx: Context<'info, CancelGame<'info>>, game_id: u64) -> Result<()> {
         crate::recovery_ix::close_identity(ctx.remaining_accounts, game_id)?;
         crate::game_ix::cancel::handler(ctx, game_id)
     }
 
-    pub fn dispute_game(
-        ctx: Context<DisputeGame>,
+    pub fn dispute_game<'info>(
+        ctx: Context<'info, DisputeGame<'info>>,
         game_id: u64,
         reason: String,
         evidence_hash: [u8; 32],
@@ -790,8 +796,8 @@ pub mod xfchess_game {
         crate::governance_ix::dispute::handler(ctx, game_id, reason, evidence_hash)
     }
 
-    pub fn resolve_dispute(
-        ctx: Context<ResolveDispute>,
+    pub fn resolve_dispute<'info>(
+        ctx: Context<'info, ResolveDispute<'info>>,
         game_id: u64,
         resolution: String,
         winner: Option<Pubkey>,
@@ -800,7 +806,10 @@ pub mod xfchess_game {
         crate::governance_ix::resolve::handler(ctx, game_id, resolution, winner)
     }
 
-    pub fn claim_stale_dispute(ctx: Context<ClaimStaleDispute>, game_id: u64) -> Result<()> {
+    pub fn claim_stale_dispute<'info>(
+        ctx: Context<'info, ClaimStaleDispute<'info>>,
+        game_id: u64,
+    ) -> Result<()> {
         crate::recovery_ix::close_identity(ctx.remaining_accounts, game_id)?;
         crate::governance_ix::claim_stale_dispute::handler(ctx, game_id)
     }
@@ -979,7 +988,10 @@ pub mod xfchess_game {
     /// Registers the signer. The rating is read from the signer's `PlayerProfile`; when the
     /// tournament has a pass binding, one pass is burned as the ticket and the signer's unrevoked
     /// pass eligibility record must be the first remaining account.
-    pub fn register_player(ctx: Context<RegisterPlayer>, tournament_id: u64) -> Result<()> {
+    pub fn register_player<'info>(
+        ctx: Context<'info, RegisterPlayer<'info>>,
+        tournament_id: u64,
+    ) -> Result<()> {
         crate::tournament_ix::registration::register::handler(ctx, tournament_id)
     }
 
@@ -1022,11 +1034,17 @@ pub mod xfchess_game {
         crate::tournament_ix::registration::set_pass_paused::handler(ctx, tournament_id, is_paused)
     }
 
-    pub fn leave_tournament(ctx: Context<LeaveTournament>, tournament_id: u64) -> Result<()> {
+    pub fn leave_tournament<'info>(
+        ctx: Context<'info, LeaveTournament<'info>>,
+        tournament_id: u64,
+    ) -> Result<()> {
         crate::tournament_ix::registration::leave::handler(ctx, tournament_id)
     }
 
-    pub fn start_tournament(ctx: Context<StartTournament>, tournament_id: u64) -> Result<()> {
+    pub fn start_tournament<'info>(
+        ctx: Context<'info, StartTournament<'info>>,
+        tournament_id: u64,
+    ) -> Result<()> {
         crate::tournament_ix::lifecycle::start::handler(ctx, tournament_id)
     }
 
@@ -1176,8 +1194,8 @@ pub mod xfchess_game {
         )
     }
 
-    pub fn authorize_global_session(
-        ctx: Context<AuthorizeGlobalSessionCtx>,
+    pub fn authorize_global_session<'info>(
+        ctx: Context<'info, AuthorizeGlobalSessionCtx<'info>>,
         args: AuthorizeGlobalSessionArgs,
     ) -> Result<()> {
         crate::account_ix::global_session_ix::handler_authorize_global_session(ctx, args)
@@ -1187,12 +1205,19 @@ pub mod xfchess_game {
         crate::account_ix::global_session_ix::handler_revoke_global_session(ctx)
     }
 
-    pub fn withdraw_global_session(ctx: Context<WithdrawGlobalSessionCtx>) -> Result<()> {
+    pub fn withdraw_global_session<'info>(
+        ctx: Context<'info, WithdrawGlobalSessionCtx<'info>>,
+    ) -> Result<()> {
         crate::account_ix::global_session_ix::handler_withdraw_global_session(ctx)
     }
 
     pub fn withdraw_treasury(ctx: Context<WithdrawTreasury>, amount: u64) -> Result<()> {
         crate::account_ix::treasury::handler(ctx, amount)
+    }
+
+    /// Withdraws platform fees collected in USDC, signed by the treasury key.
+    pub fn withdraw_treasury_usdc(ctx: Context<WithdrawTreasuryUsdc>, amount: u64) -> Result<()> {
+        crate::account_ix::treasury::usdc_handler(ctx, amount)
     }
 
     /// Devnet reset tool: the treasury authority closes any program-owned account except the

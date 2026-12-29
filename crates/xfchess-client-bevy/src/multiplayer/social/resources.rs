@@ -39,8 +39,8 @@ pub struct BackendRegion {
 pub struct LobbyFilterConfig {
     pub time_min: Option<u32>,
     pub time_max: Option<u32>,
-    pub stake_min: Option<f64>,
-    pub stake_max: Option<f64>,
+    pub stake_min: Option<u64>,
+    pub stake_max: Option<u64>,
     pub elo_min: Option<u16>,
     pub elo_max: Option<u16>,
     pub sort: LobbySort,

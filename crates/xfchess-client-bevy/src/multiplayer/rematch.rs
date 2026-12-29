@@ -188,7 +188,7 @@ fn remember_finished_game(
     if !game_over.is_game_over()
         || *mode != GameMode::OnlineMultiplayer
         || on_chain
-        || session.wager_amount > 0.0
+        || session.stake_units > 0
         || !session.is_configured()
     {
         return;
@@ -231,7 +231,7 @@ fn drive_rematch(
         &mut session,
         network_config.vps_base_url.clone(),
         new.game_id.clone(),
-        0.0,
+        0,
         &network_state,
     );
     let game_id = numeric_game_id(&new.game_id);

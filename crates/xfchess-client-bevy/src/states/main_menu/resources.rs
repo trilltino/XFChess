@@ -102,9 +102,7 @@ pub enum AISide {
 pub struct P2PHostState {
     pub base_time_minutes: u32,
     pub increment_seconds: u16,
-    pub stake_amount: f64,
-    pub wager_fiat: f64,
-    pub wager_in_usd: bool,
+    pub stake_units: u64,
     pub game_id: Option<String>,
     pub last_heartbeat: Option<std::time::Instant>,
     pub lobby_name: String,
@@ -116,9 +114,7 @@ impl Default for P2PHostState {
         Self {
             base_time_minutes: 10,
             increment_seconds: 5,
-            stake_amount: 0.0,
-            wager_fiat: 0.0,
-            wager_in_usd: false,
+            stake_units: 0,
             game_id: None,
             last_heartbeat: None,
             lobby_name: String::new(),

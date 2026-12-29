@@ -5,8 +5,10 @@ import { apiClient, blinkUrl, sponsorPageUrl } from "./api";
 afterEach(() => { apiClient.clearCredentials(); fetchMock.mockReset(); vi.useRealTimers(); });
 
 it("rejects unsafe monetary values before making a request", async () => {
+  const send = (body: unknown) => (apiClient as unknown as { request(p: string, o: RequestInit): Promise<{ error?: { code?: string } }> })
+    .request("/x", { method: "POST", body: JSON.stringify(body) });
   for (const amount of [Number.NaN, Infinity, -1, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
-    expect((await apiClient.fundTournamentPrize(1, amount)).error?.code).toBe("INVALID_AMOUNT");
+    expect((await send({ prize_units: amount })).error?.code).toBe("INVALID_AMOUNT");
   }
   expect(fetchMock).not.toHaveBeenCalled();
 });

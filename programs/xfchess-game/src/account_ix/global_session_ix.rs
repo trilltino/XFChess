@@ -1,3 +1,4 @@
+use crate::common::usdc;
 use crate::constants::MAX_SESSION_DURATION_SECS;
 use crate::errors::XfchessGameError;
 use crate::state::GlobalSessionDelegation;
@@ -10,11 +11,13 @@ pub struct AuthorizeGlobalSessionArgs {
     pub spending_limit: Option<u64>,
     pub max_wager: Option<u64>,
     pub games: Option<u16>,
-    pub deposit_lamports: u64,
+    /// USDC units to put in the vault for stakes.
+    pub deposit_units: u64,
 }
 
-pub fn handler_authorize_global_session(
-    ctx: Context<AuthorizeGlobalSessionCtx>,
+/// Extra accounts when depositing: those of `usdc::pay_in`.
+pub fn handler_authorize_global_session<'info>(
+    ctx: Context<'info, AuthorizeGlobalSessionCtx<'info>>,
     args: AuthorizeGlobalSessionArgs,
 ) -> Result<()> {
     let delegation = &mut ctx.accounts.session_delegation;
@@ -28,16 +31,13 @@ pub fn handler_authorize_global_session(
         );
     }
 
-    if args.deposit_lamports > 0 {
-        anchor_lang::system_program::transfer(
-            CpiContext::new(
-                System::id(),
-                anchor_lang::system_program::Transfer {
-                    from: player.to_account_info(),
-                    to: delegation.to_account_info(),
-                },
-            ),
-            args.deposit_lamports,
+    if args.deposit_units > 0 {
+        usdc::pay_in(
+            ctx.remaining_accounts,
+            &delegation.key(),
+            player,
+            &[],
+            args.deposit_units,
         )?;
     }
 
@@ -85,7 +85,26 @@ pub fn handler_revoke_global_session(ctx: Context<RevokeGlobalSessionCtx>) -> Re
     Ok(())
 }
 
-pub fn handler_withdraw_global_session(ctx: Context<WithdrawGlobalSessionCtx>) -> Result<()> {
+/// Gives the player everything in the vault. Extra accounts for its USDC: mint, token
+/// program, the vault's USDC account, the player's USDC account. SOL left from before USDC
+/// is always returned.
+pub fn handler_withdraw_global_session<'info>(
+    ctx: Context<'info, WithdrawGlobalSessionCtx<'info>>,
+) -> Result<()> {
+    if let [mint, token_program, vault_usdc, player_usdc, ..] = ctx.remaining_accounts {
+        let player = ctx.accounts.player.key();
+        let bump = [ctx.accounts.session_delegation.bump];
+        let seeds = [GlobalSessionDelegation::SEED, player.as_ref(), &bump];
+        let vault = usdc::Escrow::new(
+            mint,
+            vault_usdc,
+            token_program,
+            ctx.accounts.session_delegation.to_account_info(),
+            &seeds,
+        )?;
+        vault.pay(player_usdc, &player, vault.balance()?)?;
+    }
+
     let delegation_info = ctx.accounts.session_delegation.to_account_info();
     let player_info = ctx.accounts.player.to_account_info();
     let rent_min = Rent::get()?.minimum_balance(delegation_info.data_len());
@@ -98,7 +117,7 @@ pub fn handler_withdraw_global_session(ctx: Context<WithdrawGlobalSessionCtx>) -
 pub struct AuthorizeGlobalSessionCtx<'info> {
     #[account(
         init_if_needed,
-        payer = player,
+        payer = fee_payer,
         seeds = [GlobalSessionDelegation::SEED, player.key().as_ref()],
         bump,
         space = 8 + GlobalSessionDelegation::INIT_SPACE,
@@ -107,6 +126,10 @@ pub struct AuthorizeGlobalSessionCtx<'info> {
 
     #[account(mut)]
     pub player: Signer<'info>,
+
+    /// Pays the record's deposit, so a player needs no SOL.
+    #[account(mut)]
+    pub fee_payer: Signer<'info>,
 
     pub system_program: Program<'info, System>,
 }

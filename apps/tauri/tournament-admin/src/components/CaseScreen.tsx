@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { apiClient, type CaseFile, type EarlierGame, type FairPlayMessage } from "../services/api";
-import { boardFromFen, moveRows, sol, START_FEN } from "../services/caseFile";
+import { boardFromFen, moveRows, START_FEN } from "../services/caseFile";
+import { fmtUsdc } from "../services/usdc";
 import { caseKind } from "../services/fairPlayCases";
 import { fmtTs, ghostButtonStyle, inputStyle, Message, primaryButtonStyle, shorten } from "./tournaments/detail/ui";
 
@@ -72,7 +73,7 @@ function GameFile({ file }: { file: CaseFile }) {
         <div>
           White {shorten(r.white)} ({r.white_elo}) · Black {shorten(r.black)} ({r.black_elo}) ·{" "}
           {r.winner ? `won by ${r.winner === r.white ? "white" : "black"}` : "draw"} · {r.plies} half-moves
-          {r.wager_lamports > 0 && ` · ${sol(r.wager_lamports)} each`}
+          {r.stake_units > 0 && ` · ${fmtUsdc(r.stake_units)} each`}
           {r.tournament_id !== null && ` · event ${r.tournament_id}`}
         </div>
       )}
@@ -122,7 +123,7 @@ function GameFile({ file }: { file: CaseFile }) {
           {p.earlier_games.length === 0 ? <div style={{ color: "var(--text-dim)" }}>None recorded.</div> : p.earlier_games.map(g => (
             <div key={g.game_id} style={{ color: g.verdict && g.verdict !== "Clean" ? "var(--accent)" : undefined }}>
               Game {g.game_id}: {g.result} vs {shorten(g.opponent)} · {g.plies} half-moves
-              {g.wager_lamports > 0 && ` · ${sol(g.wager_lamports)}`}{g.tournament_id !== null && ` · event ${g.tournament_id}`} · {g.verdict ?? "not checked"}
+              {g.stake_units > 0 && ` · ${fmtUsdc(g.stake_units)}`}{g.tournament_id !== null && ` · event ${g.tournament_id}`} · {g.verdict ?? "not checked"}
             </div>
           ))}
         </div>

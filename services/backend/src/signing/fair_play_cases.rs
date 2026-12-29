@@ -16,6 +16,7 @@ use sqlx::SqlitePool;
 use xfchess_anticheat::detector::{Detector, FormGame, PairGame};
 
 use crate::signing::linkage;
+use crate::signing::stake::{column, Stake};
 
 /// The detector the pair and form checks use: the private one in a deployed build.
 pub fn detector() -> &'static std::sync::Arc<dyn Detector> {
@@ -270,7 +271,7 @@ pub struct FinishedResult {
     pub winner: Option<String>,
     pub plies: u32,
     pub opening: Vec<String>,
-    pub wager_lamports: u64,
+    pub stake: Stake,
     pub tournament_id: Option<u64>,
     pub white_elo: u32,
     pub black_elo: u32,
@@ -279,7 +280,7 @@ pub struct FinishedResult {
 
 impl FinishedResult {
     fn at_stake(&self) -> bool {
-        self.wager_lamports > 0 || self.tournament_id.is_some()
+        self.stake.is_staked() || self.tournament_id.is_some()
     }
 }
 
@@ -293,9 +294,9 @@ pub async fn record_result(pool: &SqlitePool, r: &FinishedResult) -> Result<(), 
         .join(" ");
     sqlx::query(
         "INSERT OR IGNORE INTO fair_play_results
-         (game_id, white, black, winner, plies, opening, wager_lamports, tournament_id,
-          white_elo, black_elo, ended_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         (game_id, white, black, winner, plies, opening, wager_lamports, currency,
+          stake_units, tournament_id, white_elo, black_elo, ended_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(r.game_id.to_string())
     .bind(&r.white)
@@ -303,7 +304,9 @@ pub async fn record_result(pool: &SqlitePool, r: &FinishedResult) -> Result<(), 
     .bind(&r.winner)
     .bind(i64::from(r.plies))
     .bind(opening)
-    .bind(i64::try_from(r.wager_lamports).unwrap_or(i64::MAX))
+    .bind(column(r.stake.lamports()))
+    .bind(r.stake.currency().as_str())
+    .bind(column(r.stake.usdc_units()))
     .bind(r.tournament_id.and_then(|t| i64::try_from(t).ok()))
     .bind(i64::from(r.white_elo))
     .bind(i64::from(r.black_elo))
@@ -333,7 +336,7 @@ pub async fn pair_history(
         i64,
     );
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT game_id, white, black, winner, plies, opening, wager_lamports, tournament_id,
+        "SELECT game_id, white, black, winner, plies, opening, stake_units, tournament_id,
                 white_elo, black_elo, ended_at
          FROM fair_play_results
          WHERE (white = ?1 AND black = ?2) OR (white = ?2 AND black = ?1)
@@ -347,7 +350,7 @@ pub async fn pair_history(
     Ok(rows
         .into_iter()
         .map(|row| {
-            let (game_id, white, black, winner, plies, opening, wager, tournament) =
+            let (game_id, white, black, winner, plies, opening, stake, tournament) =
                 (row.0, row.1, row.2, row.3, row.4, row.5, row.6, row.7);
             PairGame {
                 game_id,
@@ -356,7 +359,7 @@ pub async fn pair_history(
                 winner,
                 plies: num(plies),
                 opening: opening.split_whitespace().map(str::to_string).collect(),
-                wager_lamports: u64::try_from(wager).unwrap_or(0),
+                stake_units: u64::try_from(stake).unwrap_or(0),
                 tournament_id: tournament.and_then(|t| u64::try_from(t).ok()),
                 white_elo: num(row.8),
                 black_elo: num(row.9),
@@ -602,7 +605,7 @@ mod tests {
             winner: Some(white.into()),
             plies: 30,
             opening: vec!["e2e4".into(), "e7e5".into()],
-            wager_lamports: wager,
+            stake: Stake::usdc(wager),
             tournament_id: None,
             white_elo: 1500,
             black_elo: 1400,

@@ -57,7 +57,7 @@ pub fn require_wait_over(
     Ok(())
 }
 
-pub fn handler(ctx: Context<EndGame>, game_id: u64) -> Result<()> {
+pub fn handler<'info>(ctx: Context<'info, EndGame<'info>>, game_id: u64) -> Result<()> {
     match ctx.accounts.game.status {
         GameStatus::Finished => crate::lifecycle::settlement::settle_finished_game(ctx, game_id),
         GameStatus::Cancelled => crate::lifecycle::settlement::settle_cancelled_game(ctx, game_id),

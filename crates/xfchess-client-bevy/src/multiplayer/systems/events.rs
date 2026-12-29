@@ -389,7 +389,7 @@ pub fn handle_network_events(
                             network_state.pending_invites.insert(
                                 from_node.clone(),
                                 GamePreferences {
-                                    stake_amount: 0.0,
+                                    stake_units: 0,
                                     time_control: TimeControl {
                                         base_time_seconds: 600,
                                         increment_seconds: 0,
@@ -444,7 +444,7 @@ pub fn handle_network_events(
                                     },
                                     wallet_address: "unknown".to_string(),
                                     game_preferences: GamePreferences {
-                                        stake_amount: 0.0,
+                                        stake_units: 0,
                                         time_control: TimeControl {
                                             base_time_seconds: 600,
                                             increment_seconds: 0,
@@ -455,7 +455,7 @@ pub fn handle_network_events(
                                     role: NodeRole::Player,
                                     connected_game: Some(*game_id),
                                 },
-                                stake_amount: 0.0,
+                                stake_units: 0,
                                 confirmed: true,
                                 started: true,
                                 game_state: Some(MultiplayerGameState {

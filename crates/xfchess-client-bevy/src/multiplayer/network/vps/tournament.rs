@@ -8,16 +8,17 @@ use super::client::{client, vps_base};
 pub struct TournamentSummary {
     pub tournament_id: u64,
     pub name: String,
-    pub entry_fee_lamports: u64,
-    pub prize_pool: u64,
+    /// Per player, in USDC units. `None` when this version cannot enter the event.
+    #[serde(default)]
+    pub entry_fee_units: Option<u64>,
+    #[serde(default)]
+    pub prize_units: u64,
     pub registered: usize,
     pub status: String,
     pub is_private: bool,
     pub is_tournament: bool,
     #[serde(default = "default_tournament_source")]
     pub source: String,
-    #[serde(default)]
-    pub usdc_mint: Option<String>,
     #[serde(default)]
     pub max_players: usize,
     #[serde(default)]
@@ -466,7 +467,7 @@ pub struct MyTournamentStatus {
     pub blocked_by: Option<BlockedBy>,
     pub last_result: Option<LastMatchResult>,
     pub placing: Option<u8>,
-    pub prize_lamports: Option<u64>,
+    pub prize_units: Option<u64>,
 }
 
 pub fn my_tournament_status(
@@ -561,15 +562,14 @@ mod tests {
         serde_json::json!({
             "tournament_id": 1789854523096u64,
             "name": "2-player Single-elimination",
-            "entry_fee_lamports": 0,
-            "prize_pool": 0,
+            "entry_fee_units": 0,
+            "prize_units": 0,
             "max_players": 2,
             "registered": 0,
             "status": "Registration",
             "is_private": false,
             "is_tournament": true,
             "source": "on_chain",
-            "usdc_mint": null,
             "min_elo": 0,
             "max_elo": 4294967295u32,
             "format": "single_elimination",

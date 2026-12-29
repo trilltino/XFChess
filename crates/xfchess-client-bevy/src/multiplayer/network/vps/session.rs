@@ -6,13 +6,56 @@ use super::client::{client, client_fast, vps_base};
 struct CreateSessionReq<'a> {
     game_id: u64,
     wallet_pubkey: &'a str,
+    setup: GameSetup,
 }
 
+/// What the player wants the server to prepare.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum GameSetup {
+    Create {
+        /// Per player, in USDC units; 0 for a free game.
+        stake_units: u64,
+        rated: bool,
+        base_time_seconds: u64,
+        increment_seconds: u16,
+    },
+    Join,
+}
+
+/// A game setup the server built and pays for, waiting for the player's signature.
 #[derive(Deserialize)]
-struct CreateSessionResp {
-    session_pubkey: String,
-    #[serde(default)]
-    platform_fee_lamports: u64,
+pub struct PreparedSetup {
+    pub session_pubkey: String,
+    /// Base64.
+    pub transaction: String,
+}
+
+/// The server's own sentence for the refusals it explains, or the raw reply.
+pub(super) fn refusal(what: &str, status: reqwest::StatusCode, body: &str) -> String {
+    if let Some(units) = body
+        .strip_prefix("usdc_short:")
+        .and_then(|units| units.trim().parse::<u64>().ok())
+    {
+        return format!(
+            "You need {} more to play for this stake.",
+            xfchess_platform_api::money::usdc(units)
+        );
+    }
+    if let Some(reason) = ["new_wallet_limit:", "linked_wallets:"]
+        .iter()
+        .find_map(|prefix| body.strip_prefix(prefix))
+    {
+        return format!("{}.", reason.trim().trim_end_matches('.'));
+    }
+    let explained = matches!(
+        status.as_u16(),
+        400 | 402 | 403 | 404 | 409 | 429 | 502 | 503
+    );
+    if explained && !body.is_empty() && body.len() < 300 && !body.starts_with(['<', '{']) {
+        return body.to_string();
+    }
+    format!("vps {what}: HTTP {status} — {body}")
 }
 
 #[derive(Serialize)]
@@ -34,42 +77,71 @@ pub struct SessionStatus {
     pub session_pubkey: String,
 }
 
-pub fn create_session(game_id: u64, wallet_pubkey: &str) -> Result<(String, u64), String> {
+pub fn create_session(
+    game_id: u64,
+    wallet_pubkey: &str,
+    setup: GameSetup,
+) -> Result<PreparedSetup, String> {
     // Session readiness includes a confirmed rent transfer, not just a DB insert.
     let response = client()?
         .post(format!("{}/session/create", vps_base()))
         .json(&CreateSessionReq {
             game_id,
             wallet_pubkey,
+            setup,
         })
         .send()
         .map_err(|e| format!("vps create_session: {e}"))?;
     if !response.status().is_success() {
         let status = response.status();
         let body = response.text().unwrap_or_default();
-        return Err(format!("vps create_session: HTTP {status} — {body}"));
+        return Err(refusal("create_session", status, &body));
     }
-    let resp = response
-        .json::<CreateSessionResp>()
-        .map_err(|e| format!("vps create_session parse: {e}"))?;
-    Ok((resp.session_pubkey, resp.platform_fee_lamports))
+    response
+        .json::<PreparedSetup>()
+        .map_err(|e| format!("vps create_session parse: {e}"))
 }
 
-/// What a wagered game costs right now, as the contract will price it.
-#[derive(Debug, Clone, Copy, Deserialize)]
+/// What a wallet holds, in USDC units.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+pub struct WalletBalance {
+    pub usdc_units: u64,
+    /// The part a stake or entry fee can be paid from.
+    pub spendable_units: u64,
+}
+
+pub fn fetch_wallet_balance(wallet_pubkey: &str) -> Result<WalletBalance, String> {
+    let response = client_fast()?
+        .get(format!("{}/api/wallet/balance/{wallet_pubkey}", vps_base()))
+        .send()
+        .map_err(|e| format!("wallet balance: {e}"))?;
+    if !response.status().is_success() {
+        return Err(format!("wallet balance: HTTP {}", response.status()));
+    }
+    response
+        .json::<WalletBalance>()
+        .map_err(|e| format!("wallet balance parse: {e}"))
+}
+
+/// The stakes the contract accepts and its fee, in USDC units.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub struct WagerPrices {
-    pub min_wager_lamports: u64,
-    pub platform_fee_lamports: u64,
-    pub network_cost_lamports: u64,
+    pub min_wager_units: u64,
+    pub max_wager_units: u64,
+    pub platform_fee_units: u64,
 }
 
 impl WagerPrices {
     /// What the winner receives from a pot of two stakes.
-    pub fn winner_receives(&self, stake_lamports: u64) -> u64 {
-        stake_lamports
+    pub fn winner_receives(&self, stake_units: u64) -> u64 {
+        stake_units
             .saturating_mul(2)
-            .saturating_sub(self.platform_fee_lamports)
-            .saturating_sub(self.network_cost_lamports)
+            .saturating_sub(self.platform_fee_units)
+    }
+
+    /// What each player receives back from a draw.
+    pub fn draw_returns(&self, stake_units: u64) -> u64 {
+        self.winner_receives(stake_units) / 2
     }
 }
 
@@ -102,15 +174,7 @@ pub fn activate_session(game_id: u64, signed_tx_bytes: &[u8]) -> Result<String, 
     if !response.status().is_success() {
         let status = response.status();
         let body = response.text().unwrap_or_default();
-        // A stake above what this wallet may play for yet, or two linked wallets: show the
-        // server's sentence.
-        if let Some(reason) = ["new_wallet_limit: ", "linked_wallets: "]
-            .iter()
-            .find_map(|prefix| body.strip_prefix(prefix))
-        {
-            return Err(format!("{}.", reason.trim_end_matches('.')));
-        }
-        return Err(format!("vps activate_session: HTTP {status} — {body}"));
+        return Err(refusal("activate_session", status, &body));
     }
     let resp = response
         .json::<SigResp>()
@@ -200,4 +264,35 @@ pub fn track_global_session_game(game_id: u64, wallet_pubkey: &str) -> Result<()
         return Err(format!("track_global_session_game: HTTP {}", resp.status()));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refusals_read_as_sentences() {
+        let status = reqwest::StatusCode::PAYMENT_REQUIRED;
+        assert_eq!(
+            refusal("x", status, "usdc_short:3750000"),
+            "You need 3.75 USDC more to play for this stake."
+        );
+        assert_eq!(
+            refusal("x", status, "new_wallet_limit: Too much"),
+            "Too much."
+        );
+        assert_eq!(refusal("x", status, "Try again."), "Try again.");
+        assert!(refusal("x", status, "<html>").starts_with("vps x: HTTP 402"));
+    }
+
+    #[test]
+    fn the_winner_gets_both_stakes_less_the_fee() {
+        let prices = WagerPrices {
+            min_wager_units: 2_000_000,
+            max_wager_units: 100_000_000,
+            platform_fee_units: 250_000,
+        };
+        assert_eq!(prices.winner_receives(5_000_000), 9_750_000);
+        assert_eq!(prices.draw_returns(5_000_000), 4_875_000);
+    }
 }

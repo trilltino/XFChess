@@ -1,18 +1,13 @@
 import type { TournamentDetail } from "./tournamentDetail";
 
 /** What the operator can do next. Each maps to one button in the lifecycle panel. */
-export type LifecycleAction = "fund-prize" | "start" | "approve-release";
+export type LifecycleAction = "start" | "approve-release";
 
 export interface NextStep {
   tone: "action" | "waiting" | "done" | "problem";
   title: string;
   detail: string;
   action?: LifecycleAction;
-}
-
-export interface LifecycleContext {
-  /** Prize actually locked on-chain (from registration reconciliation), if known. */
-  onChainPrizeLamports?: number | null;
 }
 
 /** Swiss may start at its minimum; the program only starts a bracket when full. */
@@ -22,15 +17,15 @@ export function playersNeededToStart(t: TournamentDetail): number {
 }
 
 /**
- * The single next thing to do for `t`, in lifecycle order: fund a paid event's
- * prize, gather players, start, play (automatic), then pay out.
+ * The single next thing to do for `t`, in lifecycle order: the sponsor funds
+ * the prize, gather players, start, play (automatic), then pay out.
  */
-export function nextStep(t: TournamentDetail, ctx: LifecycleContext = {}): NextStep {
+export function nextStep(t: TournamentDetail): NextStep {
   const status = t.status.toLowerCase();
   const registered = t.players.length;
 
   if (status === "cancelled") {
-    return { tone: "done", title: "Cancelled", detail: "Entry fees and the guaranteed prize were returned on-chain." };
+    return { tone: "done", title: "Cancelled", detail: "Entry fees went back to the players and the prize to its sponsor." };
   }
 
   if (status === "completed") {
@@ -41,7 +36,7 @@ export function nextStep(t: TournamentDetail, ctx: LifecycleContext = {}): NextS
     return {
       tone: held ? "action" : "waiting",
       title: held ? "Finished — results under review" : "Finished — payout pending",
-      detail: "Prizes are paid once every game is checked and clean. Anything else waits for you under Held prizes. Large events (5 SOL or 500 USDC and up) also wait 48 hours and need your approval.",
+      detail: "Prizes are paid once every game is checked and clean. Anything else waits for you under Held prizes. Large events (500 USDC and up) also wait 48 hours and need your approval.",
       action: held && !t.prize_release_approved ? "approve-release" : undefined,
     };
   }
@@ -58,13 +53,11 @@ export function nextStep(t: TournamentDetail, ctx: LifecycleContext = {}): NextS
   }
 
   // Registration.
-  const prizeLocked = (ctx.onChainPrizeLamports ?? t.prize_pool ?? 0) > 0;
-  if (t.entry_fee_lamports > 0 && !prizeLocked) {
+  if (t.usdc_prize && !t.usdc_prize.funded) {
     return {
-      tone: "problem",
-      title: "Fund the guaranteed prize",
-      detail: "Paid tournaments reject every registration on-chain until a prize is locked.",
-      action: "fund-prize",
+      tone: "waiting",
+      title: `Waiting for the sponsor — ${t.usdc_prize.amount} USDC`,
+      detail: "Nobody can register until the sponsor funds the prize. Send them the sponsor link from the prize card below.",
     };
   }
 

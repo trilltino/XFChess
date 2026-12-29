@@ -7,11 +7,14 @@ use anchor_lang::{AccountDeserialize, InstructionData, ToAccountMetas};
 use solana_sdk::{
     instruction::Instruction,
     pubkey::Pubkey,
-    signature::{read_keypair_file, Keypair, Signer},
+    signature::{Keypair, Signer},
     transaction::Transaction,
 };
 use solana_system_interface::instruction as system_instruction;
 use xfchess_game::state::{Tournament, TournamentPlayersShard, TournamentType};
+
+const ENTRY_FEE: u64 = 5_000_000; // 5 USDC
+const PRIZE: u64 = 50_000_000; // 50 USDC
 
 fn tournament_pda(id: u64) -> Pubkey {
     Pubkey::find_program_address(&[b"tournament", &id.to_le_bytes()], &xfchess_game::ID).0
@@ -56,7 +59,7 @@ fn init_profile_ix(player: &Pubkey, username: &str) -> Instruction {
 
 fn register_player_ix(tournament_id: u64, player: &Pubkey, host_treasury: &Pubkey) -> Instruction {
     let program_id = xfchess_game::ID;
-    let accounts = xfchess_game::__client_accounts_register_player::RegisterPlayer {
+    let mut accounts = xfchess_game::__client_accounts_register_player::RegisterPlayer {
         tournament: tournament_pda(tournament_id),
         player_profile: profile_pda(player),
         player: *player,
@@ -78,6 +81,7 @@ fn register_player_ix(tournament_id: u64, player: &Pubkey, host_treasury: &Pubke
         token_program_2022: None,
     }
     .to_account_metas(None);
+    accounts.extend(common::pay_in_metas(player, &escrow_pda(tournament_id)));
     let data = xfchess_game::instruction::RegisterPlayer { tournament_id }.data();
     Instruction {
         program_id,
@@ -86,41 +90,25 @@ fn register_player_ix(tournament_id: u64, player: &Pubkey, host_treasury: &Pubke
     }
 }
 
-/// The operator's keypair folder: `XFCHESS_KEYS_DIR`, else `~/.xfchess/keys`.
-fn vps_authority_keypair() -> Option<Keypair> {
-    let dir = std::env::var_os("XFCHESS_KEYS_DIR")
-        .map(std::path::PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("USERPROFILE")
-                .or_else(|| std::env::var_os("HOME"))
-                .map(|home| std::path::PathBuf::from(home).join(".xfchess").join("keys"))
-        })?;
-    read_keypair_file(dir.join("vps_authority.json")).ok()
-}
-
-// Ignored test requires the real VPS authority key; provision it before
-// running cargo test -- --ignored.
+// The setup key's role is simulated (see `send_with_signer_role`), so no real key is needed.
 #[tokio::test]
-#[ignore = "needs vps_authority.json in the keys folder (XFCHESS_KEYS_DIR, default ~/.xfchess/keys); devnet-only"]
 async fn register_player_deposits_entry_fee_and_adds_to_shard() -> anyhow::Result<()> {
-    let authority = vps_authority_keypair().context(
-        "explicit authority integration test requires vps_authority.json in the keys folder",
-    )?;
-    let ctx = common::start(vec![]).await;
-
-    // Fund the authority (it pays for every account it creates below).
-    let fund =
-        system_instruction::transfer(&ctx.payer.pubkey(), &authority.pubkey(), 10_000_000_000);
-    let mut tx = Transaction::new_with_payer(&[fund], Some(&ctx.payer.pubkey()));
-    tx.sign(&[&ctx.payer], ctx.last_blockhash);
-    ctx.banks_client
-        .process_transaction(tx)
-        .await
-        .context("required operation value")?;
+    let authority = xfchess_game::constants::vps_authority::ID;
+    let player = Keypair::new();
+    let mut ctx = common::start(vec![
+        (authority, common::system_account(10_000_000_000)),
+        common::usdc_account(authority, PRIZE),
+        common::usdc_account(player.pubkey(), 20_000_000),
+    ])
+    .await;
 
     let tournament_id: u64 = 999_777;
-    const ENTRY_FEE: u64 = 20_000_000; // 0.02 SOL
-    const PRIZE: u64 = 50_000_000; // 0.05 SOL guaranteed prize
+    let prize_owner = Pubkey::find_program_address(
+        &[b"t_usdc_prize", &tournament_id.to_le_bytes()],
+        &xfchess_game::ID,
+    )
+    .0;
+    let mint = xfchess_game::constants::USDC_MINT;
 
     let init_accounts =
         xfchess_game::__client_accounts_initialize_tournament::InitializeTournament {
@@ -130,9 +118,9 @@ async fn register_player_deposits_entry_fee_and_adds_to_shard() -> anyhow::Resul
                 &xfchess_game::ID,
             )
             .0,
-            usdc_prize_escrow: None,
-            usdc_mint: None,
-            authority: authority.pubkey(),
+            usdc_prize_escrow: Some(common::usdc_address(&prize_owner)),
+            usdc_mint: Some(mint),
+            authority,
             token_program: anchor_spl::token::ID,
             associated_token_program: anchor_spl::associated_token::ID,
             system_program: solana_system_interface::program::ID,
@@ -150,8 +138,8 @@ async fn register_player_deposits_entry_fee_and_adds_to_shard() -> anyhow::Resul
         prize_shares: [7000, 3000, 0, 0, 0, 0, 0, 0, 0, 0],
         platform_fee: 0,
         winner_takes_all: false,
-        host_treasury: authority.pubkey(),
-        usdc_mint: None,
+        host_treasury: authority,
+        usdc_mint: Some(mint),
         base_time_seconds: 300,
         increment_seconds: 0,
     }
@@ -166,7 +154,7 @@ async fn register_player_deposits_entry_fee_and_adds_to_shard() -> anyhow::Resul
         xfchess_game::__client_accounts_initialize_tournament_escrow::InitializeTournamentEscrow {
             tournament: tournament_pda(tournament_id),
             escrow_pda: escrow_pda(tournament_id),
-            authority: authority.pubkey(),
+            authority,
             system_program: solana_system_interface::program::ID,
         }
         .to_account_metas(None);
@@ -182,7 +170,7 @@ async fn register_player_deposits_entry_fee_and_adds_to_shard() -> anyhow::Resul
         xfchess_game::__client_accounts_initialize_shards_small::InitializeShardsSmall {
             tournament: tournament_pda(tournament_id),
             tournament_players_shard_0: shard_pda(tournament_id, 0),
-            authority: authority.pubkey(),
+            authority,
             system_program: solana_system_interface::program::ID,
         }
         .to_account_metas(None);
@@ -193,52 +181,56 @@ async fn register_player_deposits_entry_fee_and_adds_to_shard() -> anyhow::Resul
         data: shards_data,
     };
 
-    let mut tx =
-        Transaction::new_with_payer(&[init_ix, escrow_ix, shards_ix], Some(&authority.pubkey()));
-    tx.sign(&[&authority], ctx.last_blockhash);
-    ctx.banks_client
-        .process_transaction(tx)
+    // An entry fee with a fraction of a cent is refused.
+    let mut odd_fee = init_ix.clone();
+    let at = 8 + 8 + 4 + "E2E Register Test".len();
+    odd_fee.data[at..at + 8].copy_from_slice(&(ENTRY_FEE + 1).to_le_bytes());
+    let err = common::send_with_signer_role(&mut ctx, odd_fee)
         .await
-        .context("tournament setup (init + escrow + shards) should succeed")?;
+        .err()
+        .context("fractions of a cent")?;
+    assert_eq!(
+        common::custom_code(&err),
+        Some(common::ec(
+            xfchess_game::errors::GameErrorCode::NotWholeCents
+        ))
+    );
+    for ix in [init_ix, escrow_ix, shards_ix] {
+        common::send_with_signer_role(&mut ctx, ix)
+            .await
+            .context("tournament setup (init + escrow + shards) should succeed")?;
+    }
 
-    // 4. fund_sol_prize â€” guaranteed prize must be locked before anyone can register.
-    let fund_prize_accounts = xfchess_game::__client_accounts_fund_sol_prize::FundSolPrize {
-        tournament: tournament_pda(tournament_id),
-        escrow_pda: escrow_pda(tournament_id),
-        operator: authority.pubkey(),
-        system_program: solana_system_interface::program::ID,
-    }
-    .to_account_metas(None);
-    let fund_prize_data = xfchess_game::instruction::FundSolPrize {
-        tournament_id,
-        amount: PRIZE,
-    }
-    .data();
+    // 4. The guaranteed prize must be locked before anyone can register.
     let fund_prize_ix = Instruction {
         program_id: xfchess_game::ID,
-        accounts: fund_prize_accounts,
-        data: fund_prize_data,
+        accounts: xfchess_game::__client_accounts_fund_usdc_prize::FundUsdcPrize {
+            tournament: tournament_pda(tournament_id),
+            usdc_prize_escrow_authority: prize_owner,
+            usdc_prize_escrow: common::usdc_address(&prize_owner),
+            operator_usdc_ata: common::usdc_address(&authority),
+            usdc_mint: mint,
+            operator: authority,
+            token_program: anchor_spl::token::ID,
+            system_program: solana_system_interface::program::ID,
+        }
+        .to_account_metas(None),
+        data: xfchess_game::instruction::FundUsdcPrize {
+            tournament_id,
+            amount: PRIZE,
+        }
+        .data(),
     };
-    let mut tx = Transaction::new_with_payer(&[fund_prize_ix], Some(&authority.pubkey()));
-    tx.sign(&[&authority], ctx.last_blockhash);
-    ctx.banks_client
-        .process_transaction(tx)
+    common::send_with_signer_role(&mut ctx, fund_prize_ix)
         .await
-        .context("fund_sol_prize should succeed")?;
-
-    let escrow_before = ctx
-        .banks_client
-        .get_balance(escrow_pda(tournament_id))
-        .await
-        .context("required operation value")?;
-    assert!(
-        escrow_before >= PRIZE,
-        "escrow should hold the guaranteed prize before registration"
-    );
+        .context("funding the USDC prize should succeed")?;
+    assert_eq!(common::usdc_of(&mut ctx, prize_owner).await?, PRIZE);
+    // Our server creates the event's entry fee account.
+    let (key, account) = common::usdc_account(escrow_pda(tournament_id), 0);
+    ctx.set_account(&key, &solana_sdk::account::AccountSharedData::from(account));
 
     // 5. Set up a real player: fund wallet + init_profile (real instruction,
     // same as the sponsored-profile test).
-    let player = Keypair::new();
     let fund_player =
         system_instruction::transfer(&ctx.payer.pubkey(), &player.pubkey(), 5_000_000_000);
     let mut tx = Transaction::new_with_payer(&[fund_player], Some(&ctx.payer.pubkey()));
@@ -258,14 +250,9 @@ async fn register_player_deposits_entry_fee_and_adds_to_shard() -> anyhow::Resul
 
     // 6. THE thing this test exists to prove: register_player, built exactly
     // the way the fixed game client builds it.
-    let player_balance_before = ctx
-        .banks_client
-        .get_balance(player.pubkey())
-        .await
-        .context("required operation value")?;
     // The rating is read from the profile `init_profile` just created (1200 in the blitz
     // bucket of this 300-second tournament), so the caller passes no Elo.
-    let register_ix = register_player_ix(tournament_id, &player.pubkey(), &authority.pubkey());
+    let register_ix = register_player_ix(tournament_id, &player.pubkey(), &authority);
     let mut tx = Transaction::new_with_payer(&[register_ix], Some(&player.pubkey()));
     tx.sign(&[&player], ctx.last_blockhash);
     ctx.banks_client
@@ -275,28 +262,16 @@ async fn register_player_deposits_entry_fee_and_adds_to_shard() -> anyhow::Resul
 
     // â”€â”€ Assertions: the actual on-chain effects a real player should see â”€â”€
 
-    // Entry fee really left the player's wallet (fee + entry_fee debited).
-    let player_balance_after = ctx
-        .banks_client
-        .get_balance(player.pubkey())
-        .await
-        .context("required operation value")?;
-    assert!(
-        player_balance_before - player_balance_after >= ENTRY_FEE,
-        "player should have paid at least the entry fee (before={player_balance_before}, after={player_balance_after})"
-    );
-
-    // Entry fee really landed in escrow (on top of the guaranteed prize already there).
-    let escrow_after = ctx
-        .banks_client
-        .get_balance(escrow_pda(tournament_id))
-        .await
-        .context("required operation value")?;
+    // The entry fee moved from the player to the event's own account, all of it.
     assert_eq!(
-        escrow_after,
-        escrow_before + ENTRY_FEE,
-        "escrow should hold prize + entry fee after registration"
+        common::usdc_of(&mut ctx, player.pubkey()).await?,
+        20_000_000 - ENTRY_FEE
     );
+    assert_eq!(
+        common::usdc_of(&mut ctx, escrow_pda(tournament_id)).await?,
+        ENTRY_FEE
+    );
+    assert_eq!(common::usdc_of(&mut ctx, prize_owner).await?, PRIZE);
 
     // Player really appears in the on-chain shard (not just an off-chain roster).
     let shard_acc = ctx

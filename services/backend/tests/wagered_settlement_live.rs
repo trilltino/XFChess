@@ -7,7 +7,8 @@
 //! (v0 message, finalized blockhash, simulate, sign, submit). The session key steps
 //! use the backend's own builders and submit helpers.
 //!
-//! Set XFCHESS_LIVE_FUNDER to a devnet keypair file holding at least 0.15 SOL. What is
+//! Set XFCHESS_LIVE_FUNDER to a devnet keypair file holding at least 0.15 SOL and
+//! 8 test USDC (https://faucet.circle.com). What is
 //! left in the throwaway wallets goes back to it; about 0.03 SOL stays in rent and fees.
 //! Set XFCHESS_LIVE_REVIEW to the review key's file: the program holds a finished wager
 //! for the wager wait unless the review key signs, as the server does for a clean game.
@@ -26,16 +27,12 @@ use solana_sdk::{
 use xfchess_client_solana::instructions as client;
 
 const ROUTER: &str = "https://devnet-router.magicblock.app";
+/// 2 USDC, the smallest stake there is.
 const WAGER: u64 = 2_000_000;
 const PLAYER_FUNDS: u64 = 40_000_000;
 const SESSION_FUNDS: u64 = 25_000_000;
 /// `MatchType::Rated`: the settlement path with every deduction in it.
 const MATCH_TYPE_RATED: u8 = 1;
-/// `settle_finished_game` pays this to the game's fee payer, then half the Elo fee
-/// to each player before the result decides who gets the rest.
-const SETTLEMENT_FEE: u64 = 10_000;
-const ELO_FEE_PER_PLAYER: u64 = 2_500;
-
 struct Live {
     base: RpcClient,
     program: Pubkey,
@@ -122,6 +119,7 @@ impl Live {
         );
 
         let create = [
+            client::create_usdc_account_ix(session, client::game_escrow(&self.program, game_id)),
             client::create_game_ix(
                 self.program,
                 host,
@@ -133,15 +131,22 @@ impl Live {
                 300,
                 0,
             )?,
-            client::authorize_session_key_ix(self.program, host, game_id, session, 7_200)?,
+            client::authorize_session_key_ix(self.program, host, game_id, session, 7_200, session)?,
         ];
         let sig = send_as_wallet(&self.base, &self.host, &[&self.session], &create)
             .context("create game")?;
         println!("  created: {sig}");
 
         let join = [
-            client::join_game_ix(self.program, joiner, host, session, game_id)?,
-            client::authorize_session_key_ix(self.program, joiner, game_id, session, 7_200)?,
+            client::join_game_ix(self.program, joiner, host, session, game_id, true)?,
+            client::authorize_session_key_ix(
+                self.program,
+                joiner,
+                game_id,
+                session,
+                7_200,
+                session,
+            )?,
         ];
         let sig = send_as_wallet(&self.base, &self.joiner, &[&self.session], &join)
             .context("join game")?;
@@ -205,8 +210,8 @@ impl Live {
         ensure!(game.winner == winner, "wrong winner: {:?}", game.winner);
 
         let before = [
-            self.base.get_balance(&host)?,
-            self.base.get_balance(&joiner)?,
+            live::usdc_of(&self.base, &host)?,
+            live::usdc_of(&self.base, &joiner)?,
         ];
         let finalize = solana::finalize_game_ix(
             &self.program,
@@ -216,23 +221,19 @@ impl Live {
             None,
             &game.fee_payer,
             Some(&self.review.pubkey()),
+            game.usdc_deposit_to(),
         );
         let sig =
             send_as_wallet(&self.base, &self.review, &[], &[finalize]).context("finalize game")?;
         println!("  paid out: {sig}");
         let after = [
-            self.base.get_balance(&host)?,
-            self.base.get_balance(&joiner)?,
+            live::usdc_of(&self.base, &host)?,
+            live::usdc_of(&self.base, &joiner)?,
         ];
 
-        let rest = 2 * WAGER
-            - SETTLEMENT_FEE
-            - game.fees_advanced
-            - game.country_fee
-            - 2 * ELO_FEE_PER_PLAYER;
         let shares = match ending {
-            Ending::JoinerResigns => [rest, 0],
-            Ending::AgreedDraw => [rest / 2, rest - rest / 2],
+            Ending::JoinerResigns => [game.payout_units(), 0],
+            Ending::AgreedDraw => [game.payout_units(); 2],
         };
         for ((name, (before, after)), share) in ["host", "joiner"]
             .into_iter()
@@ -240,11 +241,10 @@ impl Live {
             .zip(shares)
         {
             let paid = after.saturating_sub(before);
-            println!("  {name} received {paid} lamports (staked {WAGER})");
+            println!("  {name} received {paid} USDC units (staked {WAGER})");
             ensure!(
-                paid == share + ELO_FEE_PER_PLAYER,
-                "{name} should receive {} lamports, got {paid}",
-                share + ELO_FEE_PER_PLAYER
+                paid == share,
+                "{name} should receive {share} USDC units, got {paid}"
             );
         }
         Ok(())
@@ -252,6 +252,9 @@ impl Live {
 
     /// Send whatever the throwaway wallets still hold back to the funder.
     fn return_funds(&self) {
+        for wallet in [&self.host, &self.joiner] {
+            live::return_usdc(&self.base, wallet, &self.funder, 0);
+        }
         for wallet in [&self.host, &self.joiner, &self.session] {
             live::return_funds(&self.base, wallet, &self.funder.pubkey());
         }
@@ -259,7 +262,7 @@ impl Live {
 }
 
 #[test]
-#[ignore = "live devnet: needs ~0.15 SOL; set XFCHESS_LIVE_FUNDER and XFCHESS_LIVE_REVIEW and pass --ignored"]
+#[ignore = "live devnet: needs ~0.15 SOL and 8 test USDC; set XFCHESS_LIVE_FUNDER and XFCHESS_LIVE_REVIEW and pass --ignored"]
 fn wallet_signed_resign_and_agreed_draw_pay_out_after_the_rollup() -> Result<()> {
     let live = Live {
         base: solana::make_rpc(&solana::rpc_url_or_devnet())?,
@@ -285,6 +288,14 @@ fn wallet_signed_resign_and_agreed_draw_pay_out_after_the_rollup() -> Result<()>
             )
         });
         solana::sign_and_submit(&live.base, &live.funder, &fund).context("fund test wallets")?;
+        live::give_usdc(
+            &live.base,
+            &live.funder,
+            &[
+                (live.host.pubkey(), 2 * WAGER),
+                (live.joiner.pubkey(), 2 * WAGER),
+            ],
+        )?;
 
         let run = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)?

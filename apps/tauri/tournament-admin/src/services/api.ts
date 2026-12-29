@@ -26,7 +26,7 @@ export interface ApiResponse<T = any> {
 function invalidMoney(value: unknown): boolean {
   if (!value || typeof value !== "object") return false;
   return Object.entries(value).some(([key, amount]) =>
-    (key === "lamports" || key.endsWith("_lamports"))
+    (key.endsWith("_lamports") || key.endsWith("_units"))
       ? typeof amount !== "number" || !Number.isSafeInteger(amount) || amount < 0
       : invalidMoney(amount));
 }
@@ -101,7 +101,7 @@ class ApiClient {
   ): Promise<ApiResponse<T>> {
     if (typeof options.body === "string") {
       try {
-        if (invalidMoney(JSON.parse(options.body))) return { ok: false, error: { message: "Amounts must be finite whole lamports within the supported range.", code: "INVALID_AMOUNT" } };
+        if (invalidMoney(JSON.parse(options.body))) return { ok: false, error: { message: "Amounts must be whole and within the supported range.", code: "INVALID_AMOUNT" } };
       } catch {
         return { ok: false, error: { message: "Invalid JSON request body.", code: "INVALID_BODY" } };
       }
@@ -463,17 +463,8 @@ class ApiClient {
     });
   }
 
-  // Fund guaranteed prizes after creation and before registration;
-  // paid tournaments reject registration until this runs.
-  async fundTournamentPrize(tournamentId: number, amountLamports: number) {
-    return this.request<{ ok: boolean; tournament_id: number; amount_lamports: number; signature: string }>(
-      `/admin/tournament/${tournamentId}/fund-prize`,
-      { method: "POST", body: JSON.stringify({ amount_lamports: amountLamports }) }
-    );
-  }
-
   // Cancels the tournament on-chain (refunds entry fees + returns the
-  // guaranteed prize to the operator) and marks it Cancelled in the store.
+  // prize to its sponsor) and marks it Cancelled in the store.
   async cancelTournament(tournamentId: number) {
     return this.request<CancellationResponse>(
       `/admin/tournament/${tournamentId}/cancel`,
@@ -550,8 +541,9 @@ class ApiClient {
 
   async getTreasuryPayouts() { return this.request<any>("/admin/treasury/payouts"); }
   async getFeeReport(period = "week") { return this.request<any>(`/admin/treasury/fee-report?period=${period}`); }
-  async manualRefund(wallet: string, lamports: number, reason: string, adminToken: string) {
-    return this.request<any>("/admin/treasury/refund", { method: "POST", body: JSON.stringify({ wallet, lamports, reason, admin_token: adminToken }) });
+  /** `amount` is decimal USDC, such as "5.00". */
+  async manualRefund(wallet: string, amount: string, reason: string, adminToken: string) {
+    return this.request<any>("/admin/treasury/refund", { method: "POST", body: JSON.stringify({ wallet, amount, reason, admin_token: adminToken }) });
   }
 
   // Infrastructure
@@ -642,10 +634,6 @@ class ApiClient {
     );
   }
 
-  async getExchangeRates() {
-    return this.request<any>("/api/rates/all");
-  }
-
   async listPuzzles(q: {
     eloMin?: number; eloMax?: number; name?: string; theme?: string;
     limit?: number; offset?: number;
@@ -720,16 +708,15 @@ export function normalizeTournamentList(data: any): TournamentSummary[] {
 export interface TournamentSummary {
   tournament_id: number;
   name: string;
-  entry_fee_lamports: number;
-  platform_fee_lamports?: number;
-  prize_pool: number;
+  /** Absent on an event from before USDC. */
+  entry_fee_units?: number | null;
+  prize_units: number;
   max_players: number;
   registered: number;
   status: string;
   is_private?: boolean;
   is_tournament?: boolean;
   source?: string;
-  usdc_mint?: string | null;
   min_elo?: number;
   max_elo?: number;
   format?: string;
@@ -768,8 +755,8 @@ export interface CreateTournamentRequest {
   /** Omit to let the backend assign one; set only to resume a half-finished setup. */
   tournament_id?: number;
   name: string;
-  entry_fee_lamports: number;
-  platform_fee_lamports: number;
+  /** Decimal USDC such as "5.00"; omitted for a free event. */
+  entry_fee?: string;
   max_players: 2 | 4 | 8 | 16 | 32 | 64 | 128 | 256;
   format: "SingleElimination" | "Swiss";
   swiss_rounds?: number;
@@ -782,9 +769,7 @@ export interface CreateTournamentRequest {
   kyc_required?: boolean;
   /** Set to make the tournament private — players must supply it to register. */
   password?: string;
-  /** Mint of a sponsored USDC prize; send all three USDC fields or none. */
-  usdc_mint?: string;
-  /** The wallet that funds the USDC prize from its own balance. */
+  /** The wallet that funds the prize from its own balance; send it with the amount or not at all. */
   usdc_sponsor?: string;
   /** The USDC prize as a decimal amount, such as "500". */
   usdc_prize?: string;
@@ -815,7 +800,6 @@ export type HoldReason =
 export interface HeldPrizeEvent {
   tournament_id: number;
   name: string;
-  prize_pool: number;
   usdc_prize_units: number;
   large: boolean;
   completed_at: number | null;
@@ -907,7 +891,7 @@ export interface EarlierGame {
   opponent: string;
   result: "win" | "loss" | "draw";
   plies: number;
-  wager_lamports: number;
+  stake_units: number;
   tournament_id: number | null;
   ended_at: number;
   verdict: string | null;
@@ -919,7 +903,7 @@ export interface CaseFile {
   game_id?: string;
   tournament_id?: number;
   name?: string | null;
-  result?: { white: string; black: string; winner: string | null; plies: number; wager_lamports: number; tournament_id: number | null; white_elo: number; black_elo: number; ended_at: number } | null;
+  result?: { white: string; black: string; winner: string | null; plies: number; stake_units: number; tournament_id: number | null; white_elo: number; black_elo: number; ended_at: number } | null;
   moves?: CaseMove[];
   verdicts?: { engine: string; analysed_at: number; white: { wallet: string; verdict: string; score: number; signals: Record<string, unknown> }; black: { wallet: string; verdict: string; score: number; signals: Record<string, unknown> } }[];
   evals?: CaseEval[] | null;
@@ -938,7 +922,7 @@ export interface HeldWager {
   white: string;
   black: string;
   winner: string | null;
-  wager_lamports: number;
+  stake_units: number;
   reason: string;
   held_at: number;
   hold_sig: string | null;

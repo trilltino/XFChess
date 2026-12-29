@@ -67,7 +67,7 @@
       "programs/xfchess-game/tests/lifecycle_race_tests.rs::abandoned_cancel_is_refused_before_the_window"
     ],
     "arithmetic_edge": [
-      "programs/xfchess-game/tests/lifecycle_race_tests.rs::cancel_refunds_despite_a_sub_rent_escrow_donation"
+      "programs/xfchess-game/tests/lifecycle_race_tests.rs::cancel_refunds_despite_an_escrow_donation"
     ]
   },
   "cancel_time_check": {
@@ -616,6 +616,19 @@
     "arithmetic_edge": [
       "programs/xfchess-game/tests/treasury_tests.rs::withdraw_treasury_rent_floor_rejected",
       "programs/xfchess-game/tests/treasury_tests.rs::withdraw_treasury_zero_amount_rejected"
+    ]
+  },
+  "withdraw_treasury_usdc": {
+    "success": [
+      "programs/xfchess-game/tests/usdc_money_tests.rs::only_the_treasury_key_withdraws_usdc_fees"
+    ],
+    "wrong_signer": [
+      "programs/xfchess-game/tests/usdc_money_tests.rs::only_the_treasury_key_withdraws_usdc_fees"
+    ],
+    "wrong_account": [],
+    "wrong_state": [],
+    "arithmetic_edge": [
+      "programs/xfchess-game/tests/usdc_money_tests.rs::only_the_treasury_key_withdraws_usdc_fees"
     ]
   }
 }

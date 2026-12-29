@@ -98,7 +98,7 @@ pub(in super::super) fn render_braid_lobby_screen(ui: &mut egui::Ui, ctx: &mut M
                                 crate::multiplayer::network::p2p_vps::VpsResponse::JoinResult {
                                     game_id,
                                     host_node_id: Some(host_id),
-                                    stake_amount: 0.0,
+                                    stake_units: 0,
                                 },
                             );
                         }
@@ -213,8 +213,8 @@ pub(in super::super) fn render_braid_lobby_screen(ui: &mut egui::Ui, ctx: &mut M
     let mut games: Vec<_> = all_games
         .iter()
         .filter(|g| match filter {
-            crate::states::main_menu::LobbyFilter::Free => g.stake_amount == 0.0,
-            crate::states::main_menu::LobbyFilter::Wagered => g.stake_amount > 0.0,
+            crate::states::main_menu::LobbyFilter::Free => g.stake_units == 0,
+            crate::states::main_menu::LobbyFilter::Wagered => g.stake_units > 0,
             crate::states::main_menu::LobbyFilter::All => true,
         })
         .filter(|g| {
@@ -227,16 +227,8 @@ pub(in super::super) fn render_braid_lobby_screen(ui: &mut egui::Ui, ctx: &mut M
     match ctx.competitive_menu.lobby_sort {
         LobbySort::EloAsc => games.sort_by_key(|a| a.elo.unwrap_or(0)),
         LobbySort::EloDesc => games.sort_by_key(|game| std::cmp::Reverse(game.elo.unwrap_or(0))),
-        LobbySort::StakeAsc => games.sort_by(|a, b| {
-            a.stake_amount
-                .partial_cmp(&b.stake_amount)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        }),
-        LobbySort::StakeDesc => games.sort_by(|a, b| {
-            b.stake_amount
-                .partial_cmp(&a.stake_amount)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        }),
+        LobbySort::StakeAsc => games.sort_by_key(|game| game.stake_units),
+        LobbySort::StakeDesc => games.sort_by_key(|game| std::cmp::Reverse(game.stake_units)),
         LobbySort::TimeAsc => games.sort_by_key(|g| g.base_time_seconds),
         LobbySort::Newest => {}
     }
@@ -275,16 +267,6 @@ pub(in super::super) fn render_braid_lobby_screen(ui: &mut egui::Ui, ctx: &mut M
 
     let region_label = &ctx.backend_region.label;
     let region_latency = ctx.backend_region.latency_ms;
-    #[cfg(feature = "solana")]
-    let usd_per_sol = ctx
-        .sol_usd_wager_rate
-        .as_ref()
-        .and_then(|r| r.current.as_ref())
-        .map(|s| s.usd_per_sol)
-        .filter(|r| *r > 0.0);
-    #[cfg(not(feature = "solana"))]
-    let usd_per_sol: Option<f64> = None;
-
     egui::ScrollArea::vertical().show(ui, |ui| {
         for game in &games {
             let name = game.username.as_deref().unwrap_or(game.display_name.as_str());
@@ -295,15 +277,12 @@ pub(in super::super) fn render_braid_lobby_screen(ui: &mut egui::Ui, ctx: &mut M
             } else {
                 format!("{} min", mins)
             };
-            let stake_str = if game.stake_amount > 0.0 {
-                match usd_per_sol {
-                    Some(rate) => format!("${:.2}", game.stake_amount * rate),
-                    None => format!("{:.3} SOL", game.stake_amount),
-                }
+            let stake_str = if game.stake_units > 0 {
+                xfchess_platform_api::money::usdc(game.stake_units)
             } else {
                 "Free".to_string()
             };
-            let stake_color = if game.stake_amount > 0.0 {
+            let stake_color = if game.stake_units > 0 {
                 egui::Color32::from_rgb(255, 190, 80)
             } else {
                 egui::Color32::from_rgb(120, 200, 120)
@@ -395,11 +374,11 @@ pub(in super::super) fn render_braid_lobby_screen(ui: &mut egui::Ui, ctx: &mut M
                             if ui.add_enabled(joinable, egui::Button::new(
                                 egui::RichText::new(if joinable { "Join" } else { "Busy" }).size(13.0).color(egui::Color32::WHITE).strong()
                             ).fill(if joinable { egui::Color32::from_rgb(40, 140, 80) } else { egui::Color32::from_rgb(60, 60, 60) }).corner_radius(4.0).min_size(egui::vec2(70.0, 32.0))).clicked()
-                                && !email_prompt_blocks_join(game.stake_amount, &ctx.player_identity)
+                                && !email_prompt_blocks_join(game.stake_units, &ctx.player_identity)
                             {
                                 info!("[LOBBY] Joining: {}", game.game_id);
                                 let game_id = game.game_id.clone();
-                                let stake_amount = game.stake_amount;
+                                let stake_units = game.stake_units;
                                 let local_node_id = ctx.network_state.as_ref()
                                     .and_then(|ns| ns.node_id.as_ref().map(|id| bs58::encode(id.as_bytes()).into_string()))
                                     .unwrap_or_else(|| "unknown".to_string());
@@ -426,7 +405,7 @@ pub(in super::super) fn render_braid_lobby_screen(ui: &mut egui::Ui, ctx: &mut M
                                                 let _ = tx.send(crate::multiplayer::network::p2p_vps::VpsResponse::JoinResult {
                                                     game_id,
                                                     host_node_id: Some(host_id),
-                                                    stake_amount,
+                                                    stake_units,
                                                 });
                                             }
                                             Ok(None) => warn!("[LOBBY] Join rejected by VPS"),
@@ -446,10 +425,10 @@ pub(in super::super) fn render_braid_lobby_screen(ui: &mut egui::Ui, ctx: &mut M
 /// Joining a staked game is a wager, so it waits for an email on file like the
 /// menu's wager buttons do. Returns true when the join must not go ahead.
 fn email_prompt_blocks_join(
-    stake_amount: f64,
+    stake_units: u64,
     identity: &crate::states::main_menu::PlayerIdentity,
 ) -> bool {
-    if stake_amount <= 0.0 || !identity.needs_email_for_wager() {
+    if stake_units == 0 || !identity.needs_email_for_wager() {
         return false;
     }
     info!("[LOBBY] No email on file. Opening Tauri email step before joining a wagered game.");

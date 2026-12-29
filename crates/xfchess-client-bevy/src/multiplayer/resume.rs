@@ -42,7 +42,7 @@ pub struct ResumePlan {
     pub unrecorded: Vec<(String, String)>,
     /// The last logged move; the next move's signed authorisation answers it.
     pub last_move_uci: Option<String>,
-    pub wager_lamports: u64,
+    pub wager_units: u64,
     pub base_time_seconds: u64,
     pub increment_seconds: u16,
     pub is_delegated: bool,
@@ -163,7 +163,7 @@ pub fn plan_resume(
             .map(|m| (m.uci.clone(), m.fen_after.clone()))
             .collect(),
         last_move_uci: moves.last().map(|m| m.uci.clone()),
-        wager_lamports: game.wager_amount,
+        wager_units: game.wager_amount,
         base_time_seconds: game.base_time_seconds,
         increment_seconds: game.increment_seconds,
         is_delegated,
@@ -391,7 +391,7 @@ fn apply_plan(
             my_color: plan.my_color,
             replay: &replay,
             last_move_uci: plan.last_move_uci.clone(),
-            wager_sol: plan.wager_lamports as f64 / 1_000_000_000.0,
+            stake_units: plan.wager_units,
             base_time_seconds: plan.base_time_seconds,
             increment_seconds: plan.increment_seconds,
             time_control: None,
@@ -402,13 +402,13 @@ fn apply_plan(
     );
 
     t.sync.game_id = Some(game_id);
-    t.sync.wager_amount = plan.wager_lamports;
+    t.sync.wager_amount = plan.wager_units;
     // Only a delegated game gates input on delegation; resume observes it
     // (joiner path) and never delegates again.
     t.sync.requires_delegation = plan.is_delegated;
     t.competitive.game_id = Some(game_id);
-    t.competitive.wager_lamports = plan.wager_lamports;
-    t.competitive.stake_amount = plan.wager_lamports;
+    t.competitive.wager_units = plan.wager_units;
+    t.competitive.stake_units = plan.wager_units;
     t.competitive.active = true;
 
     t.rollup.assign_game(game_id);

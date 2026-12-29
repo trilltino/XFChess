@@ -10,21 +10,20 @@
 //!
 //! For the run the wait is set to a few seconds; the settings are put back afterwards.
 //!
-//! Set XFCHESS_LIVE_FUNDER (a devnet keypair file with at least 0.2 SOL),
+//! Set XFCHESS_LIVE_FUNDER (a devnet keypair file with at least 0.2 SOL and
+//! 8 test USDC, from https://faucet.circle.com),
 //! XFCHESS_LIVE_REVIEW (the review key's file) and XFCHESS_LIVE_CONFIG_AUTHORITY (the
 //! settings authority's file). Run
 //! cargo test -p backend --test fair_play_live -- --ignored --nocapture.
 
 mod live;
 
-use anchor_lang::{InstructionData, ToAccountMetas};
 use anyhow::{bail, ensure, Context as _, Result};
 use backend::signing::solana::{self, game_account, game_account::GameAccount};
 use backend::signing::wager_hold::WagerWait;
 use live::{send_as_wallet, PROGRAM_ID};
 use solana_client::rpc_client::RpcClient;
 use solana_sdk::{
-    instruction::Instruction,
     pubkey::Pubkey,
     signature::{Keypair, Signature, Signer},
 };
@@ -32,6 +31,7 @@ use std::time::Duration;
 use xfchess_client_solana::instructions as client;
 use xfchess_game::errors::GameErrorCode;
 
+/// 2 USDC, the smallest stake there is.
 const WAGER: u64 = 2_000_000;
 const WAIT_SECS: i64 = 20;
 const PLAYER_FUNDS: u64 = 40_000_000;
@@ -39,8 +39,6 @@ const SESSION_FUNDS: u64 = 40_000_000;
 const REVIEW_FLOOR: u64 = 20_000_000;
 const STRANGER_FUNDS: u64 = 5_000_000;
 const MATCH_TYPE_RATED: u8 = 1;
-const SETTLEMENT_FEE: u64 = 10_000;
-const ELO_FEE_PER_PLAYER: u64 = 2_500;
 
 struct Live {
     base: RpcClient,
@@ -96,13 +94,13 @@ impl Live {
         WagerWait::parse(&data).context("decode the fair play settings")
     }
 
-    fn set_settings(&self, review: &Pubkey, wait_secs: i64, min_lamports: u64) -> Result<()> {
+    fn set_settings(&self, review: &Pubkey, wait_secs: i64, min_units: u64) -> Result<()> {
         let ix = solana::update_fair_play_settings_ix(
             &self.program,
             &self.config_authority.pubkey(),
             review,
             wait_secs,
-            min_lamports,
+            min_units,
         );
         solana::sign_and_submit(&self.base, &self.config_authority, &[ix])
             .context("update the fair play settings")?;
@@ -118,6 +116,7 @@ impl Live {
             None,
             &game.fee_payer,
             review.then(|| signer.pubkey()).as_ref(),
+            game.usdc_deposit_to(),
         );
         send_as_wallet(&self.base, signer, &[], &[ix])
     }
@@ -128,23 +127,15 @@ impl Live {
     }
 
     fn dispute(&self, game_id: u64, player: &Keypair) -> Result<Signature> {
-        let ix = Instruction {
-            program_id: self.program,
-            accounts: xfchess_game::accounts::DisputeGame {
-                game: self.game_pda(game_id),
-                dispute_record: solana::dispute_pda(&self.program, game_id),
-                player: player.pubkey(),
-                system_program: solana_system_interface::program::ID,
-                config: solana::config_pda(&self.program),
-            }
-            .to_account_metas(None),
-            data: xfchess_game::instruction::DisputeGame {
-                game_id,
-                reason: "live test".to_string(),
-                evidence_hash: [0u8; 32],
-            }
-            .data(),
-        };
+        let ix = client::dispute_game_ix(
+            self.program,
+            player.pubkey(),
+            player.pubkey(),
+            game_id,
+            "live test",
+            [0u8; 32],
+            true,
+        );
         send_as_wallet(&self.base, player, &[], &[ix])
     }
 
@@ -161,6 +152,7 @@ impl Live {
             self.session.pubkey(),
         );
         let create = [
+            client::create_usdc_account_ix(session, client::game_escrow(&self.program, game_id)),
             client::create_game_ix(
                 self.program,
                 host,
@@ -172,12 +164,19 @@ impl Live {
                 300,
                 0,
             )?,
-            client::authorize_session_key_ix(self.program, host, game_id, session, 7_200)?,
+            client::authorize_session_key_ix(self.program, host, game_id, session, 7_200, session)?,
         ];
         send_as_wallet(&self.base, &self.host, &[&self.session], &create).context("create game")?;
         let join = [
-            client::join_game_ix(self.program, joiner, host, session, game_id)?,
-            client::authorize_session_key_ix(self.program, joiner, game_id, session, 7_200)?,
+            client::join_game_ix(self.program, joiner, host, session, game_id, true)?,
+            client::authorize_session_key_ix(
+                self.program,
+                joiner,
+                game_id,
+                session,
+                7_200,
+                session,
+            )?,
         ];
         send_as_wallet(&self.base, &self.joiner, &[&self.session], &join).context("join game")?;
 
@@ -219,21 +218,22 @@ impl Live {
         Ok(game)
     }
 
-    /// What each player should receive when `winner` is paid.
+    /// What each player should receive when `winner` is paid: the pot less our fee.
     fn expected(&self, game: &GameAccount, winner: &Pubkey) -> [u64; 2] {
-        let rest = 2 * WAGER
-            - SETTLEMENT_FEE
-            - game.fees_advanced
-            - game.country_fee
-            - 2 * ELO_FEE_PER_PLAYER;
-        let share = |player: Pubkey| ELO_FEE_PER_PLAYER + if &player == winner { rest } else { 0 };
+        let share = |player: Pubkey| {
+            if &player == winner {
+                game.payout_units()
+            } else {
+                0
+            }
+        };
         [share(self.host.pubkey()), share(self.joiner.pubkey())]
     }
 
     fn balances(&self) -> Result<[u64; 2]> {
         Ok([
-            self.base.get_balance(&self.host.pubkey())?,
-            self.base.get_balance(&self.joiner.pubkey())?,
+            live::usdc_of(&self.base, &self.host.pubkey())?,
+            live::usdc_of(&self.base, &self.joiner.pubkey())?,
         ])
     }
 
@@ -244,10 +244,10 @@ impl Live {
             .zip(before.into_iter().zip(after).zip(expected))
         {
             let paid = after.saturating_sub(before);
-            println!("  {name} received {paid} lamports");
+            println!("  {name} received {paid} USDC units");
             ensure!(
                 paid == want,
-                "{name} should receive {want} lamports, got {paid}"
+                "{name} should receive {want} USDC units, got {paid}"
             );
         }
         Ok(())
@@ -297,6 +297,7 @@ impl Live {
             &self.review.pubkey(),
             "fair play review decided",
             Some(&self.joiner.pubkey()),
+            game.usdc_deposit_to(),
         );
         send_as_wallet(&self.base, &self.review, &[], &[decide]).context("decide the hold")?;
         let decided = self.read_game(id(0))?;
@@ -348,6 +349,9 @@ impl Live {
     }
 
     fn return_funds(&self) {
+        for wallet in [&self.host, &self.joiner] {
+            live::return_usdc(&self.base, wallet, &self.funder, 0);
+        }
         for wallet in [&self.host, &self.joiner, &self.session, &self.stranger] {
             live::return_funds(&self.base, wallet, &self.funder.pubkey());
         }
@@ -355,7 +359,7 @@ impl Live {
 }
 
 #[test]
-#[ignore = "live devnet: needs ~0.2 SOL and the review and settings keys; pass --ignored"]
+#[ignore = "live devnet: needs ~0.2 SOL, 8 test USDC and the review and settings keys; pass --ignored"]
 fn wager_fair_play_rules_hold_on_devnet() -> Result<()> {
     let live = Live {
         base: solana::make_rpc(&solana::rpc_url_or_devnet())?,
@@ -370,12 +374,12 @@ fn wager_fair_play_rules_hold_on_devnet() -> Result<()> {
     };
     let previous = live.settings()?;
     println!(
-        "settings before: review key {}, wait {} s, no wait below {} lamports",
+        "settings before: review key {}, wait {} s, no wait below {} USDC units",
         previous
             .review
             .map_or("not set".to_string(), |k| k.to_string()),
         previous.wait_secs,
-        previous.min_lamports
+        previous.min_units
     );
 
     let result = (|| {
@@ -396,6 +400,15 @@ fn wager_fair_play_rules_hold_on_devnet() -> Result<()> {
             })
             .collect();
         solana::sign_and_submit(&live.base, &live.funder, &fund).context("fund test wallets")?;
+        // The host wins two of the three games, so the joiner needs the more.
+        live::give_usdc(
+            &live.base,
+            &live.funder,
+            &[
+                (live.host.pubkey(), 2 * WAGER),
+                (live.joiner.pubkey(), 2 * WAGER),
+            ],
+        )?;
 
         live.set_settings(&live.review.pubkey(), WAIT_SECS, 0)?;
         let run = std::time::SystemTime::now()
@@ -417,7 +430,7 @@ fn wager_fair_play_rules_hold_on_devnet() -> Result<()> {
     let restored = live.set_settings(
         &previous.review.unwrap_or_default(),
         previous.wait_secs,
-        previous.min_lamports,
+        previous.min_units,
     );
     live.return_funds();
     result?;

@@ -131,7 +131,8 @@ pub async fn get_ratings_history(
                 "result": result,
                 "opponent": opponent,
                 "timestamp": g.start_time,
-                "stake_amount": g.stake_amount,
+                "currency": g.currency,
+                "stake_units": g.stake_units,
             })
         })
         .collect();

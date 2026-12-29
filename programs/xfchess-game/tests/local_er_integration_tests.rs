@@ -225,6 +225,7 @@ fn delegate_move_undelegate_restores_exact_game_bytes_and_retains_identity() -> 
                 game,
                 session_delegation: session,
                 player: white.pubkey(),
+                fee_payer: payer.pubkey(),
                 system_program: solana_system_interface::program::ID,
             }
             .to_account_metas(None),

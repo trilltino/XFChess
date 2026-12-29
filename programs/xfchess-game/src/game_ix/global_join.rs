@@ -1,5 +1,5 @@
 use crate::account_ix::session_guards;
-use crate::common::escrow::debit_program_pda;
+use crate::common::usdc;
 use crate::constants::{GAME_SEED, JOIN_GAME_COST, PROFILE_SEED, WAGER_ESCROW_SEED};
 use crate::errors::GameErrorCode;
 use crate::state::{Game, GameStatus, GameType, GlobalSessionDelegation, PlayerProfile};
@@ -36,13 +36,15 @@ pub struct GlobalJoinGameCore<'info> {
     pub white_profile: Account<'info, PlayerProfile>,
 
     #[account(mut, seeds = [WAGER_ESCROW_SEED, &game_id.to_le_bytes()], bump)]
-    /// CHECK: Canonical escrow PDA receives the wager from the authenticated program-owned session vault.
+    /// CHECK: Canonical escrow PDA; it owns the USDC account that receives the stake.
     pub escrow_pda: UncheckedAccount<'info>,
 
     pub system_program: Program<'info, System>,
 }
 
-pub fn handler(ctx: Context<GlobalJoinGameCore>, _game_id: u64) -> Result<()> {
+/// A wagered game's extra accounts are those of `usdc::pay_in`, where the payer is the
+/// quick-sign vault's USDC account.
+pub fn handler<'info>(ctx: Context<'info, GlobalJoinGameCore<'info>>, _game_id: u64) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
     let session = &ctx.accounts.session_delegation;
     let game = &ctx.accounts.game;
@@ -73,20 +75,17 @@ pub fn handler(ctx: Context<GlobalJoinGameCore>, _game_id: u64) -> Result<()> {
     );
 
     let wager = game.wager_amount;
-    if game.wager_token.is_none() {
-        let vault = ctx.accounts.session_delegation.to_account_info();
-        let rent_min = Rent::get()?.minimum_balance(vault.data_len());
-        let required = wager
-            .checked_add(rent_min)
-            .ok_or(GameErrorCode::ArithmeticOverflow)?;
-        require!(
-            vault.lamports() >= required,
-            GameErrorCode::GlobalSessionVaultUnderfunded
-        );
-
-        debit_program_pda(
+    if wager > 0 {
+        require!(usdc::is_usdc_game(game)?, GameErrorCode::SolMoneyRetired);
+        usdc::pay_in(
+            ctx.remaining_accounts,
+            ctx.accounts.escrow_pda.key,
             &ctx.accounts.session_delegation.to_account_info(),
-            &ctx.accounts.escrow_pda.to_account_info(),
+            &[&[
+                GlobalSessionDelegation::SEED,
+                ctx.accounts.player.key.as_ref(),
+                &[ctx.accounts.session_delegation.bump],
+            ]],
             wager,
         )?;
     }
@@ -98,7 +97,6 @@ pub fn handler(ctx: Context<GlobalJoinGameCore>, _game_id: u64) -> Result<()> {
     let game = &mut ctx.accounts.game;
     game.black = ctx.accounts.player.key();
     game.status = GameStatus::Active;
-    // country_fee was set at creation time from live SOL/GBP rate â€” no recalculation needed.
     game.fees_advanced = game
         .fees_advanced
         .checked_add(JOIN_GAME_COST)

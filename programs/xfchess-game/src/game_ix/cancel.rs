@@ -1,3 +1,4 @@
+use crate::common::usdc::{self, GamePayout, GameSeeds};
 use crate::constants::*;
 use crate::errors::GameErrorCode;
 use crate::state::*;
@@ -41,7 +42,8 @@ fn require_active_canceller(player: Pubkey, white: Pubkey, black: Pubkey) -> Res
     Ok(())
 }
 
-pub fn handler(ctx: Context<CancelGame>, _game_id: u64) -> Result<()> {
+/// Extra accounts: the recovery record, then for a USDC game those of `GamePayout`.
+pub fn handler<'info>(ctx: Context<'info, CancelGame<'info>>, _game_id: u64) -> Result<()> {
     let game = &mut ctx.accounts.game;
     let player = ctx.accounts.player.key();
 
@@ -82,7 +84,28 @@ pub fn handler(ctx: Context<CancelGame>, _game_id: u64) -> Result<()> {
     let wager_amount = game.wager_amount;
     let mut refunded_white = false;
     let mut refunded_black = false;
-    if wager_amount > 0 {
+    if wager_amount > 0 && usdc::is_usdc_game(game)? {
+        let seeds = GameSeeds::new(_game_id, ctx.bumps.escrow_pda);
+        let seeds = seeds.as_seeds();
+        let payout = GamePayout::new(
+            &ctx.remaining_accounts[1..],
+            ctx.accounts.escrow_pda.to_account_info(),
+            &seeds,
+            game.white,
+            game.black,
+        )?;
+        if !already_cancelled {
+            let expected = wager_amount
+                .checked_mul(if black_has_joined { 2 } else { 1 })
+                .ok_or(GameErrorCode::Overflow)?;
+            require!(
+                payout.escrow.balance()? >= expected,
+                GameErrorCode::InsufficientFunds
+            );
+        }
+        (refunded_white, refunded_black) = payout.refund(wager_amount, black_has_joined)?;
+        payout.close_to_creator(&game.fee_payer)?;
+    } else if wager_amount > 0 {
         let game_id_bytes = _game_id.to_le_bytes();
         let bump = ctx.bumps.escrow_pda;
         let escrow_seeds: &[&[&[u8]]] = &[&[WAGER_ESCROW_SEED, &game_id_bytes, &[bump]]];

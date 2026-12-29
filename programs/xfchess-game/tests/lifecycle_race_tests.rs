@@ -25,7 +25,13 @@ fn escrow_pda(game_id: u64) -> Pubkey {
     Pubkey::find_program_address(&[b"escrow", &game_id.to_le_bytes()], &xfchess_game::ID).0
 }
 
-fn cancel_ix(game_id: u64, player: Pubkey, white: Pubkey, black: Pubkey) -> Instruction {
+fn cancel_ix(
+    fee_payer: Pubkey,
+    game_id: u64,
+    player: Pubkey,
+    white: Pubkey,
+    black: Pubkey,
+) -> Instruction {
     let accounts = xfchess_game::__client_accounts_cancel_game::CancelGame {
         game: game_pda(game_id).0,
         escrow_pda: escrow_pda(game_id),
@@ -37,7 +43,7 @@ fn cancel_ix(game_id: u64, player: Pubkey, white: Pubkey, black: Pubkey) -> Inst
     .to_account_metas(None);
     // Same metas as the game client's `cancel_game_ix`: both authorities are
     // passed writable (the runtime demotes the unjoined default key itself).
-    let accounts = accounts
+    let mut accounts: Vec<_> = accounts
         .into_iter()
         .map(|mut m| {
             if m.pubkey == black {
@@ -46,6 +52,9 @@ fn cancel_ix(game_id: u64, player: Pubkey, white: Pubkey, black: Pubkey) -> Inst
             m
         })
         .collect();
+    accounts.extend(recovery_and_payout_metas(
+        game_id, &white, &black, fee_payer,
+    ));
     Instruction {
         program_id: xfchess_game::ID,
         accounts,
@@ -69,6 +78,7 @@ fn join_ix(game_id: u64, player: Pubkey, white: Pubkey, fee_payer: Pubkey) -> In
         recovery_identity_pda(game_id).0,
         false,
     ));
+    accounts.extend(pay_in_metas(&player, &escrow_pda(game_id)));
     Instruction {
         program_id: xfchess_game::ID,
         accounts,
@@ -117,7 +127,7 @@ fn game(
             created_at: updated_at,
             updated_at,
             wager_amount: WAGER,
-            wager_token: None,
+            wager_token: Some(xfchess_game::constants::USDC_MINT),
             game_type: GameType::PvP,
             match_type: MatchType::Free,
             country_fee: 0,
@@ -141,17 +151,6 @@ async fn now(ctx: &mut ProgramTestContext) -> anyhow::Result<i64> {
             .await
             .context("required operation value")?
             .unix_timestamp
-    })
-}
-
-async fn lamports(ctx: &mut ProgramTestContext, key: Pubkey) -> anyhow::Result<u64> {
-    Ok({
-        ctx.banks_client
-            .get_account(key)
-            .await
-            .context("required operation value")?
-            .map(|a| a.lamports)
-            .unwrap_or(0)
     })
 }
 
@@ -179,10 +178,12 @@ async fn waiting_table(game_id: u64) -> anyhow::Result<Table> {
         let black = Keypair::new();
         let mut ctx = start(vec![
             (white.pubkey(), system_account(PLAYER_FUNDS)),
+            usdc_account(white.pubkey(), PLAYER_FUNDS),
             (black.pubkey(), system_account(PLAYER_FUNDS)),
+            usdc_account(black.pubkey(), PLAYER_FUNDS),
             profile(white.pubkey())?,
             profile(black.pubkey())?,
-            (escrow_pda(game_id), system_account(WAGER)),
+            usdc_account(escrow_pda(game_id), WAGER),
             // Written by create_game next to the game; join binds black into it.
             recovery_identity_account(
                 game_id,
@@ -216,25 +217,28 @@ async fn cancel_wins_the_race_then_join_fails_and_joiner_keeps_funds() -> anyhow
         white,
         black,
     } = waiting_table(id).await?;
-    let white_before = lamports(&mut ctx, white.pubkey()).await?;
-    let black_before = lamports(&mut ctx, black.pubkey()).await?;
+    let white_before = usdc_of(&mut ctx, white.pubkey()).await?;
+    let black_before = usdc_of(&mut ctx, black.pubkey()).await?;
 
-    send(
-        &mut ctx,
-        cancel_ix(id, white.pubkey(), white.pubkey(), Pubkey::default()),
-        &[&white],
-    )
-    .await
-    .context("creator cancels an unjoined game")?;
+    let cancel = cancel_ix(
+        ctx.payer.pubkey(),
+        id,
+        white.pubkey(),
+        white.pubkey(),
+        Pubkey::default(),
+    );
+    send(&mut ctx, cancel, &[&white])
+        .await
+        .context("creator cancels an unjoined game")?;
     assert_eq!(
         fetch_game(&mut ctx, id).await?.status,
         GameStatus::Cancelled
     );
     assert_eq!(
-        lamports(&mut ctx, white.pubkey()).await?,
+        usdc_of(&mut ctx, white.pubkey()).await?,
         white_before + WAGER
     );
-    assert_eq!(lamports(&mut ctx, escrow_pda(id)).await?, 0);
+    assert_eq!(usdc_of(&mut ctx, escrow_pda(id)).await?, 0);
 
     let payer = ctx.payer.pubkey();
     let err = send(
@@ -255,11 +259,11 @@ async fn cancel_wins_the_race_then_join_fails_and_joiner_keeps_funds() -> anyhow
         GameStatus::Cancelled
     );
     assert_eq!(
-        lamports(&mut ctx, black.pubkey()).await?,
+        usdc_of(&mut ctx, black.pubkey()).await?,
         black_before,
         "a rejected join moves no funds"
     );
-    assert_eq!(lamports(&mut ctx, escrow_pda(id)).await?, 0);
+    assert_eq!(usdc_of(&mut ctx, escrow_pda(id)).await?, 0);
     Ok(())
 }
 
@@ -272,8 +276,8 @@ async fn join_wins_the_race_then_creator_cancel_refunds_both_and_names_no_winner
         white,
         black,
     } = waiting_table(id).await?;
-    let white_before = lamports(&mut ctx, white.pubkey()).await?;
-    let black_before = lamports(&mut ctx, black.pubkey()).await?;
+    let white_before = usdc_of(&mut ctx, white.pubkey()).await?;
+    let black_before = usdc_of(&mut ctx, black.pubkey()).await?;
 
     let payer = ctx.payer.pubkey();
     send(
@@ -283,26 +287,29 @@ async fn join_wins_the_race_then_creator_cancel_refunds_both_and_names_no_winner
     )
     .await
     .context("join lands first")?;
-    assert_eq!(lamports(&mut ctx, escrow_pda(id)).await?, 2 * WAGER);
+    assert_eq!(usdc_of(&mut ctx, escrow_pda(id)).await?, 2 * WAGER);
 
     // The creator's cancel arrives second: before any move it is the
     // zero-move cancellation â€” both stakes back, no result.
-    send(
-        &mut ctx,
-        cancel_ix(id, white.pubkey(), white.pubkey(), black.pubkey()),
-        &[&white],
-    )
-    .await
-    .context("zero-move cancellation after join")?;
+    let cancel = cancel_ix(
+        ctx.payer.pubkey(),
+        id,
+        white.pubkey(),
+        white.pubkey(),
+        black.pubkey(),
+    );
+    send(&mut ctx, cancel, &[&white])
+        .await
+        .context("zero-move cancellation after join")?;
     let g = fetch_game(&mut ctx, id).await?;
     assert_eq!(g.status, GameStatus::Cancelled);
     assert_eq!(g.result, GameResult::None);
     assert_eq!(
-        lamports(&mut ctx, white.pubkey()).await?,
+        usdc_of(&mut ctx, white.pubkey()).await?,
         white_before + WAGER
     );
-    assert_eq!(lamports(&mut ctx, black.pubkey()).await?, black_before);
-    assert_eq!(lamports(&mut ctx, escrow_pda(id)).await?, 0);
+    assert_eq!(usdc_of(&mut ctx, black.pubkey()).await?, black_before);
+    assert_eq!(usdc_of(&mut ctx, escrow_pda(id)).await?, 0);
     Ok(())
 }
 
@@ -310,19 +317,25 @@ async fn join_wins_the_race_then_creator_cancel_refunds_both_and_names_no_winner
 async fn duplicate_cancellation_is_safe_and_pays_nothing_twice() -> anyhow::Result<()> {
     let id = 70_003;
     let Table { mut ctx, white, .. } = waiting_table(id).await?;
-    let cancel = cancel_ix(id, white.pubkey(), white.pubkey(), Pubkey::default());
+    let cancel = cancel_ix(
+        ctx.payer.pubkey(),
+        id,
+        white.pubkey(),
+        white.pubkey(),
+        Pubkey::default(),
+    );
     send(&mut ctx, cancel.clone(), &[&white])
         .await
         .context("required operation value")?;
-    let after_first = lamports(&mut ctx, white.pubkey()).await?;
+    let after_first = usdc_of(&mut ctx, white.pubkey()).await?;
 
     // A retry after a lost acknowledgement.
     next_blockhash(&mut ctx).await?;
     send(&mut ctx, cancel, &[&white])
         .await
         .context("repeat cancellation is accepted (idempotent)")?;
-    assert_eq!(lamports(&mut ctx, white.pubkey()).await?, after_first);
-    assert_eq!(lamports(&mut ctx, escrow_pda(id)).await?, 0);
+    assert_eq!(usdc_of(&mut ctx, white.pubkey()).await?, after_first);
+    assert_eq!(usdc_of(&mut ctx, escrow_pda(id)).await?, 0);
     assert_eq!(
         fetch_game(&mut ctx, id).await?.status,
         GameStatus::Cancelled
@@ -338,9 +351,12 @@ async fn outsider_cannot_cancel_an_abandoned_active_game_but_a_player_can() -> a
     let outsider = Keypair::new();
     let mut ctx = start(vec![
         (white.pubkey(), system_account(PLAYER_FUNDS)),
+        usdc_account(white.pubkey(), PLAYER_FUNDS),
         (black.pubkey(), system_account(PLAYER_FUNDS)),
+        usdc_account(black.pubkey(), PLAYER_FUNDS),
         (outsider.pubkey(), system_account(PLAYER_FUNDS)),
-        (escrow_pda(id), system_account(2 * WAGER)),
+        usdc_account(outsider.pubkey(), PLAYER_FUNDS),
+        usdc_account(escrow_pda(id), 2 * WAGER),
     ])
     .await;
     let t = now(&mut ctx).await?;
@@ -357,30 +373,36 @@ async fn outsider_cannot_cancel_an_abandoned_active_game_but_a_player_can() -> a
     )?;
     ctx.set_account(&key, &AccountSharedData::from(data));
 
-    let err = send(
-        &mut ctx,
-        cancel_ix(id, outsider.pubkey(), white.pubkey(), black.pubkey()),
-        &[&outsider],
-    )
-    .await
-    .err()
-    .context("a non-player cannot cancel")?;
+    let cancel = cancel_ix(
+        ctx.payer.pubkey(),
+        id,
+        outsider.pubkey(),
+        white.pubkey(),
+        black.pubkey(),
+    );
+    let err = send(&mut ctx, cancel, &[&outsider])
+        .await
+        .err()
+        .context("a non-player cannot cancel")?;
     assert_eq!(custom_code(&err), Some(ec(GameErrorCode::NotInGame)));
     assert_eq!(fetch_game(&mut ctx, id).await?.status, GameStatus::Active);
-    assert_eq!(lamports(&mut ctx, escrow_pda(id)).await?, 2 * WAGER);
+    assert_eq!(usdc_of(&mut ctx, escrow_pda(id)).await?, 2 * WAGER);
 
-    send(
-        &mut ctx,
-        cancel_ix(id, black.pubkey(), white.pubkey(), black.pubkey()),
-        &[&black],
-    )
-    .await
-    .context("a player may cancel the abandoned game")?;
+    let cancel = cancel_ix(
+        ctx.payer.pubkey(),
+        id,
+        black.pubkey(),
+        white.pubkey(),
+        black.pubkey(),
+    );
+    send(&mut ctx, cancel, &[&black])
+        .await
+        .context("a player may cancel the abandoned game")?;
     assert_eq!(
         fetch_game(&mut ctx, id).await?.status,
         GameStatus::Cancelled
     );
-    assert_eq!(lamports(&mut ctx, escrow_pda(id)).await?, 0);
+    assert_eq!(usdc_of(&mut ctx, escrow_pda(id)).await?, 0);
     Ok(())
 }
 
@@ -391,8 +413,10 @@ async fn abandoned_cancel_is_refused_before_the_window() -> anyhow::Result<()> {
     let black = Keypair::new();
     let mut ctx = start(vec![
         (white.pubkey(), system_account(PLAYER_FUNDS)),
+        usdc_account(white.pubkey(), PLAYER_FUNDS),
         (black.pubkey(), system_account(PLAYER_FUNDS)),
-        (escrow_pda(id), system_account(2 * WAGER)),
+        usdc_account(black.pubkey(), PLAYER_FUNDS),
+        usdc_account(escrow_pda(id), 2 * WAGER),
     ])
     .await;
     let t = now(&mut ctx).await?;
@@ -410,14 +434,17 @@ async fn abandoned_cancel_is_refused_before_the_window() -> anyhow::Result<()> {
 
     // A disconnected-but-not-abandoned game cannot be cancelled out from
     // under the opponent: network loss alone never ends it.
-    let err = send(
-        &mut ctx,
-        cancel_ix(id, white.pubkey(), white.pubkey(), black.pubkey()),
-        &[&white],
-    )
-    .await
-    .err()
-    .context("cancellation before the abandonment window must fail")?;
+    let cancel = cancel_ix(
+        ctx.payer.pubkey(),
+        id,
+        white.pubkey(),
+        white.pubkey(),
+        black.pubkey(),
+    );
+    let err = send(&mut ctx, cancel, &[&white])
+        .await
+        .err()
+        .context("cancellation before the abandonment window must fail")?;
     assert_eq!(custom_code(&err), Some(ec(GameErrorCode::GameNotExpired)));
     assert_eq!(fetch_game(&mut ctx, id).await?.status, GameStatus::Active);
     Ok(())
@@ -448,7 +475,7 @@ async fn idle_active_table(game_id: u64) -> anyhow::Result<Table> {
             created_at: t - 500,
             updated_at: t - 400,
             wager_amount: 0,
-            wager_token: None,
+            wager_token: Some(xfchess_game::constants::USDC_MINT),
             game_type: GameType::PvP,
             match_type: MatchType::Free,
             country_fee: 0,
@@ -534,13 +561,16 @@ async fn cancelled_game_cannot_be_resigned_or_timed_out() -> anyhow::Result<()> 
         white,
         black,
     } = waiting_table(id).await?;
-    send(
-        &mut ctx,
-        cancel_ix(id, white.pubkey(), white.pubkey(), Pubkey::default()),
-        &[&white],
-    )
-    .await
-    .context("required operation value")?;
+    let cancel = cancel_ix(
+        ctx.payer.pubkey(),
+        id,
+        white.pubkey(),
+        white.pubkey(),
+        Pubkey::default(),
+    );
+    send(&mut ctx, cancel, &[&white])
+        .await
+        .context("required operation value")?;
 
     assert!(send(&mut ctx, resign_ix(id, white.pubkey()), &[&white])
         .await
@@ -559,32 +589,33 @@ async fn cancelled_game_cannot_be_resigned_or_timed_out() -> anyhow::Result<()> 
 /// Anyone can send lamports to the escrow address; a sub-rent remainder after
 /// the refund must be swept to the creator, not left to fail the cancel.
 #[tokio::test]
-async fn cancel_refunds_despite_a_sub_rent_escrow_donation() -> anyhow::Result<()> {
+async fn cancel_refunds_despite_an_escrow_donation() -> anyhow::Result<()> {
     let id = 70_009;
     let Table { mut ctx, white, .. } = waiting_table(id).await?;
-    let white_before = lamports(&mut ctx, white.pubkey()).await?;
+    let white_before = usdc_of(&mut ctx, white.pubkey()).await?;
     let donation = 7u64;
-    ctx.set_account(
-        &escrow_pda(id),
-        &AccountSharedData::from(system_account(WAGER + donation)),
+    let (key, account) = usdc_account(escrow_pda(id), WAGER + donation);
+    ctx.set_account(&key, &AccountSharedData::from(account));
+    let cancel = cancel_ix(
+        ctx.payer.pubkey(),
+        id,
+        white.pubkey(),
+        white.pubkey(),
+        Pubkey::default(),
     );
-    send(
-        &mut ctx,
-        cancel_ix(id, white.pubkey(), white.pubkey(), Pubkey::default()),
-        &[&white],
-    )
-    .await
-    .context("cancel must not be blocked by dust")?;
-    assert_eq!(lamports(&mut ctx, escrow_pda(id)).await?, 0);
+    send(&mut ctx, cancel, &[&white])
+        .await
+        .context("cancel must not be blocked by dust")?;
+    assert_eq!(usdc_of(&mut ctx, escrow_pda(id)).await?, 0);
     assert_eq!(
-        lamports(&mut ctx, white.pubkey()).await?,
+        usdc_of(&mut ctx, white.pubkey()).await?,
         white_before + WAGER + donation
     );
     Ok(())
 }
 
 fn finalize_ix(id: u64, white: Pubkey, black: Pubkey, fee_payer: Pubkey) -> Instruction {
-    let accounts = xfchess_game::__client_accounts_end_game::EndGame {
+    let mut accounts = xfchess_game::__client_accounts_end_game::EndGame {
         game: game_pda(id).0,
         white_profile: profile_pda(&white).0,
         black_profile: profile_pda(&black).0,
@@ -598,6 +629,7 @@ fn finalize_ix(id: u64, white: Pubkey, black: Pubkey, fee_payer: Pubkey) -> Inst
         review_authority: None,
     }
     .to_account_metas(None);
+    accounts.extend(recovery_and_payout_metas(id, &white, &black, fee_payer));
     Instruction {
         program_id: xfchess_game::ID,
         accounts,
@@ -618,7 +650,7 @@ fn rank(status: GameStatus) -> u8 {
 /// replays included. After every step (accepted or rejected) lamports are never
 /// created, a rejected step changes nothing, and the Game never moves backwards.
 #[tokio::test]
-async fn random_operation_sequences_conserve_lamports_and_never_regress() -> anyhow::Result<()> {
+async fn random_operation_sequences_conserve_money_and_never_regress() -> anyhow::Result<()> {
     use xfchess_game::state::GameStatus as S;
     let base: u64 = std::env::var("LIFECYCLE_SEED")
         .ok()
@@ -638,7 +670,10 @@ async fn random_operation_sequences_conserve_lamports_and_never_regress() -> any
             &treasury,
             &AccountSharedData::from(system_account(2_000_000)),
         );
+        let (key, account) = usdc_account(treasury, 0);
+        ctx.set_account(&key, &AccountSharedData::from(account));
         let payer = ctx.payer.pubkey();
+        let owners = [white.pubkey(), black.pubkey(), escrow_pda(id), treasury];
         let tracked = [
             payer,
             white.pubkey(),
@@ -646,6 +681,10 @@ async fn random_operation_sequences_conserve_lamports_and_never_regress() -> any
             escrow_pda(id),
             game_pda(id).0,
             treasury,
+            usdc_address(&white.pubkey()),
+            usdc_address(&black.pubkey()),
+            usdc_address(&escrow_pda(id)),
+            usdc_address(&treasury),
         ];
         let mut state = seed | 1;
         let mut next_random = move || {
@@ -665,12 +704,12 @@ async fn random_operation_sequences_conserve_lamports_and_never_regress() -> any
                 ),
                 2 => (
                     "cancel by white",
-                    cancel_ix(id, white.pubkey(), white.pubkey(), black.pubkey()),
+                    cancel_ix(payer, id, white.pubkey(), white.pubkey(), black.pubkey()),
                     Some(&white),
                 ),
                 3 => (
                     "cancel by black",
-                    cancel_ix(id, black.pubkey(), white.pubkey(), black.pubkey()),
+                    cancel_ix(payer, id, black.pubkey(), white.pubkey(), black.pubkey()),
                     Some(&black),
                 ),
                 4 => (
@@ -702,6 +741,10 @@ async fn random_operation_sequences_conserve_lamports_and_never_regress() -> any
                 .iter()
                 .map(|account| account.as_ref().map_or(0, |a| a.lamports))
                 .sum();
+            let mut usdc_before = 0;
+            for owner in owners {
+                usdc_before += usdc_of(&mut ctx, owner).await?;
+            }
             next_blockhash(&mut ctx).await?;
             let signers: Vec<&Keypair> = signer.into_iter().collect();
             let result = send(&mut ctx, ix, &signers).await;
@@ -714,6 +757,11 @@ async fn random_operation_sequences_conserve_lamports_and_never_regress() -> any
                 .map(|account| account.as_ref().map_or(0, |a| a.lamports))
                 .sum();
             let context = format!("seed {seed} step {step} {label}");
+            let mut usdc_after = 0;
+            for owner in owners {
+                usdc_after += usdc_of(&mut ctx, owner).await?;
+            }
+            assert_eq!(usdc_after, usdc_before, "{context}: USDC was made or lost");
             assert!(sum_after <= sum_before, "{context}: lamports were created");
             assert!(
                 sum_before - sum_after <= 10_000,

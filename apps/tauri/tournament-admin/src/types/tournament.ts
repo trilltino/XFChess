@@ -3,7 +3,7 @@
 export interface CreateTournamentReq {
   tournament_id: number;
   name: string;
-  entry_fee_lamports: number;
+  entry_fee_units: number;
   max_players: 2 | 4 | 8 | 16 | 32 | 64 | 128 | 256;
   format: "SingleElimination" | "Swiss";
   swiss_rounds?: number; // Required for Swiss format
@@ -19,8 +19,8 @@ export interface CreateTournamentReq {
 export interface TournamentSummary {
   tournament_id: number;
   name: string;
-  entry_fee_lamports: number;
-  prize_pool: number;
+  entry_fee_units: number;
+  prize_units: number;
   max_players: number;
   registered: number;
   status: string;
@@ -40,7 +40,7 @@ export interface SetMatchGameIdReq {
 export interface TournamentRecord {
   tournament_id: number;
   name: string;
-  entry_fee_lamports: number;
+  entry_fee_units: number;
   max_players: number;
   registered: string[];
   status: string;

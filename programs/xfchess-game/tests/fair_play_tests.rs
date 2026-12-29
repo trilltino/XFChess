@@ -183,6 +183,7 @@ impl Table {
                 game: game_pda(self.id).0,
                 dispute_record: dispute_pda(self.id),
                 player,
+                fee_payer: player,
                 system_program: solana_system_interface::program::ID,
                 config: config_pda(),
             }

@@ -39,7 +39,7 @@ export function VideoGameSchema() {
         '@type': 'VideoGame',
         name: SITE_NAME,
         description:
-          'Free, open source 3D chess against the computer, friends or online opponents, with wagered games on Solana devnet.',
+          'Free, open source 3D chess against the computer, friends or online opponents, with free Solana devnet test USDC that has no cash value.',
         url: SITE_URL,
         genre: ['Strategy', 'Board Game'],
         gamePlatform: ['Windows', 'macOS', 'Linux'],

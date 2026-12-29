@@ -2,6 +2,7 @@
 //! without cryptographic verification; runtime sysvars and CPIs are executed by the VM.
 #[path = "common/agave.rs"]
 pub mod agave;
+pub mod common;
 use crate::agave::ProgramTest;
 use anchor_lang::{prelude::*, AccountSerialize, InstructionData};
 use anyhow::Context as _;
@@ -82,6 +83,34 @@ fn system_program() -> Fixture {
     account
 }
 
+/// The USDC mint and `owner`'s USDC account, and the token program.
+fn usdc_fixtures(owners: &[(Pubkey, u64)]) -> Vec<Fixture> {
+    let from = |(key, account): (Pubkey, Account)| Fixture {
+        key,
+        owner: account.owner,
+        lamports: account.lamports,
+        data: account.data,
+        signer: false,
+        writable: true,
+        executable: false,
+    };
+    let mut fixtures = vec![from(common::usdc_mint_fixture())];
+    fixtures.extend(
+        owners
+            .iter()
+            .map(|(o, n)| from(common::usdc_account(*o, *n))),
+    );
+    let mut program = system_program();
+    program.key = anchor_spl::token::ID;
+    fixtures.push(program);
+    fixtures
+}
+
+fn usdc_units(account: &Fixture) -> anyhow::Result<u64> {
+    let bytes = account.data.get(64..72).context("a token account")?;
+    Ok(u64::from_le_bytes(bytes.try_into()?))
+}
+
 fn dispatch(
     accounts: &mut [Fixture],
     data: &[u8],
@@ -94,7 +123,8 @@ fn dispatch(
         // Anchor's optional-account sentinel is the current program ID. Keep
         // both program markers backed by the VM's executable accounts.
         let is_builtin = |account: &Fixture| {
-            account.executable && (account.key == System::id() || account.key == xfchess_game::ID)
+            account.executable
+                && [System::id(), xfchess_game::ID, anchor_spl::token::ID].contains(&account.key)
         };
         for account in accounts.iter().filter(|account| !is_builtin(account)) {
             test.add_account(
@@ -536,17 +566,11 @@ fn wager_expiry_rejects_overflow_and_exact_boundary_without_mutation() -> anyhow
                 &xfchess_game::ID,
             )
             .0;
-            let mut absent = Fixture::system(xfchess_game::ID);
-            absent.executable = true;
             let mut accounts = vec![
                 Fixture::program(game_key(), &game, 8 + Game::INIT_SPACE)?,
                 Fixture::system(escrow),
                 wallet,
                 system_program(),
-                absent.clone(),
-                absent.clone(),
-                absent.clone(),
-                absent,
             ];
             accounts.push(Fixture::system(
                 Pubkey::find_program_address(
@@ -594,6 +618,21 @@ fn session_accounts(
     ])
 }
 
+/// The accounts of `AuthorizeGlobalSession`, whose third account pays the rent.
+fn authorize_accounts(
+    player: Pubkey,
+    key: Pubkey,
+    expires_at: i64,
+    games: u16,
+    enabled: bool,
+) -> anyhow::Result<Vec<Fixture>> {
+    let mut accounts = session_accounts(player, key, expires_at, games, enabled)?;
+    let mut fee_payer = Fixture::system(Pubkey::new_unique());
+    fee_payer.signer = true;
+    accounts.insert(2, fee_payer);
+    Ok(accounts)
+}
+
 fn authorize_data(key: Pubkey) -> Vec<u8> {
     xfchess_game::instruction::AuthorizeGlobalSession {
         args: xfchess_game::account_ix::global_session_ix::AuthorizeGlobalSessionArgs {
@@ -602,7 +641,7 @@ fn authorize_data(key: Pubkey) -> Vec<u8> {
             spending_limit: Some(200_000_000),
             max_wager: Some(30_000_000),
             games: Some(5),
-            deposit_lamports: 0,
+            deposit_units: 0,
         },
     }
     .data()
@@ -612,7 +651,7 @@ fn authorize_data(key: Pubkey) -> Vec<u8> {
 fn active_session_cannot_reset_allowance() -> anyhow::Result<()> {
     with_sbf_runtime(|| {
         let mut accounts =
-            session_accounts(Pubkey::new_unique(), Pubkey::new_unique(), NOW + 1, 1, true)?;
+            authorize_accounts(Pubkey::new_unique(), Pubkey::new_unique(), NOW + 1, 1, true)?;
         let before = accounts.clone();
         assert_eq!(
             dispatch(&mut accounts, &authorize_data(Pubkey::new_unique()))?,
@@ -631,7 +670,7 @@ fn wallet_reauthorization_resets_only_expired_exhausted_or_revoked_sessions() ->
             let old = Pubkey::new_unique();
             let new = Pubkey::new_unique();
             let player = Pubkey::new_unique();
-            let mut accounts = session_accounts(player, old, expires, games, enabled)?;
+            let mut accounts = authorize_accounts(player, old, expires, games, enabled)?;
             let balance = accounts[0].lamports;
             dispatch(&mut accounts, &authorize_data(new))??;
             let session =
@@ -665,6 +704,7 @@ fn wallet_reauthorization_resets_only_expired_exhausted_or_revoked_sessions() ->
                 Fixture::system(player),
                 Fixture::system(game_key()),
                 Fixture::system(escrow),
+                accounts[2].clone(),
                 system_program(),
             ];
             let before = spend_accounts.clone();
@@ -694,7 +734,7 @@ fn wallet_reauthorization_resets_only_expired_exhausted_or_revoked_sessions() ->
 fn session_key_cannot_replace_player_wallet_authorization() -> anyhow::Result<()> {
     with_sbf_runtime(|| {
         let mut accounts =
-            session_accounts(Pubkey::new_unique(), Pubkey::new_unique(), NOW, 0, true)?;
+            authorize_accounts(Pubkey::new_unique(), Pubkey::new_unique(), NOW, 0, true)?;
         accounts[1].signer = false;
         let before = accounts.clone();
         assert!(dispatch(&mut accounts, &authorize_data(Pubkey::new_unique()))?.is_err());
@@ -732,6 +772,20 @@ fn recovery_v2_accounts(wager: u64) -> anyhow::Result<Vec<Fixture>> {
         &record,
         8 + RecoveryIdentity::INIT_SPACE,
     )?);
+    if wager > 0 {
+        // The game's stakes are in SOL, so nobody here has a USDC account.
+        let (white, black, vault) = (accounts[3].key, accounts[4].key, accounts[2].key);
+        accounts.extend(usdc_fixtures(&[]));
+        for owner in [accounts[1].key, white, black] {
+            let mut absent = Fixture::system(common::usdc_address(&owner));
+            absent.lamports = 0;
+            accounts.push(absent);
+        }
+        accounts.push(accounts[2].clone());
+        let mut absent = Fixture::system(common::usdc_address(&vault));
+        absent.lamports = 0;
+        accounts.push(absent);
+    }
     Ok(accounts)
 }
 
@@ -843,7 +897,7 @@ fn recovery_sweeps_sub_rent_excess_to_treasury_instead_of_failing() -> anyhow::R
             accounts[2].lamports,
         );
         let game_rent = accounts[0].lamports;
-        let total_before: u64 = accounts.iter().map(|a| a.lamports).sum();
+        let total_before: u64 = accounts[..8].iter().map(|a| a.lamports).sum();
         let data = xfchess_game::instruction::RecoverStuckDelegation { game_id: GAME_ID }.data();
         dispatch(&mut accounts, &data)??;
         assert_eq!(
@@ -854,7 +908,7 @@ fn recovery_sweeps_sub_rent_excess_to_treasury_instead_of_failing() -> anyhow::R
         assert_eq!(accounts[4].lamports, black + 100_000_000);
         assert_eq!(accounts[2].lamports, treasury + 1 + game_rent);
         assert_eq!(
-            accounts.iter().map(|a| a.lamports).sum::<u64>(),
+            accounts[..8].iter().map(|a| a.lamports).sum::<u64>(),
             total_before,
             "lamports are conserved"
         );
@@ -873,6 +927,7 @@ fn global_join_v2_binds_authenticated_black_and_preserves_white() -> anyhow::Res
         signer.signer = true;
         let mut game = waiting_game(white, NOW);
         game.wager_amount = 10_000_000;
+        game.wager_token = Some(xfchess_game::constants::USDC_MINT);
         game.match_type = MatchType::Rated;
         // Created games start from the standard position; the FIDE extension hashes it.
         game.board_state =
@@ -899,6 +954,11 @@ fn global_join_v2_binds_authenticated_black_and_preserves_white() -> anyhow::Res
             system_program(),
             Fixture::program(record_key, &record, 8 + RecoveryIdentity::INIT_SPACE)?,
         ];
+        let vault = session[0].key;
+        accounts.extend(usdc_fixtures(&[
+            (vault, 15_000_000),
+            (escrow_key, 10_000_000),
+        ]));
         dispatch(
             &mut accounts,
             &xfchess_game::instruction::GlobalJoinGame { game_id: GAME_ID }.data(),
@@ -918,7 +978,11 @@ fn global_join_v2_binds_authenticated_black_and_preserves_white() -> anyhow::Res
             (session.total_spent, session.games_remaining),
             (100_000_000, 1)
         );
-        assert_eq!(accounts[6].lamports, 1_010_000_000);
+        assert_eq!(
+            (usdc_units(&accounts[10])?, usdc_units(&accounts[11])?),
+            (5_000_000, 20_000_000)
+        );
+        assert_eq!(accounts[6].lamports, 1_000_000_000);
         Ok(())
     })
 }
@@ -969,7 +1033,7 @@ fn recovery_only_runs_for_a_delegated_identity_and_never_twice() -> anyhow::Resu
             RecoveryStatus::Recovered,
         ] {
             let mut accounts = recovery_v2_accounts(100_000_000)?;
-            let record_index = accounts.len() - 1;
+            let record_index = 7;
             let mut record =
                 RecoveryIdentity::try_deserialize(&mut accounts[record_index].data.as_slice())?;
             record.status = status;

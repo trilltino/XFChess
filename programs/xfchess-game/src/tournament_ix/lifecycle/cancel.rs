@@ -1,3 +1,4 @@
+use crate::common::usdc;
 use crate::constants::*;
 use crate::errors::GameErrorCode;
 use crate::state::*;
@@ -78,6 +79,68 @@ pub struct TournamentCancelled {
     pub sol_guarantee_returned: u64,
     pub usdc_prize_returned: u64,
     pub timestamp: i64,
+}
+
+/// Gives every player their USDC entry fee back: from the event's own account before the
+/// start, from the host's (who signs) after it.
+///
+/// Extra accounts: mint, the event's entry fee account, the host's USDC account, then one
+/// USDC account per player, in registration order.
+fn refund_usdc_entries<'info>(
+    ctx: &Context<'info, CancelTournament<'info>>,
+    tournament_id: u64,
+    players: &[Pubkey],
+) -> Result<()> {
+    let [mint, entry_usdc, host_usdc, player_accounts @ ..] = ctx.remaining_accounts else {
+        return err!(GameErrorCode::MissingTokenAccounts);
+    };
+    require!(
+        player_accounts.len() == players.len(),
+        GameErrorCode::InvalidRemainingAccounts
+    );
+    let tournament = &ctx.accounts.tournament;
+    let payees = players.iter().zip(player_accounts);
+
+    if tournament.status == TournamentStatus::Active {
+        for (player, account) in payees {
+            usdc::pay_from_wallet(
+                mint,
+                host_usdc,
+                account,
+                player,
+                &ctx.accounts.host_treasury,
+                tournament.entry_fee,
+            )?;
+        }
+        return Ok(());
+    }
+
+    let id = tournament_id.to_le_bytes();
+    let bump = [ctx.bumps.escrow_pda];
+    let seeds = [TOURNAMENT_ESCROW_SEED, &id, &bump];
+    let entries = usdc::Escrow::new(
+        mint,
+        entry_usdc,
+        &ctx.accounts.token_program,
+        ctx.accounts.escrow_pda.to_account_info(),
+        &seeds,
+    )?;
+    let owed = tournament
+        .entry_fee
+        .checked_mul(players.len() as u64)
+        .ok_or(GameErrorCode::Overflow)?;
+    require!(
+        entries.balance()? >= owed,
+        GameErrorCode::InsufficientTreasuryForRefund
+    );
+    for (player, account) in payees {
+        entries.pay(account, player, tournament.entry_fee)?;
+    }
+    entries.close(
+        host_usdc,
+        &tournament.host_treasury,
+        &ctx.accounts.authority,
+    )
 }
 
 pub fn handler<'info>(
@@ -197,7 +260,9 @@ pub fn handler<'info>(
         }
     }
 
-    if refund_amount > 0 && registered > 0 {
+    if refund_amount > 0 && tournament.entry_fee_in_usdc {
+        refund_usdc_entries(&ctx, tournament_id, &all_players)?;
+    } else if refund_amount > 0 && registered > 0 {
         require!(
             ctx.remaining_accounts.len() == registered,
             GameErrorCode::InvalidRemainingAccounts

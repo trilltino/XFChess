@@ -74,19 +74,84 @@ fn anchor_discriminator(fn_name: &str) -> [u8; 8] {
     disc
 }
 
-/// Pyth's SOL/USD price account, the same on mainnet and devnet.
-pub const SOL_USD_FEED: Pubkey =
-    Pubkey::from_str_const("7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE");
+pub const TOKEN_PROGRAM: Pubkey =
+    Pubkey::from_str_const("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+pub const ASSOCIATED_TOKEN_PROGRAM: Pubkey =
+    Pubkey::from_str_const("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
+/// Circle's test USDC, which the devnet program takes stakes in.
+pub const DEVNET_USDC_MINT: Pubkey =
+    Pubkey::from_str_const("4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU");
 
-/// The extra accounts a wagered game needs so the contract can price its stake and fee.
-pub fn wager_pricing_metas(program_id: &Pubkey, wager_amount: u64) -> Vec<AccountMeta> {
-    if wager_amount == 0 {
-        return Vec::new();
+/// The standard USDC account of `owner`.
+pub fn usdc_account(owner: &Pubkey) -> Pubkey {
+    Pubkey::find_program_address(
+        &[
+            owner.as_ref(),
+            TOKEN_PROGRAM.as_ref(),
+            DEVNET_USDC_MINT.as_ref(),
+        ],
+        &ASSOCIATED_TOKEN_PROGRAM,
+    )
+    .0
+}
+
+/// Creates the standard USDC account of `owner`; does nothing when it already exists.
+pub fn create_usdc_account_ix(payer: Pubkey, owner: Pubkey) -> Instruction {
+    Instruction {
+        program_id: ASSOCIATED_TOKEN_PROGRAM,
+        accounts: vec![
+            AccountMeta::new(payer, true),
+            AccountMeta::new(usdc_account(&owner), false),
+            AccountMeta::new_readonly(owner, false),
+            AccountMeta::new_readonly(DEVNET_USDC_MINT, false),
+            AccountMeta::new_readonly(system_program::id(), false),
+            AccountMeta::new_readonly(TOKEN_PROGRAM, false),
+        ],
+        data: vec![1], // CreateIdempotent
     }
-    let config = Pubkey::find_program_address(&[b"config"], program_id).0;
+}
+
+pub fn game_escrow(program_id: &Pubkey, game_id: u64) -> Pubkey {
+    Pubkey::find_program_address(&[WAGER_ESCROW_SEED, &game_id.to_le_bytes()], program_id).0
+}
+
+pub fn tournament_escrow(program_id: &Pubkey, tournament_id: u64) -> Pubkey {
+    Pubkey::find_program_address(
+        &[TOURNAMENT_ESCROW_SEED, &tournament_id.to_le_bytes()],
+        program_id,
+    )
+    .0
+}
+
+/// The accounts to move USDC from the standard account of `payer` into that of `escrow`,
+/// which must already exist.
+pub fn pay_in_metas(payer: &Pubkey, escrow: &Pubkey) -> Vec<AccountMeta> {
     vec![
-        AccountMeta::new_readonly(config, false),
-        AccountMeta::new_readonly(SOL_USD_FEED, false),
+        AccountMeta::new_readonly(DEVNET_USDC_MINT, false),
+        AccountMeta::new(usdc_account(payer), false),
+        AccountMeta::new(usdc_account(escrow), false),
+        AccountMeta::new_readonly(TOKEN_PROGRAM, false),
+    ]
+}
+
+/// The accounts to pay out a game staked in USDC. `deposit_to` gets the escrow account's
+/// deposit back: the wallet that paid the game's network costs.
+pub fn game_payout_metas(
+    program_id: &Pubkey,
+    game_id: u64,
+    white: &Pubkey,
+    black: &Pubkey,
+    deposit_to: &Pubkey,
+) -> Vec<AccountMeta> {
+    let treasury_vault = Pubkey::find_program_address(&[TREASURY_VAULT_SEED], program_id).0;
+    vec![
+        AccountMeta::new_readonly(DEVNET_USDC_MINT, false),
+        AccountMeta::new_readonly(TOKEN_PROGRAM, false),
+        AccountMeta::new(usdc_account(&game_escrow(program_id, game_id)), false),
+        AccountMeta::new(usdc_account(white), false),
+        AccountMeta::new(usdc_account(black), false),
+        AccountMeta::new(*deposit_to, false),
+        AccountMeta::new(usdc_account(&treasury_vault), false),
     ]
 }
 
@@ -119,7 +184,7 @@ pub fn create_game_ix(
     data.extend_from_slice(&wager_amount.to_le_bytes());
     // MatchType Anchor enum: Free=0, Rated=1
     data.push(match_type);
-    // platform_fee: u64 LE (replaces country String — universal fee from live price feed)
+    // platform_fee: u64 LE (ignored: the program sets the fee itself)
     data.extend_from_slice(&platform_fee.to_le_bytes());
     // base_time_seconds: u64 LE, increment_seconds: u16 LE
     data.extend_from_slice(&base_time_seconds.to_le_bytes());
@@ -140,7 +205,13 @@ pub fn create_game_ix(
             false,
         ),
     ];
-    accounts.extend(wager_pricing_metas(&program_id, wager_amount));
+    if wager_amount > 0 {
+        accounts.push(AccountMeta::new_readonly(
+            Pubkey::find_program_address(&[b"config"], &program_id).0,
+            false,
+        ));
+        accounts.extend(pay_in_metas(&player, &escrow_pda));
+    }
 
     Ok(Instruction {
         program_id,
@@ -149,12 +220,14 @@ pub fn create_game_ix(
     })
 }
 
+/// `staked`: whether the game has a stake, which joining pays.
 pub fn join_game_ix(
     program_id: Pubkey,
     player: Pubkey,
     white_player: Pubkey,
     fee_payer: Pubkey,
     game_id: u64,
+    staked: bool,
 ) -> Result<Instruction> {
     let game_pda =
         Pubkey::find_program_address(&[GAME_SEED, &game_id.to_le_bytes()], &program_id).0;
@@ -168,35 +241,42 @@ pub fn join_game_ix(
     let mut data = anchor_discriminator("join_game").to_vec();
     data.extend_from_slice(&game_id.to_le_bytes());
 
+    let mut accounts = vec![
+        AccountMeta::new(game_pda, false),
+        AccountMeta::new(player_profile_pda, false),
+        AccountMeta::new(escrow_pda, false),
+        AccountMeta::new_readonly(white_profile_pda, false),
+        AccountMeta::new(player, true),
+        AccountMeta::new(fee_payer, true),
+        AccountMeta::new_readonly(system_program::id(), false),
+        AccountMeta::new(
+            Pubkey::find_program_address(
+                &[b"recovery_identity", &game_id.to_le_bytes()],
+                &program_id,
+            )
+            .0,
+            false,
+        ),
+    ];
+    if staked {
+        accounts.extend(pay_in_metas(&player, &escrow_pda));
+    }
+
     Ok(Instruction {
         program_id,
-        accounts: vec![
-            AccountMeta::new(game_pda, false),
-            AccountMeta::new(player_profile_pda, false),
-            AccountMeta::new(escrow_pda, false),
-            AccountMeta::new_readonly(white_profile_pda, false),
-            AccountMeta::new(player, true),
-            AccountMeta::new(fee_payer, true),
-            AccountMeta::new_readonly(system_program::id(), false),
-            AccountMeta::new(
-                Pubkey::find_program_address(
-                    &[b"recovery_identity", &game_id.to_le_bytes()],
-                    &program_id,
-                )
-                .0,
-                false,
-            ),
-        ],
+        accounts,
         data,
     })
 }
 
+/// `usdc_deposit_to`: for a game staked in USDC, the wallet that paid its network costs.
 pub fn cancel_game_ix(
     program_id: Pubkey,
     player: Pubkey,
     white: Pubkey,
     black: Pubkey,
     game_id: u64,
+    usdc_deposit_to: Option<Pubkey>,
 ) -> Result<Instruction> {
     let game_pda =
         Pubkey::find_program_address(&[GAME_SEED, &game_id.to_le_bytes()], &program_id).0;
@@ -206,30 +286,46 @@ pub fn cancel_game_ix(
     let mut data = anchor_discriminator("cancel_game").to_vec();
     data.extend_from_slice(&game_id.to_le_bytes());
 
+    let mut accounts = vec![
+        AccountMeta::new(game_pda, false),
+        AccountMeta::new(escrow_pda, false),
+        AccountMeta::new(player, true),
+        AccountMeta::new(white, false),
+        AccountMeta::new(black, false),
+        AccountMeta::new_readonly(system_program::id(), false),
+        AccountMeta::new(
+            Pubkey::find_program_address(
+                &[b"recovery_identity", &game_id.to_le_bytes()],
+                &program_id,
+            )
+            .0,
+            false,
+        ),
+    ];
+    if let Some(deposit_to) = usdc_deposit_to {
+        accounts.extend(game_payout_metas(
+            &program_id,
+            game_id,
+            &white,
+            &black,
+            &deposit_to,
+        ));
+    }
+
     Ok(Instruction {
         program_id,
-        accounts: vec![
-            AccountMeta::new(game_pda, false),
-            AccountMeta::new(escrow_pda, false),
-            AccountMeta::new(player, true),
-            AccountMeta::new(white, false),
-            AccountMeta::new(black, false),
-            AccountMeta::new_readonly(system_program::id(), false),
-            AccountMeta::new(
-                Pubkey::find_program_address(
-                    &[b"recovery_identity", &game_id.to_le_bytes()],
-                    &program_id,
-                )
-                .0,
-                false,
-            ),
-        ],
+        accounts,
         data,
     })
 }
 
-/// Reclaim an unjoined SOL wager after 24 hours. Optional SPL accounts use the program-ID sentinel.
-pub fn withdraw_expired_wager_ix(program_id: Pubkey, creator: Pubkey, game_id: u64) -> Instruction {
+/// Reclaim a stake nobody joined after 24 hours. `usdc_deposit_to` as in [`cancel_game_ix`].
+pub fn withdraw_expired_wager_ix(
+    program_id: Pubkey,
+    creator: Pubkey,
+    game_id: u64,
+    usdc_deposit_to: Option<Pubkey>,
+) -> Instruction {
     let game_pda =
         Pubkey::find_program_address(&[GAME_SEED, &game_id.to_le_bytes()], &program_id).0;
     let escrow_pda =
@@ -238,26 +334,33 @@ pub fn withdraw_expired_wager_ix(program_id: Pubkey, creator: Pubkey, game_id: u
     let mut data = anchor_discriminator("withdraw_expired_wager").to_vec();
     data.extend_from_slice(&game_id.to_le_bytes());
 
+    let mut accounts = vec![
+        AccountMeta::new(game_pda, false),
+        AccountMeta::new(escrow_pda, false),
+        AccountMeta::new(creator, true),
+        AccountMeta::new_readonly(system_program::id(), false),
+        AccountMeta::new(
+            Pubkey::find_program_address(
+                &[b"recovery_identity", &game_id.to_le_bytes()],
+                &program_id,
+            )
+            .0,
+            false,
+        ),
+    ];
+    if let Some(deposit_to) = usdc_deposit_to {
+        accounts.extend(game_payout_metas(
+            &program_id,
+            game_id,
+            &creator,
+            &creator,
+            &deposit_to,
+        ));
+    }
+
     Instruction {
         program_id,
-        accounts: vec![
-            AccountMeta::new(game_pda, false),
-            AccountMeta::new(escrow_pda, false),
-            AccountMeta::new(creator, true),
-            AccountMeta::new_readonly(system_program::id(), false),
-            AccountMeta::new_readonly(program_id, false),
-            AccountMeta::new_readonly(program_id, false),
-            AccountMeta::new_readonly(program_id, false),
-            AccountMeta::new_readonly(program_id, false),
-            AccountMeta::new(
-                Pubkey::find_program_address(
-                    &[b"recovery_identity", &game_id.to_le_bytes()],
-                    &program_id,
-                )
-                .0,
-                false,
-            ),
-        ],
+        accounts,
         data,
     }
 }
@@ -311,12 +414,14 @@ pub fn record_move_ix(
     })
 }
 
+/// `usdc_deposit_to` as in [`cancel_game_ix`].
 pub fn finalize_game_ix(
     program_id: Pubkey,
     game_id: u64,
     white_pubkey: Pubkey,
     black_pubkey: Pubkey,
     fee_payer: Pubkey,
+    usdc_deposit_to: Option<Pubkey>,
 ) -> Result<Instruction> {
     let game_pda =
         Pubkey::find_program_address(&[GAME_SEED, &game_id.to_le_bytes()], &program_id).0;
@@ -331,34 +436,45 @@ pub fn finalize_game_ix(
     let mut data = anchor_discriminator("finalize_game").to_vec();
     data.extend_from_slice(&game_id.to_le_bytes());
 
+    let mut accounts = vec![
+        AccountMeta::new(game_pda, false),
+        AccountMeta::new(white_profile, false),
+        AccountMeta::new(black_profile, false),
+        AccountMeta::new(white_pubkey, false),
+        AccountMeta::new(black_pubkey, false),
+        AccountMeta::new(escrow_pda, false),
+        AccountMeta::new(treasury_vault, false),
+        AccountMeta::new(fee_payer, true),
+        AccountMeta::new_readonly(system_program::id(), false),
+        AccountMeta::new_readonly(
+            Pubkey::find_program_address(&[b"config"], &program_id).0,
+            false,
+        ),
+        // No review key: Anchor reads the program's own address as "none". A wager
+        // still inside its fair play wait is refused until the wait is over.
+        AccountMeta::new_readonly(program_id, false),
+        AccountMeta::new(
+            Pubkey::find_program_address(
+                &[b"recovery_identity", &game_id.to_le_bytes()],
+                &program_id,
+            )
+            .0,
+            false,
+        ),
+    ];
+    if let Some(deposit_to) = usdc_deposit_to {
+        accounts.extend(game_payout_metas(
+            &program_id,
+            game_id,
+            &white_pubkey,
+            &black_pubkey,
+            &deposit_to,
+        ));
+    }
+
     Ok(Instruction {
         program_id,
-        accounts: vec![
-            AccountMeta::new(game_pda, false),
-            AccountMeta::new(white_profile, false),
-            AccountMeta::new(black_profile, false),
-            AccountMeta::new(white_pubkey, false),
-            AccountMeta::new(black_pubkey, false),
-            AccountMeta::new(escrow_pda, false),
-            AccountMeta::new(treasury_vault, false),
-            AccountMeta::new(fee_payer, true),
-            AccountMeta::new_readonly(system_program::id(), false),
-            AccountMeta::new_readonly(
-                Pubkey::find_program_address(&[b"config"], &program_id).0,
-                false,
-            ),
-            // No review key: Anchor reads the program's own address as "none". A wager
-            // still inside its fair play wait is refused until the wait is over.
-            AccountMeta::new_readonly(program_id, false),
-            AccountMeta::new(
-                Pubkey::find_program_address(
-                    &[b"recovery_identity", &game_id.to_le_bytes()],
-                    &program_id,
-                )
-                .0,
-                false,
-            ),
-        ],
+        accounts,
         data,
     })
 }
@@ -484,6 +600,7 @@ pub fn authorize_session_key_ix(
     game_id: u64,
     session_pubkey: Pubkey,
     duration_seconds: i64,
+    fee_payer: Pubkey,
 ) -> Result<Instruction> {
     let game_pda =
         Pubkey::find_program_address(&[GAME_SEED, &game_id.to_le_bytes()], &program_id).0;
@@ -508,10 +625,49 @@ pub fn authorize_session_key_ix(
             AccountMeta::new(game_pda, false),
             AccountMeta::new(session_delegation_pda, false),
             AccountMeta::new(player, true),
+            AccountMeta::new(fee_payer, true),
             AccountMeta::new_readonly(system_program::id(), false),
         ],
         data,
     })
+}
+
+/// Disputes a finished game. For a game staked in USDC, `staked_in_usdc`, the bond joins
+/// the stakes in the game's escrow.
+pub fn dispute_game_ix(
+    program_id: Pubkey,
+    player: Pubkey,
+    fee_payer: Pubkey,
+    game_id: u64,
+    reason: &str,
+    evidence_hash: [u8; 32],
+    staked_in_usdc: bool,
+) -> Instruction {
+    let pda =
+        |seed: &[u8]| Pubkey::find_program_address(&[seed, &game_id.to_le_bytes()], &program_id).0;
+    let mut data = anchor_discriminator("dispute_game").to_vec();
+    data.extend_from_slice(&game_id.to_le_bytes());
+    data.extend(borsh_string(reason));
+    data.extend_from_slice(&evidence_hash);
+    let mut accounts = vec![
+        AccountMeta::new(pda(GAME_SEED), false),
+        AccountMeta::new(pda(b"dispute"), false),
+        AccountMeta::new(player, true),
+        AccountMeta::new(fee_payer, true),
+        AccountMeta::new_readonly(system_program::id(), false),
+        AccountMeta::new_readonly(
+            Pubkey::find_program_address(&[b"config"], &program_id).0,
+            false,
+        ),
+    ];
+    if staked_in_usdc {
+        accounts.extend(pay_in_metas(&player, &pda(WAGER_ESCROW_SEED)));
+    }
+    Instruction {
+        program_id,
+        accounts,
+        data,
+    }
 }
 
 pub fn init_profile_ix(
@@ -628,13 +784,9 @@ pub fn initialize_tournament_ix(
     data.extend_from_slice(&0u64.to_le_bytes()); // platform_fee
     data.push(0); // winner_takes_all = false
     data.extend_from_slice(host_treasury.as_ref());
-    data.push(0); // usdc_mint = None
+    data.push(0); // no sponsored prize; entry fees are always USDC
     data.extend_from_slice(&base_time_seconds.to_le_bytes());
     data.extend_from_slice(&increment_seconds.to_le_bytes());
-
-    let token_program: Pubkey = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA".parse()?;
-    let associated_token_program: Pubkey =
-        "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL".parse()?;
 
     Ok(Instruction {
         program_id,
@@ -646,8 +798,8 @@ pub fn initialize_tournament_ix(
             AccountMeta::new_readonly(program_id, false),
             AccountMeta::new_readonly(program_id, false),
             AccountMeta::new(authority, true),
-            AccountMeta::new_readonly(token_program, false),
-            AccountMeta::new_readonly(associated_token_program, false),
+            AccountMeta::new_readonly(TOKEN_PROGRAM, false),
+            AccountMeta::new_readonly(ASSOCIATED_TOKEN_PROGRAM, false),
             AccountMeta::new_readonly(system_program::id(), false),
         ],
         data,
@@ -733,39 +885,6 @@ pub fn initialize_shards_ix(
     })
 }
 
-pub fn fund_sol_prize_ix(
-    program_id: Pubkey,
-    operator: Pubkey,
-    tournament_id: u64,
-    amount_lamports: u64,
-) -> Result<Instruction> {
-    let tournament_pda = Pubkey::find_program_address(
-        &[TOURNAMENT_SEED, &tournament_id.to_le_bytes()],
-        &program_id,
-    )
-    .0;
-    let escrow_pda = Pubkey::find_program_address(
-        &[TOURNAMENT_ESCROW_SEED, &tournament_id.to_le_bytes()],
-        &program_id,
-    )
-    .0;
-
-    let mut data = anchor_discriminator("fund_sol_prize").to_vec();
-    data.extend_from_slice(&tournament_id.to_le_bytes());
-    data.extend_from_slice(&amount_lamports.to_le_bytes());
-
-    Ok(Instruction {
-        program_id,
-        accounts: vec![
-            AccountMeta::new(tournament_pda, false),
-            AccountMeta::new(escrow_pda, false),
-            AccountMeta::new(operator, true),
-            AccountMeta::new_readonly(system_program::id(), false),
-        ],
-        data,
-    })
-}
-
 pub fn register_player_ix(
     program_id: Pubkey,
     player: Pubkey,
@@ -773,6 +892,7 @@ pub fn register_player_ix(
     max_players: u16,
     host_treasury: Pubkey,
     elo: u32,
+    entry_fee: u64,
 ) -> Result<Instruction> {
     let tournament_pda = Pubkey::find_program_address(
         &[TOURNAMENT_SEED, &tournament_id.to_le_bytes()],
@@ -791,46 +911,47 @@ pub fn register_player_ix(
     data.extend_from_slice(&tournament_id.to_le_bytes());
     data.extend_from_slice(&elo.to_le_bytes());
 
+    // Account order must match `RegisterPlayer`: tournament, profile,
+    // player, escrow, shards 0-3, host_treasury, system_program.
+    let mut accounts = vec![
+        AccountMeta::new(tournament_pda, false),
+        AccountMeta::new_readonly(player_profile_pda, false),
+        AccountMeta::new(player, true),
+        AccountMeta::new(escrow_pda, false),
+        AccountMeta::new(
+            Pubkey::find_program_address(
+                &[
+                    TOURNAMENT_PLAYERS_SEED,
+                    &[0u8],
+                    &tournament_id.to_le_bytes(),
+                ],
+                &program_id,
+            )
+            .0,
+            false,
+        ),
+        shard_meta(&program_id, tournament_id, 1, max_players),
+        shard_meta(&program_id, tournament_id, 2, max_players),
+        shard_meta(&program_id, tournament_id, 3, max_players),
+        AccountMeta::new(host_treasury, false),
+        AccountMeta::new_readonly(system_program::id(), false),
+        // Pass accounts. The binding PDA is always required (empty and system-owned for a
+        // tournament without a pass); the three optional ones are passed as `None`.
+        AccountMeta::new_readonly(
+            Pubkey::find_program_address(&[b"t_pass", &tournament_id.to_le_bytes()], &program_id).0,
+            false,
+        ),
+        AccountMeta::new_readonly(program_id, false),
+        AccountMeta::new_readonly(program_id, false),
+        AccountMeta::new_readonly(program_id, false),
+    ];
+    if entry_fee > 0 {
+        accounts.extend(pay_in_metas(&player, &escrow_pda));
+    }
+
     Ok(Instruction {
         program_id,
-        // Account order must match `RegisterPlayer`: tournament, profile,
-        // player, escrow, shards 0-3, host_treasury, system_program.
-        accounts: vec![
-            AccountMeta::new(tournament_pda, false),
-            AccountMeta::new_readonly(player_profile_pda, false),
-            AccountMeta::new(player, true),
-            AccountMeta::new(escrow_pda, false),
-            AccountMeta::new(
-                Pubkey::find_program_address(
-                    &[
-                        TOURNAMENT_PLAYERS_SEED,
-                        &[0u8],
-                        &tournament_id.to_le_bytes(),
-                    ],
-                    &program_id,
-                )
-                .0,
-                false,
-            ),
-            shard_meta(&program_id, tournament_id, 1, max_players),
-            shard_meta(&program_id, tournament_id, 2, max_players),
-            shard_meta(&program_id, tournament_id, 3, max_players),
-            AccountMeta::new(host_treasury, false),
-            AccountMeta::new_readonly(system_program::id(), false),
-            // Pass accounts. The binding PDA is always required (empty and system-owned for a
-            // tournament without a pass); the three optional ones are passed as `None`.
-            AccountMeta::new_readonly(
-                Pubkey::find_program_address(
-                    &[b"t_pass", &tournament_id.to_le_bytes()],
-                    &program_id,
-                )
-                .0,
-                false,
-            ),
-            AccountMeta::new_readonly(program_id, false),
-            AccountMeta::new_readonly(program_id, false),
-            AccountMeta::new_readonly(program_id, false),
-        ],
+        accounts,
         data,
     })
 }
@@ -841,6 +962,7 @@ pub fn start_tournament_ix(
     tournament_id: u64,
     max_players: u16,
     host_treasury: Pubkey,
+    entry_fee: u64,
 ) -> Result<Instruction> {
     let tournament_pda = Pubkey::find_program_address(
         &[TOURNAMENT_SEED, &tournament_id.to_le_bytes()],
@@ -865,21 +987,31 @@ pub fn start_tournament_ix(
     let mut data = anchor_discriminator("start_tournament").to_vec();
     data.extend_from_slice(&tournament_id.to_le_bytes());
 
+    // Account order must match `StartTournament`: tournament, shards 0-3,
+    // escrow, host_treasury, authority, system_program.
+    let mut accounts = vec![
+        AccountMeta::new(tournament_pda, false),
+        AccountMeta::new(shard_0, false),
+        shard_meta(&program_id, tournament_id, 1, max_players),
+        shard_meta(&program_id, tournament_id, 2, max_players),
+        shard_meta(&program_id, tournament_id, 3, max_players),
+        AccountMeta::new(escrow_pda, false),
+        AccountMeta::new(host_treasury, false),
+        AccountMeta::new(authority, true),
+        AccountMeta::new_readonly(system_program::id(), false),
+    ];
+    if entry_fee > 0 {
+        accounts.extend([
+            AccountMeta::new_readonly(DEVNET_USDC_MINT, false),
+            AccountMeta::new_readonly(TOKEN_PROGRAM, false),
+            AccountMeta::new(usdc_account(&escrow_pda), false),
+            AccountMeta::new(usdc_account(&host_treasury), false),
+        ]);
+    }
+
     Ok(Instruction {
         program_id,
-        // Account order must match `StartTournament`: tournament, shards 0-3,
-        // escrow, host_treasury, authority, system_program.
-        accounts: vec![
-            AccountMeta::new(tournament_pda, false),
-            AccountMeta::new(shard_0, false),
-            shard_meta(&program_id, tournament_id, 1, max_players),
-            shard_meta(&program_id, tournament_id, 2, max_players),
-            shard_meta(&program_id, tournament_id, 3, max_players),
-            AccountMeta::new(escrow_pda, false),
-            AccountMeta::new(host_treasury, false),
-            AccountMeta::new(authority, true),
-            AccountMeta::new_readonly(system_program::id(), false),
-        ],
+        accounts,
         data,
     })
 }
@@ -1033,6 +1165,7 @@ pub fn leave_tournament_ix(
     player: Pubkey,
     tournament_id: u64,
     max_players: u16,
+    entry_fee: u64,
 ) -> Result<Instruction> {
     let tournament_pda = Pubkey::find_program_address(
         &[TOURNAMENT_SEED, &tournament_id.to_le_bytes()],
@@ -1057,20 +1190,30 @@ pub fn leave_tournament_ix(
     let mut data = anchor_discriminator("leave_tournament").to_vec();
     data.extend_from_slice(&tournament_id.to_le_bytes());
 
+    // Account order must match `LeaveTournament`: tournament, shards 0-3,
+    // player, escrow, system_program.
+    let mut accounts = vec![
+        AccountMeta::new(tournament_pda, false),
+        AccountMeta::new(shard_0, false),
+        shard_meta(&program_id, tournament_id, 1, max_players),
+        shard_meta(&program_id, tournament_id, 2, max_players),
+        shard_meta(&program_id, tournament_id, 3, max_players),
+        AccountMeta::new(player, true),
+        AccountMeta::new(escrow_pda, false),
+        AccountMeta::new_readonly(system_program::id(), false),
+    ];
+    if entry_fee > 0 {
+        accounts.extend([
+            AccountMeta::new_readonly(DEVNET_USDC_MINT, false),
+            AccountMeta::new_readonly(TOKEN_PROGRAM, false),
+            AccountMeta::new(usdc_account(&escrow_pda), false),
+            AccountMeta::new(usdc_account(&player), false),
+        ]);
+    }
+
     Ok(Instruction {
         program_id,
-        // Account order must match `LeaveTournament`: tournament, shards 0-3,
-        // player, escrow, system_program.
-        accounts: vec![
-            AccountMeta::new(tournament_pda, false),
-            AccountMeta::new(shard_0, false),
-            shard_meta(&program_id, tournament_id, 1, max_players),
-            shard_meta(&program_id, tournament_id, 2, max_players),
-            shard_meta(&program_id, tournament_id, 3, max_players),
-            AccountMeta::new(player, true),
-            AccountMeta::new(escrow_pda, false),
-            AccountMeta::new_readonly(system_program::id(), false),
-        ],
+        accounts,
         data,
     })
 }
@@ -1091,7 +1234,7 @@ mod withdraw_expired_layout_tests {
     ) -> Result<(), Box<dyn std::error::Error>> {
         let program_id: Pubkey = PROGRAM_ID.parse()?;
         let creator = Pubkey::new_unique();
-        let ix = withdraw_expired_wager_ix(program_id, creator, 77);
+        let ix = withdraw_expired_wager_ix(program_id, creator, 77, None);
         assert_eq!(
             ix.data,
             xfchess_game::instruction::WithdrawExpiredWager { game_id: 77 }.data()
@@ -1101,10 +1244,6 @@ mod withdraw_expired_layout_tests {
             escrow_pda: ix.accounts[1].pubkey,
             player: creator,
             system_program: system_program::id(),
-            vault_nft_ata: None,
-            player_nft_ata: None,
-            wager_token_mint: None,
-            token_program: None,
         }
         .to_account_metas(None);
         expected.push(AccountMeta::new(

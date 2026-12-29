@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(feature = "solana")]
+use xfchess_platform_api::money::{usdc, usdc_on};
 
 #[cfg(feature = "solana")]
 pub(in super::super) fn ui_solana_lobby(ui: &mut egui::Ui, ctx: &mut MainMenuUIContext) {
@@ -27,7 +29,11 @@ pub(in super::super) fn ui_solana_lobby(ui: &mut egui::Ui, ctx: &mut MainMenuUIC
         Layout::section_space(ui);
 
         ui.label(
-            egui::RichText::new("SOLANA WAGER LOBBY")
+            egui::RichText::new(if crate::core::IS_DEVNET {
+                "TEST USDC LOBBY"
+            } else {
+                "USDC LOBBY"
+            })
                 .size(24.0)
                 .color(egui::Color32::from_rgb(255, 150, 100))
                 .strong(),
@@ -79,12 +85,12 @@ pub(in super::super) fn ui_solana_lobby(ui: &mut egui::Ui, ctx: &mut MainMenuUIC
         }
         Layout::item_space(ui);
 
-        // Report the actual chain denomination. A fiat conversion of devnet
-        // test SOL must not appear to be a spendable dollar wallet balance.
-        let balance = lobby.cached_balance;
         let wallet_ready = lobby.cached_keypair_bytes.is_some();
         if wallet_ready {
-            let balance_text = format!("Wallet balance: {balance:.4} devnet SOL");
+            let balance_text = format!(
+                "Wallet balance: {}",
+                usdc_on(lobby.cached_usdc_units, crate::core::IS_DEVNET)
+            );
             ui.label(egui::RichText::new(balance_text).color(egui::Color32::GOLD));
         } else {
             ui.colored_label(egui::Color32::YELLOW, "Wallet not connected");
@@ -105,15 +111,10 @@ pub(in super::super) fn ui_solana_lobby(ui: &mut egui::Ui, ctx: &mut MainMenuUIC
                     | LobbyStatus::Success(_)
             );
 
-        let usd_per_sol = ctx
-            .sol_usd_wager_rate
-            .as_ref()
-            .and_then(|r| r.current.as_ref())
-            .map(|s| s.usd_per_sol);
-        let wager_prices = ctx.sol_usd_wager_rate.as_ref().and_then(|r| r.prices);
+        let wager_prices = ctx.wager_pricing.as_ref().and_then(|r| r.prices);
 
         if !in_post_state {
-            // Entered via "Find Wagered Game" ⇒ join/browse only; never let the
+            // Entered via "Find USDC Game" ⇒ join/browse only; never let the
             // hidden Create tab stay active.
             if !lobby.allow_create && lobby.mode == LobbyMode::Create {
                 lobby.mode = LobbyMode::Browse;
@@ -165,25 +166,13 @@ pub(in super::super) fn ui_solana_lobby(ui: &mut egui::Ui, ctx: &mut MainMenuUIC
                     .map(|id| bs58::encode(id.as_bytes()).into_string())
             });
             let secret_key_bytes = ctx.network_state.as_ref().and_then(|ns| ns.secret_key_bytes);
-            let global_session_setup_in_progress = ctx
-                .solana_state
-                .as_ref()
-                .map(|s| s.global_session_setup_in_progress)
-                .unwrap_or(false);
-            let global_session_unavailable_reason = ctx
-                .solana_state
-                .as_ref()
-                .and_then(|s| s.global_session_unavailable_reason.as_deref());
             match lobby.mode {
                 LobbyMode::Create => render_create_tab(
                     ui,
                     &mut lobby,
                     &mut ctx.compliance,
                     node_id_b58.as_deref(),
-                    usd_per_sol,
                     wager_prices,
-                    global_session_setup_in_progress,
-                    global_session_unavailable_reason,
                     ctx.solana_session.as_deref(),
                 ),
                 LobbyMode::Join => render_join_tab(
@@ -191,16 +180,12 @@ pub(in super::super) fn ui_solana_lobby(ui: &mut egui::Ui, ctx: &mut MainMenuUIC
                     &mut lobby,
                     node_id_b58.as_deref(),
                     secret_key_bytes,
-                    usd_per_sol,
-                    global_session_setup_in_progress,
-                    global_session_unavailable_reason,
                     ctx.solana_session.as_deref(),
                 ),
                 LobbyMode::Browse => render_solana_browse_tab(
                     ui,
                     &mut lobby,
                     ctx.p2p_vps_state.as_deref_mut(),
-                    usd_per_sol,
                 ),
                 LobbyMode::Tournament => {
                     render_solana_tournament_tab(ui, &mut lobby, &mut ctx.spectate_events)
@@ -227,7 +212,7 @@ pub(in super::super) fn ui_solana_lobby(ui: &mut egui::Ui, ctx: &mut MainMenuUIC
             }
         } else if let LobbyStatus::EnterGame { game_id } = lobby.status {
             // Host's GAME_START signal arrived — safe to actually enter now.
-            let wager_lamports = lobby.wager_lamports();
+            let stake_units = lobby.stake_units;
             start_solana_braid_game(
                 &mut ctx.online_session,
                 &ctx.network_config,
@@ -235,18 +220,18 @@ pub(in super::super) fn ui_solana_lobby(ui: &mut egui::Ui, ctx: &mut MainMenuUIC
                 ctx.p2p_state.as_deref_mut(),
                 game_id,
                 false,
-                wager_lamports,
+                stake_units,
             );
             ctx.ai_config.mode = AiMode::Multiplayer;
             *ctx.core_mode = GameMode::OnlineMultiplayer;
             if let Some(ref mut sync) = ctx.solana_sync {
                 sync.game_id = Some(game_id);
-                sync.wager_amount = wager_lamports;
-                sync.requires_delegation = wager_lamports > 0;
+                sync.wager_amount = stake_units;
+                sync.requires_delegation = stake_units > 0;
             }
             if let Some(ref mut comp) = ctx.competitive {
                 comp.game_id = Some(game_id);
-                comp.wager_lamports = wager_lamports;
+                comp.wager_units = stake_units;
                 comp.active = true;
             }
             ctx.game_started_events
@@ -260,7 +245,7 @@ pub(in super::super) fn ui_solana_lobby(ui: &mut egui::Ui, ctx: &mut MainMenuUIC
 
         // Post-action status UI (uses ctx for firing events).
         let status_snap = lobby.status.clone();
-        let wager_lamports = lobby.wager_lamports();
+        let stake_units = lobby.stake_units;
 
         match status_snap {
             LobbyStatus::Idle => {}
@@ -334,21 +319,13 @@ pub(in super::super) fn ui_solana_lobby(ui: &mut egui::Ui, ctx: &mut MainMenuUIC
                     );
                 }
 
-                // Pot preview
-                let wager = lobby.wager_sol;
-                if wager > 0.0 {
-                    let pot_line = match usd_per_sol.filter(|r| *r > 0.0) {
-                        Some(rate) => format!(
-                            "Your escrow: ${:.2}  |  Total pot: ${:.2}",
-                            wager as f64 * rate,
-                            wager as f64 * 2.0 * rate
-                        ),
-                        None => format!(
-                            "Your escrow: {:.4} SOL  |  Total pot: {:.4} SOL",
-                            wager,
-                            wager * 2.0
-                        ),
-                    };
+                let stake = lobby.stake_units;
+                if stake > 0 {
+                    let pot_line = format!(
+                        "Your stake: {}  |  Pot: {}",
+                        usdc(stake),
+                        usdc_on(stake.saturating_mul(2), crate::core::IS_DEVNET)
+                    );
                     ui.label(
                         egui::RichText::new(pot_line)
                             .color(egui::Color32::GOLD)
@@ -434,18 +411,18 @@ pub(in super::super) fn ui_solana_lobby(ui: &mut egui::Ui, ctx: &mut MainMenuUIC
                         ctx.p2p_state.as_deref_mut(),
                         game_id,
                         true,
-                        wager_lamports,
+                        stake_units,
                     );
                     ctx.ai_config.mode = AiMode::Multiplayer;
                     *ctx.core_mode = GameMode::OnlineMultiplayer;
                     if let Some(ref mut sync) = ctx.solana_sync {
                         sync.game_id = Some(game_id);
-                        sync.wager_amount = wager_lamports;
-                        sync.requires_delegation = wager_lamports > 0;
+                        sync.wager_amount = stake_units;
+                        sync.requires_delegation = stake_units > 0;
                     }
                     if let Some(ref mut comp) = ctx.competitive {
                         comp.game_id = Some(game_id);
-                        comp.wager_lamports = wager_lamports;
+                        comp.wager_units = stake_units;
                         comp.active = true;
                     }
                     ctx.game_started_events
@@ -581,7 +558,11 @@ pub(super) fn render_stake_recovery(
                         ui.push_id(wager.game_id, |ui| {
                             let id = wager.game_id.to_string();
                             let short = &id[id.len().saturating_sub(8)..];
-                            let sol = wager.wager_lamports as f64 / 1_000_000_000.0;
+                            let stake = if wager.in_usdc {
+                                format!("Your stake: {}", usdc(wager.wager_units))
+                            } else {
+                                "Older game, staked before USDC".to_string()
+                            };
                             let (state, action) = match wager.action {
                                 RecoveryAction::CancelUnjoined => ("No opponent joined", "Reclaim"),
                                 RecoveryAction::CancelBeforeFirstMove => {
@@ -603,7 +584,7 @@ pub(super) fn render_stake_recovery(
                             };
                             ui.horizontal_wrapped(|ui| {
                                 ui.strong(format!("#{short}")).on_hover_text(&id);
-                                ui.label(format!("Your stake: {sol:.5} SOL"));
+                                ui.label(stake);
                                 if (wager.action == RecoveryAction::UndelegationRequired
                                     || wager.cancellable_in_secs.is_some())
                                     && ui
@@ -626,7 +607,7 @@ pub(super) fn render_stake_recovery(
                                     ) {
                                         settle = Some(wager.game_id);
                                     } else {
-                                        reclaim = Some((wager.game_id, wager.wager_lamports));
+                                        reclaim = Some((wager.game_id, wager.wager_units));
                                     }
                                 }
                             });
@@ -683,8 +664,8 @@ pub(super) fn render_stake_recovery(
         }
     }
 
-    if let Some((game_id, wager_lamports)) = reclaim {
-        begin_solana_lobby_cancel_for(ctx, lobby, game_id, wager_lamports);
+    if let Some((game_id, stake_units)) = reclaim {
+        begin_solana_lobby_cancel_for(ctx, lobby, game_id, stake_units);
     }
     if let Some(game_id) = settle {
         let (tx, rx) = tokio::sync::oneshot::channel();
@@ -716,8 +697,8 @@ pub(super) fn begin_solana_lobby_cancel(
     lobby: &mut crate::multiplayer::solana::lobby::SolanaLobbyState,
     game_id: u64,
 ) {
-    let wager_lamports = lobby.wager_lamports();
-    begin_solana_lobby_cancel_for(ctx, lobby, game_id, wager_lamports);
+    let stake_units = lobby.stake_units;
+    begin_solana_lobby_cancel_for(ctx, lobby, game_id, stake_units);
 }
 
 #[cfg(feature = "solana")]
@@ -725,7 +706,7 @@ pub(super) fn begin_solana_lobby_cancel_for(
     ctx: &mut MainMenuUIContext,
     lobby: &mut crate::multiplayer::solana::lobby::SolanaLobbyState,
     game_id: u64,
-    wager_lamports: u64,
+    stake_units: u64,
 ) {
     if matches!(lobby.status, LobbyStatus::Cancelling { .. }) {
         return;
@@ -740,7 +721,7 @@ pub(super) fn begin_solana_lobby_cancel_for(
             .as_ref()
             .and_then(|state| state.wallet_pubkey),
         game_id,
-        wager_lamports,
+        stake_units,
         lobby.cached_node_id.clone(),
         tx,
     );
@@ -762,9 +743,6 @@ pub(super) fn begin_solana_lobby_cancel_for(
 pub(super) fn render_session_health_hint(
     ui: &mut egui::Ui,
     wallet_connected: bool,
-    has_global_session: bool,
-    global_session_setup_in_progress: bool,
-    global_session_unavailable_reason: Option<&str>,
     imported_session: Option<&crate::solana::session::SessionState>,
 ) {
     if let Some(session) = imported_session {
@@ -797,21 +775,6 @@ pub(super) fn render_session_health_hint(
             egui::Color32::from_rgb(160, 130, 80),
             "Connect wallet to create or join on-chain games.",
         );
-    } else if has_global_session {
-        ui.colored_label(
-            egui::Color32::from_rgb(80, 220, 120),
-            "Quick-sign session active.",
-        );
-    } else if global_session_setup_in_progress {
-        ui.colored_label(
-            egui::Color32::from_rgb(200, 180, 120),
-            "Verifying quick-sign session support...",
-        );
-    } else if let Some(reason) = global_session_unavailable_reason {
-        ui.colored_label(
-            egui::Color32::from_rgb(160, 160, 160),
-            format!("Per-game signing fallback: {reason}"),
-        );
     }
 }
 
@@ -823,14 +786,14 @@ pub(super) fn start_solana_braid_game(
     p2p_state: Option<&mut crate::multiplayer::network::p2p::P2PConnectionState>,
     game_id: u64,
     is_host: bool,
-    wager_lamports: u64,
+    stake_units: u64,
 ) {
     if let Some(network_state) = network_state {
         crate::multiplayer::network::online_game_session::start_session(
             online_session,
             network_config.vps_base_url.clone(),
             game_id.to_string(),
-            wager_lamports as f64 / 1_000_000_000.0,
+            stake_units,
             network_state,
         );
     }

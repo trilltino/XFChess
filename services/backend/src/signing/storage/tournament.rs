@@ -6,6 +6,7 @@
 //! ([`crate::signing::swiss`]). Format rules live in those modules; this one
 //! dispatches to them.
 
+use crate::signing::stake::Currency;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sqlx::SqlitePool;
 use std::collections::HashMap;
@@ -239,8 +240,14 @@ pub enum ResultSource {
 pub struct TournamentRecord {
     pub tournament_id: u64,
     pub name: String,
-    pub entry_fee_lamports: u64,
-    pub platform_fee_lamports: u64,
+    /// The currency of `entry_fee`. Records from before USDC lack it: they are in SOL.
+    #[serde(default = "sol")]
+    pub currency: Currency,
+    /// What each player pays, in the smallest unit of `currency`.
+    #[serde(alias = "entry_fee_lamports")]
+    pub entry_fee: u64,
+    /// A SOL prize in lamports, on events from before USDC only. A prize in USDC is
+    /// `usdc_prize_units`.
     pub prize_pool: u64,
     pub max_players: u16,
     pub status: TournamentStatus,
@@ -305,12 +312,27 @@ pub struct TournamentRecord {
     pub fair_play_removed: Vec<String>,
 }
 
+fn sol() -> Currency {
+    Currency::Sol
+}
+
 impl TournamentRecord {
-    pub fn new(tournament_id: u64, name: &str, entry_fee_lamports: u64) -> Self {
+    /// The entry fee in USDC units; `None` for an event from before USDC.
+    pub fn entry_fee_units(&self) -> Option<u64> {
+        (self.currency == Currency::Usdc).then_some(self.entry_fee)
+    }
+
+    /// Whether players pay to enter, in USDC.
+    pub fn has_usdc_entry_fee(&self) -> bool {
+        self.entry_fee_units().is_some_and(|units| units > 0)
+    }
+
+    /// `entry_fee` is in USDC units.
+    pub fn new(tournament_id: u64, name: &str, entry_fee: u64) -> Self {
         Self {
             tournament_id,
             name: name.to_string(),
-            entry_fee_lamports,
+            entry_fee,
             ..Self::default()
         }
     }
@@ -319,8 +341,7 @@ impl TournamentRecord {
     pub fn with_config(
         tournament_id: u64,
         name: String,
-        entry_fee_lamports: u64,
-        platform_fee_lamports: u64,
+        entry_fee: u64,
         max_players: u16,
         prize_shares: [u16; 10],
         format: TournamentFormat,
@@ -333,8 +354,7 @@ impl TournamentRecord {
         Self {
             tournament_id,
             name,
-            entry_fee_lamports,
-            platform_fee_lamports,
+            entry_fee,
             max_players,
             state: FormatState::for_format(&format),
             players: Vec::with_capacity(max_players as usize),
@@ -523,7 +543,7 @@ impl TournamentRecord {
                 .elimination()
                 .and_then(|bracket| bracket.last_result_for(player)),
             placing: None,
-            prize_lamports: None,
+            prize_units: None,
         };
 
         if !registered {
@@ -542,7 +562,7 @@ impl TournamentRecord {
             TournamentStatus::Completed => {
                 let placing = self.placing_for(player);
                 status.placing = placing;
-                status.prize_lamports = placing.map(|p| self.calculate_prize(p));
+                status.prize_units = placing.map(|p| self.calculate_prize(p));
                 status.state = if placing == Some(1) {
                     PlayerState::Champion
                 } else {
@@ -565,7 +585,7 @@ impl TournamentRecord {
             {
                 status.state = PlayerState::Eliminated;
                 status.placing = self.placing_for(player);
-                status.prize_lamports = status.placing.map(|p| self.calculate_prize(p));
+                status.prize_units = status.placing.map(|p| self.calculate_prize(p));
                 return status;
             }
             _ => {}
@@ -600,7 +620,7 @@ impl TournamentRecord {
             .assignment_for(self.tournament_id, player, &self.node_ids)
     }
 
-    /// Lamports `place` (1-based, up to tenth) wins from the prize pool.
+    /// The USDC units `place` (1-based, up to tenth) wins.
     pub fn calculate_prize(&self, place: u8) -> u64 {
         let Some(&share_bps) = usize::from(place)
             .checked_sub(1)
@@ -608,7 +628,7 @@ impl TournamentRecord {
         else {
             return 0;
         };
-        let prize = u128::from(self.prize_pool) * u128::from(share_bps) / 10_000;
+        let prize = u128::from(self.usdc_prize_units) * u128::from(share_bps) / 10_000;
         u64::try_from(prize).unwrap_or(u64::MAX)
     }
 }
@@ -649,7 +669,7 @@ pub struct PlayerTournamentStatus {
     pub blocked_by: Option<BlockedBy>,
     pub last_result: Option<LastMatchResult>,
     pub placing: Option<u8>,
-    pub prize_lamports: Option<u64>,
+    pub prize_units: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1090,9 +1110,6 @@ impl TournamentStore {
             if let Some(pos) = t.players.iter().position(|p| p == player) {
                 t.players.remove(pos);
                 t.player_elos.remove(pos);
-                if t.prize_pool >= t.entry_fee_lamports {
-                    t.prize_pool -= t.entry_fee_lamports;
-                }
             }
         })
         .await
@@ -1153,8 +1170,8 @@ impl Default for TournamentRecord {
         Self {
             tournament_id: 0,
             name: String::new(),
-            entry_fee_lamports: 0,
-            platform_fee_lamports: 4_000_000, // 50p
+            currency: Currency::Usdc,
+            entry_fee: 0,
             prize_pool: 0,
             max_players: 8,
             status: TournamentStatus::Registration,
@@ -1393,9 +1410,24 @@ mod tests {
     }
 
     #[test]
+    fn a_record_from_before_usdc_stays_in_sol() -> anyhow::Result<()> {
+        let mut old = serde_json::to_value(TournamentRecord::new(1, "old", 0))?;
+        let fields = old.as_object_mut().context("record is an object")?;
+        fields.remove("currency");
+        fields.remove("entry_fee");
+        fields.insert("entry_fee_lamports".into(), 20_000_000.into());
+        fields.insert("platform_fee_lamports".into(), 4_000_000.into());
+        let old: TournamentRecord = serde_json::from_value(old)?;
+        assert_eq!((old.currency, old.entry_fee), (Currency::Sol, 20_000_000));
+        assert_eq!(old.entry_fee_units(), None);
+        assert!(!old.has_usdc_entry_fee());
+        Ok(())
+    }
+
+    #[test]
     fn every_paid_place_gets_its_share() {
         let mut t = record_with_players(5, 4);
-        t.prize_pool = 1_000_000;
+        t.usdc_prize_units = 1_000_000;
         t.prize_shares = [4000, 2000, 1000, 1000, 500, 500, 300, 300, 200, 200];
         assert_eq!(t.calculate_prize(1), 400_000);
         assert_eq!(t.calculate_prize(5), 50_000);
@@ -1449,19 +1481,16 @@ mod tests {
         t.status = TournamentStatus::Completed;
         t.winner = Some("P1".into());
         t.second_place = Some("P0".into());
-        t.prize_pool = 1_000_000;
+        t.usdc_prize_units = 1_000_000;
         t.prize_shares = [6000, 3000, 1000, 0, 0, 0, 0, 0, 0, 0];
 
         let champ = t.player_status("P1");
         assert_eq!(champ.state, PlayerState::Champion);
-        assert_eq!(
-            (champ.placing, champ.prize_lamports),
-            (Some(1), Some(600_000))
-        );
+        assert_eq!((champ.placing, champ.prize_units), (Some(1), Some(600_000)));
         let runner_up = t.player_status("P0");
         assert_eq!(runner_up.state, PlayerState::Eliminated);
         assert_eq!(
-            (runner_up.placing, runner_up.prize_lamports),
+            (runner_up.placing, runner_up.prize_units),
             (Some(2), Some(300_000))
         );
 

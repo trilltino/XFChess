@@ -271,6 +271,13 @@ async fn recovery_v2_pays_verified_wagers_and_preserves_extra_lamports() -> anyh
     ix.data = xfchess_game::instruction::RecoverStuckDelegation { game_id: GAME_ID }.data();
     ix.accounts
         .push(solana_sdk::instruction::AccountMeta::new(record.0, false));
+    // This game's stakes are in SOL; the USDC accounts prove that its USDC escrow is empty.
+    ix.accounts.extend(common::payout_metas(
+        GAME_ID,
+        &white,
+        &black,
+        treasury_vault_pda().0,
+    ));
     let mut tx =
         solana_sdk::transaction::Transaction::new_with_payer(&[ix], Some(&ctx.payer.pubkey()));
     tx.partial_sign(&[&ctx.payer], ctx.last_blockhash);

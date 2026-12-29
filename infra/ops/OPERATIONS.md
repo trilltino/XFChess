@@ -74,8 +74,8 @@ Above about 32 players per event, move the analysis to a second small server.
 
 Tournament prizes are released only once every game has a result. A game the analysis
 could not check, one sent to review or flagged, and one the players ended early hold the
-event until you decide under **Held prizes** in the admin panel. Large events (5 SOL or
-500 USDC and up) also wait 48 hours and need your approval. The alerts
+event until you decide under **Held prizes** in the admin panel. Large events (500 USDC
+and up) also wait 48 hours and need your approval. The alerts
 `AntiCheatGamesNotChecked` and `PrizesHeldForDecision` say when something waits for you.
 
 The anti-cheat rules and thresholds are in the private repository `xfchess-anticheat`.

@@ -43,22 +43,21 @@ pub fn query_connected_wallet_pubkey() -> Option<String> {
     None
 }
 
+use crate::multiplayer::network::vps::{fetch_wallet_balance, WalletBalance};
+
 pub fn update_wallet_balance(
     mut solana_state: ResMut<SolanaIntegrationState>,
     mut timer: ResMut<BalanceRefreshTimer>,
     time: Res<Time>,
     tokio_runtime: Res<crate::multiplayer::TokioRuntime>,
-    mut rx: Local<Option<crossbeam_channel::Receiver<Result<u64, String>>>>,
+    mut rx: Local<Option<crossbeam_channel::Receiver<Result<WalletBalance, String>>>>,
     mut last_pubkey: Local<Option<Pubkey>>,
 ) {
     if let Some(ref receiver) = *rx {
         match receiver.try_recv() {
-            Ok(Ok(lamports)) => {
-                let sol = lamports as f64 / 1_000_000_000.0;
-                solana_state.balance = sol;
-                if let Some(rate) = solana_state.sol_usd_rate {
-                    solana_state.cached_usd_balance = Some(sol * rate);
-                }
+            Ok(Ok(balance)) => {
+                solana_state.usdc_units = balance.usdc_units;
+                solana_state.spendable_units = balance.spendable_units;
                 *rx = None;
             }
             Ok(Err(e)) => {
@@ -84,98 +83,15 @@ pub fn update_wallet_balance(
     if just_connected {
         timer.0.reset();
     }
-    let (Some(pubkey), Some(rpc_url)) = (
-        solana_state.wallet_pubkey,
-        solana_state.rpc_client.as_ref().map(|c| c.url()),
-    ) else {
+    let Some(pubkey) = solana_state.wallet_pubkey else {
         return;
     };
 
     let (tx, receiver) = crossbeam_channel::bounded(1);
     *rx = Some(receiver);
     tokio_runtime.0.spawn_blocking(move || {
-        let rpc = RpcClient::new_with_commitment(rpc_url, CommitmentConfig::confirmed());
-        let _ = tx.send(rpc.get_balance(&pubkey).map_err(|e| e.to_string()));
+        let _ = tx.send(fetch_wallet_balance(&pubkey.to_string()));
     });
-}
-
-pub fn update_wallet_usd_rate(
-    mut solana_state: ResMut<SolanaIntegrationState>,
-    tokio_runtime: Res<crate::multiplayer::TokioRuntime>,
-    time: Res<Time>,
-    mut timer: Local<f32>,
-    mut rx: Local<Option<crossbeam_channel::Receiver<Result<f64, String>>>>,
-) {
-    *timer -= time.delta_secs();
-
-    if let Some(ref receiver) = *rx {
-        match receiver.try_recv() {
-            Ok(Ok(rate)) => {
-                solana_state.sol_usd_rate = Some(rate);
-                solana_state.cached_usd_balance = Some(solana_state.balance * rate);
-                // No per-refresh log — see `wager_rate.rs`'s matching comment.
-                *rx = None;
-            }
-            Ok(Err(e)) => {
-                warn!("[SOLANA] USD rate fetch failed: {}", e);
-                *rx = None;
-            }
-            Err(crossbeam_channel::TryRecvError::Empty) => {}
-            Err(_) => {
-                *rx = None;
-            }
-        }
-        return;
-    }
-
-    if *timer > 0.0 {
-        return;
-    }
-    *timer = 60.0;
-
-    if solana_state.wallet_pubkey.is_none() {
-        return;
-    }
-
-    let (tx, receiver) = crossbeam_channel::bounded(1);
-    *rx = Some(receiver);
-
-    tokio_runtime.0.spawn(async move {
-        let _ = tx.send(fetch_sol_usd_rate().await);
-    });
-}
-
-pub(super) async fn fetch_sol_usd_rate() -> Result<f64, String> {
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(8))
-        .build()
-        .map_err(|e| format!("HTTP client build error: {}", e))?;
-
-    let url = format!(
-        "{}/api/rates/all",
-        crate::multiplayer::network::vps::vps_base()
-    );
-
-    let resp = client
-        .get(&url)
-        .send()
-        .await
-        .map_err(|e| format!("backend rates fetch error: {}", e))?;
-
-    if !resp.status().is_success() {
-        return Err(format!("backend rates HTTP {}", resp.status()));
-    }
-
-    let json: serde_json::Value = resp
-        .json()
-        .await
-        .map_err(|e| format!("backend rates JSON parse error: {}", e))?;
-
-    let price = json["rates"]["usd"]
-        .as_f64()
-        .ok_or("Missing rates.usd in backend response")?;
-
-    Ok(price)
 }
 
 pub(super) fn get_hot_wallet_path() -> Option<PathBuf> {

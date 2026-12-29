@@ -46,7 +46,7 @@ enum MissingGameResolution {
     /// Escrow is empty: settled-and-closed, or never funded. Safe to retire.
     Resolved,
     /// Escrow still holds funds with no Game account — operator recovery.
-    FundsHeld(u64),
+    FundsHeld,
     /// Escrow balance or session age could not be established this tick.
     Unknown,
     /// Too recent to distinguish from RPC lag.
@@ -56,6 +56,7 @@ enum MissingGameResolution {
 /// Finalization closes the Game PDA, but absence alone does not prove escrow was paid.
 fn resolve_missing_game(
     escrow: &Fetched,
+    usdc_escrow: &Fetched,
     session_created_at: Option<i64>,
     now: i64,
 ) -> MissingGameResolution {
@@ -66,13 +67,23 @@ fn resolve_missing_game(
     if created_at > 0 && now.saturating_sub(created_at) < MISSING_GAME_GRACE_SECS {
         return MissingGameResolution::Grace;
     }
-    match escrow {
-        Fetched::Unknown => MissingGameResolution::Unknown,
-        Fetched::Missing => MissingGameResolution::Resolved,
-        Fetched::Found(acc) if acc.lamports <= ESCROW_DUST_LAMPORTS => {
-            MissingGameResolution::Resolved
+    let holds_sol = match escrow {
+        Fetched::Unknown => return MissingGameResolution::Unknown,
+        Fetched::Missing => false,
+        Fetched::Found(acc) => acc.lamports > ESCROW_DUST_LAMPORTS,
+    };
+    let holds_usdc = match usdc_escrow {
+        Fetched::Unknown => return MissingGameResolution::Unknown,
+        Fetched::Missing => false,
+        // Unreadable data is not proof the stakes were paid.
+        Fetched::Found(acc) => {
+            solana::usdc_accounts::token_amount(&acc.data).is_none_or(|units| units > 0)
         }
-        Fetched::Found(acc) => MissingGameResolution::FundsHeld(acc.lamports),
+    };
+    if holds_sol || holds_usdc {
+        MissingGameResolution::FundsHeld
+    } else {
+        MissingGameResolution::Resolved
     }
 }
 
@@ -115,19 +126,25 @@ async fn reconcile_missing_games(
             )
             .0
         })
+        .chain(
+            missing
+                .iter()
+                .map(|id| solana::usdc_accounts::game_usdc_escrow(program_id, *id)),
+        )
         .collect();
-    let fetched = fetch_accounts_batched(
+    let mut fetched = fetch_accounts_batched(
         state.config.solana_rpc_url.clone(),
         escrows,
         state.metrics.clone(),
     )
     .await;
-    if fetched.len() != missing.len() {
+    if fetched.len() != 2 * missing.len() {
         warn!("[settlement] escrow reconciliation returned the wrong account count");
         return 0;
     }
+    let usdc_escrows = fetched.split_off(missing.len());
     let mut resolved = 0;
-    for (game_id, escrow) in missing.into_iter().zip(fetched) {
+    for ((game_id, escrow), usdc_escrow) in missing.into_iter().zip(fetched).zip(usdc_escrows) {
         let created_at = match state.store.created_at(game_id).await {
             Ok(t) => t,
             Err(e) => {
@@ -139,7 +156,7 @@ async fn reconcile_missing_games(
             }
         };
         let created_at = created_at.or_else(|| discovered.contains(&game_id).then_some(0));
-        match resolve_missing_game(&escrow, created_at, now) {
+        match resolve_missing_game(&escrow, &usdc_escrow, created_at, now) {
             MissingGameResolution::Resolved => {
                 discovered.remove(&game_id);
                 info!(
@@ -157,10 +174,10 @@ async fn reconcile_missing_games(
                 }
                 resolved += 1;
             }
-            MissingGameResolution::FundsHeld(lamports) => error!(
-                "[settlement] game {}: Game PDA missing but escrow still holds {} lamports — \
+            MissingGameResolution::FundsHeld => error!(
+                "[settlement] game {}: Game PDA missing but its stakes are still held — \
                  operator recovery required (see docs/runbooks/game-settlement.md)",
-                game_id, lamports
+                game_id
             ),
             MissingGameResolution::Unknown | MissingGameResolution::Grace => {}
         }
@@ -1092,21 +1109,23 @@ async fn auto_recover_stuck_delegation(
         }
     };
 
-    let ix = solana::recover_stuck_delegation_ix(
-        program_id,
-        game_id,
-        &white,
-        &black,
-        &authority.pubkey(),
-    );
+    let program_id = *program_id;
+    let fee_payer = state.feepayer.clone();
     let rpc_url = solana::rpc_url_for(&state.config, solana::RoutedInstr::RecoverStuckDelegation);
     let authority_bytes = authority.to_bytes();
     let result = tokio::task::spawn_blocking(move || {
         let kp = solana_sdk::signature::Keypair::try_from(authority_bytes.as_slice())
-            .map_err(|error| std::io::Error::other(error.to_string()))?;
-        let rpc =
-            solana::make_rpc(&rpc_url).map_err(|error| std::io::Error::other(error.to_string()))?;
-        solana::sign_and_submit(&rpc, &kp, &[ix])
+            .map_err(|error| anyhow::anyhow!("bad dispute key: {error}"))?;
+        let rpc = solana::make_rpc(&rpc_url)?;
+        solana::recover_stuck_delegation(
+            &rpc,
+            &kp,
+            fee_payer.next(),
+            &program_id,
+            game_id,
+            &white,
+            &black,
+        )
     })
     .await;
 
@@ -1213,7 +1232,7 @@ fn finalized_game(game_id: u64, snap: &GameSnapshot) -> FinalizedGame {
         white: snap.white.to_string(),
         black: snap.black.to_string(),
         winner: snap.winner.map(|w| w.to_string()),
-        wager_lamports: snap.wager_amount,
+        stake: snap.stake(),
         tournament_id: snap.tournament_id,
         base_time_seconds: u32::try_from(snap.base_time_seconds).unwrap_or(u32::MAX),
         increment_seconds: u32::from(snap.increment_seconds),
@@ -1263,7 +1282,7 @@ async fn hold_on_chain(
                 white: &white,
                 black: &black,
                 winner: winner.as_deref(),
-                wager_lamports: snap.wager_amount,
+                stake: snap.stake(),
                 reason: &reason,
                 sig: &sig,
             };
@@ -1294,7 +1313,11 @@ async fn end_undecided_hold(
         &snap.white,
         &snap.black,
         &payer.pubkey(),
+        snap.usdc_deposit_to(),
     );
+    let payees = snap
+        .staked_in_usdc
+        .then(|| solana::usdc_accounts::game_payees(program_id, &snap.white, &snap.black));
     let payer_bytes = payer.to_bytes();
     let outcome = tokio::task::spawn_blocking(move || {
         let rpc = solana::make_rpc(&rpc_url).map_err(|e| e.to_string())?;
@@ -1308,6 +1331,10 @@ async fn end_undecided_hold(
         }
         let kp = solana_sdk::signature::Keypair::try_from(payer_bytes.as_slice())
             .map_err(|e| e.to_string())?;
+        if let Some(payees) = payees {
+            solana::usdc_accounts::ensure_usdc_accounts(&rpc, &kp, &payees)
+                .map_err(|e| e.to_string())?;
+        }
         solana::sign_and_submit(&rpc, &kp, &[ix])
             .map(Some)
             .map_err(|e| e.to_string())
@@ -1380,7 +1407,12 @@ async fn finalize_on_chain(
         None,
         &snap.fee_payer,
         review_key.as_ref(),
+        snap.usdc_deposit_to(),
     );
+    let fee_payer = state.feepayer.clone();
+    let payees = snap
+        .staked_in_usdc
+        .then(|| solana::usdc_accounts::game_payees(&program_id, &snap.white, &snap.black));
     let review_bytes = review.map(|kp| kp.to_bytes());
 
     let rpc_url = solana::rpc_url_for(&state.config, solana::RoutedInstr::FinalizeGame);
@@ -1397,6 +1429,10 @@ async fn finalize_on_chain(
             .transpose()
             .map_err(|e| format!("bad review keypair: {e}"))?;
         let rpc = solana::make_rpc(&rpc_url).map_err(|error| error.to_string())?;
+        if let Some(payees) = payees {
+            solana::usdc_accounts::ensure_usdc_accounts(&rpc, fee_payer.next(), &payees)
+                .map_err(|e| format!("payout accounts: {e:#}"))?;
+        }
         let extra: Vec<&solana_sdk::signature::Keypair> = review.iter().collect();
         let (signature, result) = solana::sign_and_submit_tracked_with(&rpc, &kp, &extra, &[ix]);
         let result = result.map_err(|e| format!("finalize: {e}"));
@@ -1449,14 +1485,6 @@ async fn finalize_on_chain(
         snap.winner,
         sig.as_deref().unwrap_or("unknown")
     );
-    if snap.country_fee > 0 {
-        let treasury_vault =
-            Pubkey::find_program_address(&[solana::TREASURY_VAULT_SEED], &program_id).0;
-        info!(
-            "[TREASURY] game {} paid {} lamports platform fee to treasury_vault {}",
-            game_id, snap.country_fee, treasury_vault
-        );
-    }
     record_settled_game(state, game_id, snap, sig.as_deref()).await;
     Ok(())
 }
@@ -1492,7 +1520,8 @@ pub async fn record_settled_game(
             winner: winner_side,
             final_fen: None,
             finalize_sig: settlement_sig.unwrap_or_default(),
-            stake_amount: snap.wager_amount as f64 / 1e9,
+            stake: snap.stake(),
+            platform_fee: snap.country_fee,
         })
         .await
     {
@@ -1526,7 +1555,7 @@ pub async fn record_settled_game(
             white: white.clone(),
             black: black.clone(),
             winner: winner_side.map(str::to_string),
-            wager_lamports: snap.wager_amount,
+            stake: snap.stake(),
             tournament_id: snap.tournament_id,
             base_time_seconds: snap.base_time_seconds.min(u32::MAX as u64) as u32,
             increment_seconds: snap.increment_seconds as u32,
@@ -1579,21 +1608,32 @@ mod tests {
         })
     }
 
+    /// A USDC token account holding `units`.
+    fn usdc_with(units: u64) -> Fetched {
+        let mut data = vec![0; 165];
+        data[64..72].copy_from_slice(&units.to_le_bytes());
+        data[108] = 1; // initialized
+        Fetched::Found(solana_sdk::account::Account {
+            data,
+            ..Default::default()
+        })
+    }
+
     #[test]
     fn missing_game_with_empty_escrow_is_resolved_after_grace() {
         let now = 1_000_000;
         let old = Some(now - MISSING_GAME_GRACE_SECS - 1);
         assert_eq!(
-            resolve_missing_game(&Fetched::Missing, old, now),
+            resolve_missing_game(&Fetched::Missing, &Fetched::Missing, old, now),
             MissingGameResolution::Resolved
         );
         assert_eq!(
-            resolve_missing_game(&escrow_with(1), old, now),
+            resolve_missing_game(&escrow_with(1), &usdc_with(0), old, now),
             MissingGameResolution::Resolved
         );
         // Legacy rows have created_at = 0 and are treated as old.
         assert_eq!(
-            resolve_missing_game(&Fetched::Missing, Some(0), now),
+            resolve_missing_game(&Fetched::Missing, &Fetched::Missing, Some(0), now),
             MissingGameResolution::Resolved
         );
     }
@@ -1602,10 +1642,20 @@ mod tests {
     fn missing_game_with_held_escrow_is_never_retired() {
         let now = 1_000_000;
         let old = Some(now - MISSING_GAME_GRACE_SECS - 1);
-        assert_eq!(
-            resolve_missing_game(&escrow_with(10_000_000), old, now),
-            MissingGameResolution::FundsHeld(10_000_000)
-        );
+        for (sol, usdc) in [
+            (escrow_with(10_000_000), Fetched::Missing),
+            (Fetched::Missing, usdc_with(1)),
+            // Data nobody can read is not proof that the stakes were paid.
+            (
+                Fetched::Missing,
+                Fetched::Found(solana_sdk::account::Account::default()),
+            ),
+        ] {
+            assert_eq!(
+                resolve_missing_game(&sol, &usdc, old, now),
+                MissingGameResolution::FundsHeld
+            );
+        }
     }
 
     #[test]
@@ -1613,15 +1663,19 @@ mod tests {
         let now = 1_000_000;
         let old = Some(now - MISSING_GAME_GRACE_SECS - 1);
         assert_eq!(
-            resolve_missing_game(&Fetched::Unknown, old, now),
+            resolve_missing_game(&Fetched::Unknown, &Fetched::Missing, old, now),
             MissingGameResolution::Unknown
         );
         assert_eq!(
-            resolve_missing_game(&Fetched::Missing, None, now),
+            resolve_missing_game(&Fetched::Missing, &Fetched::Unknown, old, now),
             MissingGameResolution::Unknown
         );
         assert_eq!(
-            resolve_missing_game(&Fetched::Missing, Some(now - 30), now),
+            resolve_missing_game(&Fetched::Missing, &Fetched::Missing, None, now),
+            MissingGameResolution::Unknown
+        );
+        assert_eq!(
+            resolve_missing_game(&Fetched::Missing, &Fetched::Missing, Some(now - 30), now),
             MissingGameResolution::Grace
         );
     }

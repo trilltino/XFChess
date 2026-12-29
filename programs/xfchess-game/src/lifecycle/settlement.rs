@@ -1,4 +1,5 @@
 use crate::common::escrow;
+use crate::common::usdc::{is_usdc_game, GamePayout, GameSeeds};
 use crate::constants::*;
 use crate::elo::k_factor::{SCORE_DRAW, SCORE_LOSS, SCORE_WIN};
 use crate::elo::rating::{bucket_for_time_control, games_field_mut, rating_field_mut};
@@ -42,8 +43,29 @@ fn result_code(result: GameResult) -> u8 {
     }
 }
 
-pub fn settle_finished_game(ctx: Context<EndGame>, game_id: u64) -> Result<()> {
-    let (result, wager_amount, game_white, wager_token, match_type, country_fee, fees_advanced) = {
+/// Extra accounts of `finalize_game`: the recovery record, then those of `GamePayout`,
+/// including the treasury's.
+fn usdc_payout<'a, 'info>(
+    ctx: &Context<'info, EndGame<'info>>,
+    seeds: &'a [&'a [u8]],
+) -> Result<GamePayout<'a, 'info>>
+where
+    'info: 'a,
+{
+    GamePayout::new(
+        &ctx.remaining_accounts[1..],
+        ctx.accounts.escrow_pda.to_account_info(),
+        seeds,
+        ctx.accounts.white_authority.key(),
+        ctx.accounts.black_authority.key(),
+    )
+}
+
+pub fn settle_finished_game<'info>(
+    ctx: Context<'info, EndGame<'info>>,
+    game_id: u64,
+) -> Result<()> {
+    let (result, wager_amount, game_white, in_usdc, match_type, country_fee, fees_advanced) = {
         let game = &mut ctx.accounts.game;
         require!(
             game.status == GameStatus::Finished,
@@ -62,22 +84,46 @@ pub fn settle_finished_game(ctx: Context<EndGame>, game_id: u64) -> Result<()> {
         )?;
 
         game.status = GameStatus::Settled;
+        let in_usdc = is_usdc_game(game)?;
         (
             game.result,
             game.wager_amount,
             game.white,
-            game.wager_token,
+            in_usdc,
             game.match_type,
             game.country_fee,
-            game.fees_advanced,
+            // Network costs of a USDC game are the server's own.
+            if in_usdc { 0 } else { game.fees_advanced },
         )
     };
     let bump = ctx.bumps.escrow_pda;
-
-    let escrow_balance = ctx.accounts.escrow_pda.lamports();
     let pot = escrow::pot(wager_amount)?;
 
-    if wager_amount > 0 && wager_token.is_none() {
+    if wager_amount > 0 && in_usdc {
+        // Both stakes are deposited before a game can start. Settling without
+        // them would close the Game PDA, the only record of who is owed what.
+        let seeds = GameSeeds::new(game_id, bump);
+        let seeds = seeds.as_seeds();
+        let payout = usdc_payout(&ctx, &seeds)?;
+        require!(
+            payout.escrow.balance()? >= pot,
+            GameErrorCode::InsufficientFunds
+        );
+        let vault = ctx.accounts.treasury_vault.key();
+        let fee = country_fee.min(pot);
+        payout.pay_treasury(&vault, fee)?;
+        let remaining = pot - fee;
+        match result {
+            GameResult::Winner(winner) => payout.pay_player(winner, remaining)?,
+            _ => {
+                let (white_share, black_share) = split_draw_remaining(remaining);
+                payout.pay_player(ctx.accounts.white_authority.key(), white_share)?;
+                payout.pay_player(ctx.accounts.black_authority.key(), black_share)?;
+            }
+        }
+        payout.close_to_treasury(&vault, ctx.accounts.fee_payer.key)?;
+    } else if wager_amount > 0 {
+        let escrow_balance = ctx.accounts.escrow_pda.lamports();
         // Both stakes are deposited before a game can start. Settling without
         // them would close the Game PDA, the only record of who is owed what.
         require!(escrow_balance >= pot, GameErrorCode::InsufficientFunds);
@@ -207,7 +253,10 @@ pub fn settle_finished_game(ctx: Context<EndGame>, game_id: u64) -> Result<()> {
     update_profiles(ctx, result, game_white, wager_amount, match_type)
 }
 
-pub fn settle_cancelled_game(ctx: Context<EndGame>, game_id: u64) -> Result<()> {
+pub fn settle_cancelled_game<'info>(
+    ctx: Context<'info, EndGame<'info>>,
+    game_id: u64,
+) -> Result<()> {
     {
         let game = &ctx.accounts.game;
         require!(
@@ -224,7 +273,13 @@ pub fn settle_cancelled_game(ctx: Context<EndGame>, game_id: u64) -> Result<()> 
     let wager_amount = ctx.accounts.game.wager_amount;
     let mut refunded_white = false;
     let mut refunded_black = false;
-    if wager_amount > 0 && ctx.accounts.game.wager_token.is_none() {
+    if wager_amount > 0 && is_usdc_game(&ctx.accounts.game)? {
+        let seeds = GameSeeds::new(game_id, ctx.bumps.escrow_pda);
+        let seeds = seeds.as_seeds();
+        let payout = usdc_payout(&ctx, &seeds)?;
+        (refunded_white, refunded_black) = payout.refund(wager_amount, true)?;
+        payout.close_to_treasury(ctx.accounts.treasury_vault.key, ctx.accounts.fee_payer.key)?;
+    } else if wager_amount > 0 {
         let bump = ctx.bumps.escrow_pda;
         let sp = &ctx.accounts.system_program;
         let escrow = &ctx.accounts.escrow_pda;
@@ -302,7 +357,7 @@ fn update_profiles(
         };
         // Ratings move only for staked games, so a rated game that costs nothing cannot be used
         // to farm rating with two wallets. The result still counts toward the record below.
-        if wager_amount >= MIN_RATED_WAGER_LAMPORTS {
+        if wager_amount >= MIN_RATED_WAGER {
             let (white_key, black_key) = (white_profile.authority, black_profile.authority);
             let white_weight = note_rated_opponent(white_profile, &black_key);
             let black_weight = note_rated_opponent(black_profile, &white_key);

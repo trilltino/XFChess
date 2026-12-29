@@ -103,7 +103,7 @@ pub(super) fn render_welcome_panel(
                     );
                     para(
                         ui,
-                        "Wagered games use devnet test SOL, which has no cash value.",
+                        "Online games can use test USDC, which has no cash value.",
                     );
                     para(ui, "Help shape what XFChess becomes.");
 
@@ -487,7 +487,7 @@ pub(super) fn render_play_online_panel(ui: &mut egui::Ui, cx: &mut MainMenuUICon
     if item_expandable_tip(
         ui,
         "Solana Multiplayer",
-        "Wager devnet test SOL on the outcome — payouts settle on-chain. Test SOL has no cash value. Requires a connected wallet.",
+        "Play with test USDC — results settle on-chain. Test USDC has no cash value. Requires a connected wallet.",
         W,
     ) {
         *cx.menu_panel = MenuPanel::SolanaConnect;
@@ -871,8 +871,7 @@ pub(super) fn render_settings_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContex
             cx.wallet_bridge.balance_rx = None;
             {
                 let mut d = cx.wallet_bridge.data.lock();
-                d.sol_balance = 0.0;
-                d.usd_balance = None;
+                d.balance = Default::default();
                 d.balance_loaded = false;
             }
             #[cfg(feature = "solana")]

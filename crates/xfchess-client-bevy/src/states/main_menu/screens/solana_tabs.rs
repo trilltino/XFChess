@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(feature = "solana")]
+use xfchess_platform_api::money::{usdc, usdc_on, UNITS_PER_USDC};
 
 #[cfg(feature = "solana")]
 pub(super) fn render_create_tab(
@@ -8,10 +10,7 @@ pub(super) fn render_create_tab(
     // Free games now go through spawn_create_game too, which reads
     // lobby.cached_node_id directly — this param is no longer needed here.
     _node_id: Option<&str>,
-    usd_per_sol: Option<f64>,
     prices: Option<crate::multiplayer::vps_client::WagerPrices>,
-    global_session_setup_in_progress: bool,
-    global_session_unavailable_reason: Option<&str>,
     imported_session: Option<&crate::solana::session::SessionState>,
 ) {
     use crate::multiplayer::solana::lobby::EloMatchPref;
@@ -24,13 +23,7 @@ pub(super) fn render_create_tab(
     );
     ui.add_space(12.0);
 
-    let balance = lobby.cached_balance;
     let wallet_connected = lobby.cached_keypair_bytes.is_some();
-    let max_wager = if wallet_connected {
-        ((balance - 0.002) as f32).max(0.0)
-    } else {
-        0.0
-    };
 
     ui.label(
         egui::RichText::new("XFChess | Competitive Chess Server")
@@ -40,118 +33,40 @@ pub(super) fn render_create_tab(
     );
     Layout::small_space(ui);
 
-    // If wallet is not connected force wager to 0 (free game only).
+    // Without a wallet only a free game is possible.
     if !wallet_connected {
-        lobby.wager_sol = 0.0;
+        lobby.stake_units = 0;
+        lobby.custom_stake_input.clear();
     }
 
-    // SOL is authoritative for the wager. Convert USD input when rates exist;
-    // otherwise offer SOL input so price-feed failure does not block hosting.
-    let live_rate = usd_per_sol.filter(|r| *r > 0.0);
-    // 0 until the server answers; the contract still refuses a stake that is too small.
-    let min_stake_sol = prices.map_or(0.0, |p| (p.min_wager_lamports as f64 / 1e9) as f32);
-    const PRESET_WAGERS_USD: [f32; 3] = [2.0, 5.0, 10.0];
-
+    let mut typed_stake_error = None;
     if wallet_connected {
-        if let Some(rate) = live_rate {
-            ui.label(egui::RichText::new("Wager amount (USD)").size(14.0));
-            let max_wager_usd = (max_wager as f64 * rate) as f32;
-            let wager_usd = (lobby.wager_sol as f64 * rate) as f32;
-
-            let input_id = egui::Id::new("wager_custom_amount_usd");
-            let editing = ui.memory(|m| m.has_focus(input_id));
-            if !editing {
-                // Resync from wager_sol only while the user is not editing.
-                lobby.wager_amount_input = format!("{:.2}", wager_usd);
-            }
-
-            ui.horizontal(|ui| {
-                for preset in PRESET_WAGERS_USD {
-                    let affordable = preset <= max_wager_usd + 0.005;
-                    let selected = affordable && (wager_usd - preset).abs() < 0.005;
-                    let response = ui.add_enabled_ui(affordable, |ui| {
-                        crate::ui::styles::StyledButton::chip(
-                            ui,
-                            &format!("${:.0}", preset),
-                            selected,
-                            egui::Vec2::new(48.0, 28.0),
-                        )
-                    });
-                    if response.inner.clicked() {
-                        // The contract's own price may differ slightly from this rate.
-                        lobby.wager_sol = ((preset as f64 / rate) as f32).max(if preset == 2.0 {
-                            min_stake_sol.min(max_wager)
-                        } else {
-                            0.0
-                        });
-                        lobby.wager_amount_input = format!("{:.2}", preset);
-                    }
-                }
-                ui.add_space(6.0);
-                ui.label(egui::RichText::new("Custom $").size(13.0));
-                let edit_response = ui.add(
-                    egui::TextEdit::singleline(&mut lobby.wager_amount_input)
-                        .id(input_id)
-                        .desired_width(60.0),
-                );
-                if edit_response.changed() {
-                    if let Ok(value) = lobby.wager_amount_input.trim().parse::<f32>() {
-                        let clamped = value.max(0.0).min(max_wager_usd);
-                        lobby.wager_sol = (clamped as f64 / rate) as f32;
-                    }
-                }
-            });
-        } else {
+        ui.label(egui::RichText::new("Stake per player").size(14.0));
+        typed_stake_error = render_stake_choice(ui, lobby);
+        if crate::core::IS_DEVNET {
             ui.label(
-                egui::RichText::new(if crate::core::IS_DEVNET {
-                    "Wager amount (devnet test SOL)"
-                } else {
-                    "Wager amount (SOL)"
-                })
-                .size(14.0),
-            );
-            let input_id = egui::Id::new("wager_custom_amount_sol");
-            let editing = ui.memory(|m| m.has_focus(input_id));
-            if !editing {
-                lobby.wager_amount_input = format!("{:.3}", lobby.wager_sol);
-            }
-            let edit_response = ui.add(
-                egui::TextEdit::singleline(&mut lobby.wager_amount_input)
-                    .id(input_id)
-                    .desired_width(80.0),
-            );
-            if edit_response.changed() {
-                if let Ok(value) = lobby.wager_amount_input.trim().parse::<f32>() {
-                    lobby.wager_sol = value.max(0.0).min(max_wager);
-                }
-            }
-            ui.label(
-                egui::RichText::new(if crate::core::IS_DEVNET {
-                    "Test SOL has no cash value."
-                } else {
-                    "(USD rate loading — showing SOL for now)"
-                })
-                .size(crate::ui::responsive::small(10.0))
-                .color(egui::Color32::from_rgb(160, 130, 80))
-                .italics(),
+                egui::RichText::new("Test USDC · no cash value")
+                    .size(crate::ui::responsive::small(10.0))
+                    .color(egui::Color32::from_rgb(160, 130, 80))
+                    .italics(),
             );
         }
     } else {
         ui.label(
-            egui::RichText::new("(Connect wallet to add a wager)")
+            egui::RichText::new("(Connect wallet to add a stake)")
                 .size(crate::ui::responsive::small(11.0))
                 .color(egui::Color32::from_rgb(160, 130, 80))
                 .italics(),
         );
     }
 
-    // The program moves ratings only for stakes of at least MIN_RATED_WAGER_LAMPORTS.
-    let min_rated = xfchess_game::constants::MIN_RATED_WAGER_LAMPORTS;
-    if lobby.wager_lamports() < min_rated {
+    // The program moves ratings only for stakes of at least MIN_RATED_WAGER.
+    let min_rated = xfchess_game::constants::MIN_RATED_WAGER;
+    if lobby.stake_units < min_rated {
         ui.label(
             egui::RichText::new(format!(
-                "Unrated below {:.3} SOL: the result is recorded, ratings do not change.",
-                min_rated as f64 / 1_000_000_000.0
+                "Unrated below {}: the result is recorded, ratings do not change.",
+                usdc(min_rated)
             ))
             .size(crate::ui::responsive::small(11.0))
             .color(egui::Color32::from_rgb(160, 130, 80))
@@ -188,8 +103,8 @@ pub(super) fn render_create_tab(
 
     Layout::small_space(ui);
 
-    // ELO matching preference (only relevant for rated/wagered games)
-    if lobby.match_type >= 1 || lobby.wager_sol > 0.0 {
+    // ELO matching preference (only relevant for rated or staked games)
+    if lobby.match_type >= 1 || lobby.stake_units > 0 {
         ui.label(egui::RichText::new("ELO Matching").size(13.0));
         ui.horizontal(|ui| {
             for pref in [
@@ -215,62 +130,45 @@ pub(super) fn render_create_tab(
 
     Layout::small_space(ui);
 
-    let stake_too_small = lobby.wager_sol > 0.0 && lobby.wager_sol < min_stake_sol;
-    if let Some(prices) = prices {
-        render_wager_costs(ui, lobby, &prices, live_rate, stake_too_small);
+    // The contract refuses other stakes; until the server answers, it has the last word.
+    let stake_allowed = typed_stake_error.is_none()
+        && (lobby.stake_units == 0
+            || prices.is_none_or(|p| {
+                (p.min_wager_units..=p.max_wager_units).contains(&lobby.stake_units)
+            }));
+    if let Some(error) = typed_stake_error {
+        ui.colored_label(STAKE_PROBLEM, error.to_string());
+        Layout::small_space(ui);
+    } else if let Some(prices) = prices {
+        render_wager_costs(ui, lobby.stake_units, &prices, stake_allowed);
     }
 
-    let is_free_casual = lobby.wager_sol == 0.0 && lobby.match_type == 0;
-    let is_free_rated = lobby.wager_sol == 0.0 && lobby.match_type == 1;
-    // Free games still require a wallet signature for on-chain creation.
-    let has_global_session = lobby.cached_global_session_keypair_bytes.is_some();
-    // Wait for session setup before allowing a per-game signing fallback.
-    let global_session_pending = global_session_setup_in_progress
-        && !has_global_session
-        && global_session_unavailable_reason.is_none();
-    // Without a cached global session, free games may use per-game signing.
+    let is_free_casual = lobby.stake_units == 0 && lobby.match_type == 0;
+    let is_free_rated = lobby.stake_units == 0 && lobby.match_type == 1;
+    let affordable = !wallet_connected || render_usdc_shortfall(ui, lobby, lobby.stake_units);
     let can_create = !matches!(lobby.status, LobbyStatus::Pending)
         && wallet_connected
-        && !global_session_pending
-        && (is_free_casual
-            || is_free_rated
-            || (lobby.wager_sol > 0.0
-                && !stake_too_small
-                && (lobby.wager_sol as f64) <= balance - 0.002));
+        && stake_allowed
+        && affordable;
 
-    if global_session_pending {
-        ui.colored_label(
-            egui::Color32::from_rgb(200, 180, 120),
-            "⏳ Setting up one-time session signing…",
-        );
-        Layout::small_space(ui);
-    } else if wallet_connected && !has_global_session {
+    if wallet_connected {
         ui.colored_label(
             egui::Color32::from_rgb(160, 160, 160),
-            if let Some(reason) = global_session_unavailable_reason {
-                format!("Per-game signing this session ({reason}) — you'll approve this game in your wallet.")
-            } else {
-                "Per-game signing — you'll approve this game in your wallet.".to_string()
-            },
+            "You'll approve this game in your wallet. XFChess pays the network cost.",
         );
         Layout::small_space(ui);
     }
-    render_session_health_hint(
-        ui,
-        wallet_connected,
-        has_global_session,
-        global_session_setup_in_progress,
-        global_session_unavailable_reason,
-        imported_session,
-    );
+    render_session_health_hint(ui, wallet_connected, imported_session);
     Layout::small_space(ui);
 
     let create_btn_text = if is_free_casual {
         "Host Free Game"
     } else if is_free_rated {
         "Host Free Rated Game"
+    } else if crate::core::IS_DEVNET {
+        "Create Test USDC Game"
     } else {
-        "Create Wagered Game"
+        "Create USDC Game"
     };
 
     let create_clicked = ui
@@ -288,22 +186,16 @@ pub(super) fn render_create_tab(
     if create_clicked && !can_create {
         let reason = if !wallet_connected {
             "wallet not connected"
-        } else if global_session_pending {
-            "global session pending"
-        } else if stake_too_small {
-            "stake below minimum"
-        } else if wallet_connected && balance < 0.003 {
+        } else if !stake_allowed {
+            "stake outside the limits"
+        } else if !affordable {
             "insufficient balance"
         } else {
             "create unavailable"
         };
         crate::multiplayer::network::vps::emit_client_event(
             crate::multiplayer::network::vps::ClientEvent::new("solana_create_game_blocked")
-                .session_kind(if has_global_session {
-                    "global"
-                } else {
-                    "per_game"
-                })
+                .session_kind("per_game")
                 .reason(reason),
         );
     }
@@ -319,84 +211,147 @@ pub(super) fn render_create_tab(
             }
         } else if let Some(wallet_pubkey) = wallet_pubkey_from_cached(&lobby.cached_keypair_bytes) {
             let (tx, rx) = tokio::sync::oneshot::channel();
-            lobby.last_attempt_used_global_session =
-                lobby.cached_global_session_keypair_bytes.is_some();
             spawn_create_game(
                 lobby.cached_rpc_url.clone(),
                 wallet_pubkey,
-                lobby.wager_lamports(),
+                lobby.stake_units,
                 lobby.match_type,
                 lobby.time_control_base,
                 lobby.time_control_inc,
-                lobby.cached_global_session_keypair_bytes.clone(),
                 tx,
             );
             lobby.tx_rx = Some(rx);
             lobby.status = LobbyStatus::Pending;
             lobby.announce_warning = None;
             info!(
-                "[SOLANA_LOBBY] Creating game ({} SOL wager)",
-                lobby.wager_sol
+                "[SOLANA_LOBBY] Creating game ({} each)",
+                usdc(lobby.stake_units)
             );
         }
     }
+}
 
-    if !can_create && wallet_connected && balance < 0.003 {
-        ui.colored_label(
-            egui::Color32::RED,
-            "Insufficient balance (need = 0.003 SOL)",
+#[cfg(feature = "solana")]
+const STAKE_PROBLEM: egui::Color32 = egui::Color32::from_rgb(230, 110, 90);
+
+/// Stakes offered with one press, in USDC units.
+#[cfg(feature = "solana")]
+const STAKE_CHOICES: [u64; 3] = [2 * UNITS_PER_USDC, 5 * UNITS_PER_USDC, 10 * UNITS_PER_USDC];
+
+/// Free, the offered stakes, and a field for any other. Returns what is wrong with a
+/// typed amount.
+#[cfg(feature = "solana")]
+fn render_stake_choice(
+    ui: &mut egui::Ui,
+    lobby: &mut crate::multiplayer::solana::lobby::SolanaLobbyState,
+) -> Option<xfchess_platform_api::money::AmountError> {
+    ui.horizontal_wrapped(|ui| {
+        for units in std::iter::once(0).chain(STAKE_CHOICES) {
+            let label = if units == 0 {
+                "Free".to_string()
+            } else {
+                usdc(units)
+            };
+            let selected = lobby.custom_stake_input.is_empty() && lobby.stake_units == units;
+            let size = egui::Vec2::new(0.0, 28.0);
+            if crate::ui::styles::StyledButton::chip(ui, &label, selected, size).clicked() {
+                lobby.stake_units = units;
+                lobby.custom_stake_input.clear();
+            }
+            ui.add_space(3.0);
+        }
+        let typed = ui.add(
+            egui::TextEdit::singleline(&mut lobby.custom_stake_input)
+                .id(egui::Id::new("custom_stake_usdc"))
+                .hint_text("Other")
+                .desired_width(70.0),
         );
+        if typed.changed() && lobby.custom_stake_input.trim().is_empty() {
+            lobby.custom_stake_input.clear();
+            lobby.stake_units = 0;
+        }
+    });
+    if lobby.custom_stake_input.is_empty() {
+        return None;
+    }
+    match xfchess_platform_api::money::parse(&lobby.custom_stake_input) {
+        Ok(units) => {
+            lobby.stake_units = units;
+            None
+        }
+        Err(error) => {
+            lobby.stake_units = 0;
+            Some(error)
+        }
     }
 }
 
-/// The minimum stake, the fees taken from the pot and what the winner gets.
+/// The accepted stakes, the fee taken from the pot and what the winner gets.
 #[cfg(feature = "solana")]
 fn render_wager_costs(
     ui: &mut egui::Ui,
-    lobby: &crate::multiplayer::solana::lobby::SolanaLobbyState,
+    stake_units: u64,
     prices: &crate::multiplayer::vps_client::WagerPrices,
-    usd_per_sol: Option<f64>,
-    stake_too_small: bool,
+    stake_allowed: bool,
 ) {
-    let money = |lamports: u64| {
-        let sol = lamports as f64 / 1e9;
-        match usd_per_sol {
-            Some(rate) => format!("${:.2} ({sol:.4} SOL)", sol * rate),
-            None => format!("{sol:.4} SOL"),
-        }
-    };
     let grey = egui::Color32::from_rgb(160, 160, 160);
-    if lobby.wager_sol <= 0.0 {
+    if stake_units == 0 || !stake_allowed {
         ui.colored_label(
-            grey,
-            format!("Minimum wager: {} each", money(prices.min_wager_lamports)),
-        );
-    } else if stake_too_small {
-        ui.colored_label(
-            egui::Color32::from_rgb(230, 110, 90),
+            if stake_allowed { grey } else { STAKE_PROBLEM },
             format!(
-                "Wager too small. The minimum is {} each.",
-                money(prices.min_wager_lamports)
+                "Stakes are from {} to {} each.",
+                usdc(prices.min_wager_units),
+                usdc(prices.max_wager_units)
             ),
         );
     } else {
         ui.colored_label(
             grey,
             format!(
-                "Taken from the pot: {} platform fee + about {} network costs.",
-                money(prices.platform_fee_lamports),
-                money(prices.network_cost_lamports)
+                "Taken from the pot: {} platform fee.",
+                usdc(prices.platform_fee_units)
             ),
         );
         ui.colored_label(
             egui::Color32::GOLD,
             format!(
-                "Winner receives about {}",
-                money(prices.winner_receives(lobby.wager_lamports()))
+                "Winner receives {}",
+                usdc_on(prices.winner_receives(stake_units), crate::core::IS_DEVNET)
             ),
         );
     }
     Layout::small_space(ui);
+}
+
+/// Whether the wallet can pay `needed`; otherwise says how much is missing and where to
+/// get it.
+#[cfg(feature = "solana")]
+fn render_usdc_shortfall(
+    ui: &mut egui::Ui,
+    lobby: &crate::multiplayer::solana::lobby::SolanaLobbyState,
+    needed: u64,
+) -> bool {
+    use xfchess_platform_api::money::shortfall;
+    let Some(missing) = shortfall(lobby.cached_spendable_units, needed) else {
+        return true;
+    };
+    ui.colored_label(
+        STAKE_PROBLEM,
+        format!("You need {} more for this stake.", usdc(missing)),
+    );
+    if shortfall(lobby.cached_usdc_units, needed).is_none() {
+        ui.small(
+            "Part of your USDC is in a second account of this wallet. Send it to your own \
+             wallet address to use it here.",
+        );
+    } else if crate::core::IS_DEVNET {
+        ui.hyperlink_to(
+            "Get free test USDC (choose Solana Devnet)",
+            super::super::menu::FAUCET_URL,
+        );
+    }
+    Layout::small_space(ui);
+    false
 }
 
 #[cfg(feature = "solana")]
@@ -405,9 +360,6 @@ pub(super) fn render_join_tab(
     lobby: &mut crate::multiplayer::solana::lobby::SolanaLobbyState,
     node_id: Option<&str>,
     secret_key_bytes: Option<[u8; 32]>,
-    usd_per_sol: Option<f64>,
-    global_session_setup_in_progress: bool,
-    global_session_unavailable_reason: Option<&str>,
     imported_session: Option<&crate::solana::session::SessionState>,
 ) {
     ui.label(egui::RichText::new("Enter Game ID:").size(14.0));
@@ -450,62 +402,35 @@ pub(super) fn render_join_tab(
     }
 
     // Show fetched wager info + confirm join button
-    if let LobbyStatus::Fetched { wager_sol, game_id } = lobby.status {
+    if let LobbyStatus::Fetched {
+        stake_units,
+        game_id,
+    } = lobby.status
+    {
         ui.separator();
         Layout::small_space(ui);
-        let wager_line = match usd_per_sol.filter(|r| *r > 0.0) {
-            Some(rate) => format!(
-                "Game #{} requires ${:.2} (≈{:.4} SOL) wager",
-                game_id,
-                wager_sol * rate,
-                wager_sol
-            ),
-            None => format!("Game #{} requires {:.4} SOL wager", game_id, wager_sol),
+        let stake_line = if stake_units == 0 {
+            format!("Game #{game_id} is free")
+        } else {
+            format!(
+                "Game #{game_id}: {} per player",
+                usdc_on(stake_units, crate::core::IS_DEVNET)
+            )
         };
-        ui.label(egui::RichText::new(wager_line).color(egui::Color32::GOLD));
-        let balance_line = match usd_per_sol.filter(|r| *r > 0.0) {
-            Some(rate) => format!(
-                "Your balance: ${:.2} (≈{:.4} SOL)",
-                lobby.cached_balance * rate,
-                lobby.cached_balance
-            ),
-            None => format!("Your balance: {:.4} SOL", lobby.cached_balance),
-        };
+        ui.label(egui::RichText::new(stake_line).color(egui::Color32::GOLD));
+        let balance_line = format!("Your balance: {}", usdc(lobby.cached_usdc_units));
         ui.label(egui::RichText::new(balance_line).size(12.0));
 
-        let sufficient = lobby.cached_balance >= wager_sol + 0.002;
-        let has_global_session = lobby.cached_global_session_keypair_bytes.is_some();
-        let global_session_pending = global_session_setup_in_progress
-            && !has_global_session
-            && global_session_unavailable_reason.is_none();
+        let sufficient = render_usdc_shortfall(ui, lobby, stake_units);
         let can_join = !matches!(lobby.status, LobbyStatus::Pending)
             && lobby.cached_keypair_bytes.is_some()
-            && sufficient
-            && !global_session_pending;
+            && sufficient;
 
-        if !sufficient {
-            ui.colored_label(egui::Color32::RED, "Insufficient balance to join");
-        }
-        if global_session_pending {
-            ui.colored_label(
-                egui::Color32::from_rgb(200, 180, 120),
-                "⏳ Setting up one-time session signing…",
-            );
-        } else if !has_global_session {
-            ui.colored_label(
-                egui::Color32::from_rgb(160, 160, 160),
-                "Per-game signing this session — you'll approve the join transaction directly.",
-            );
-        }
-
-        render_session_health_hint(
-            ui,
-            lobby.cached_keypair_bytes.is_some(),
-            has_global_session,
-            global_session_setup_in_progress,
-            global_session_unavailable_reason,
-            imported_session,
+        ui.colored_label(
+            egui::Color32::from_rgb(160, 160, 160),
+            "You'll approve joining in your wallet. XFChess pays the network cost.",
         );
+        render_session_health_hint(ui, lobby.cached_keypair_bytes.is_some(), imported_session);
 
         let join_clicked = ui
             .add_enabled(can_join, egui::Button::new("Confirm Join"))
@@ -513,8 +438,6 @@ pub(super) fn render_join_tab(
         if join_clicked && !can_join {
             let reason = if lobby.cached_keypair_bytes.is_none() {
                 "wallet not connected"
-            } else if global_session_pending {
-                "global session pending"
             } else if !sufficient {
                 "insufficient balance"
             } else {
@@ -523,11 +446,7 @@ pub(super) fn render_join_tab(
             crate::multiplayer::network::vps::emit_client_event(
                 crate::multiplayer::network::vps::ClientEvent::new("solana_join_game_blocked")
                     .game_id(game_id)
-                    .session_kind(if has_global_session {
-                        "global"
-                    } else {
-                        "per_game"
-                    })
+                    .session_kind("per_game")
                     .reason(reason),
             );
         }
@@ -571,22 +490,14 @@ pub(super) fn render_join_tab(
                     }
                 }
                 let (tx, rx) = tokio::sync::oneshot::channel();
-                lobby.last_attempt_used_global_session =
-                    lobby.cached_global_session_keypair_bytes.is_some();
-                spawn_join_game(
-                    lobby.cached_rpc_url.clone(),
-                    wallet_pubkey,
-                    game_id,
-                    lobby.cached_global_session_keypair_bytes.clone(),
-                    tx,
-                );
+                spawn_join_game(lobby.cached_rpc_url.clone(), wallet_pubkey, game_id, tx);
                 // Copy fetched wager into create flow so poll_lobby_tasks can persist it
-                lobby.wager_sol = wager_sol as f32;
+                lobby.stake_units = stake_units;
                 lobby.tx_rx = Some(rx);
                 lobby.status = LobbyStatus::Pending;
                 info!(
-                    "[SOLANA_LOBBY] Joining game {} (wager {:.4} SOL)",
-                    game_id, wager_sol
+                    "[SOLANA_LOBBY] Joining game {game_id} ({} each)",
+                    usdc(stake_units)
                 );
             }
         }
@@ -598,7 +509,6 @@ pub(super) fn render_solana_browse_tab(
     ui: &mut egui::Ui,
     lobby: &mut crate::multiplayer::solana::lobby::SolanaLobbyState,
     mut vps_state: Option<&mut crate::multiplayer::network::p2p_vps::P2PVpsState>,
-    usd_per_sol: Option<f64>,
 ) {
     use crate::multiplayer::solana::lobby::{spawn_join_game, LobbyStatus};
 
@@ -632,7 +542,7 @@ pub(super) fn render_solana_browse_tab(
         return;
     }
 
-    // Include zero-stake and wagered on-chain games in Solana browse results.
+    // Include free and staked on-chain games in Solana browse results.
     let games = lobby.browse_games.clone();
     if games.is_empty() {
         ui.label(
@@ -649,15 +559,12 @@ pub(super) fn render_solana_browse_tab(
             let mins = game.base_time_seconds / 60;
             let inc  = game.increment_seconds;
             let time_str = if inc > 0 { format!("{}+{}", mins, inc) } else { format!("{} min", mins) };
-            let stake_str = if game.stake_amount > 0.0 {
-                match usd_per_sol.filter(|r| *r > 0.0) {
-                    Some(rate) => format!("${:.2}", game.stake_amount * rate),
-                    None => format!("{:.3} SOL", game.stake_amount),
-                }
+            let stake_str = if game.stake_units > 0 {
+                usdc(game.stake_units)
             } else {
                 "Free".to_string()
             };
-            let stake_color = if game.stake_amount > 0.0 {
+            let stake_color = if game.stake_units > 0 {
                 egui::Color32::GOLD
             } else {
                 egui::Color32::from_rgb(120, 200, 120)
@@ -687,7 +594,7 @@ pub(super) fn render_solana_browse_tab(
                             let full = !joinable || game.players_joined >= game.capacity;
                             let can_join = !matches!(lobby.status, LobbyStatus::Pending)
                                 && lobby.cached_keypair_bytes.is_some()
-                                && lobby.cached_balance >= game.stake_amount + 0.002
+                                && lobby.cached_spendable_units >= game.stake_units
                                 && joinable
                                 && game.players_joined < game.capacity;
                             if ui.add_enabled(can_join, egui::Button::new(
@@ -721,16 +628,13 @@ pub(super) fn render_solana_browse_tab(
                                             }
                                         }
                                         let (tx, rx) = tokio::sync::oneshot::channel();
-                                        lobby.last_attempt_used_global_session =
-                                            lobby.cached_global_session_keypair_bytes.is_some();
                                         spawn_join_game(
                                             lobby.cached_rpc_url.clone(),
                                             pk,
                                             game_id,
-                                            lobby.cached_global_session_keypair_bytes.clone(),
                                             tx,
                                         );
-                                        lobby.wager_sol = game.stake_amount as f32;
+                                        lobby.stake_units = game.stake_units;
                                         lobby.tx_rx = Some(rx);
                                         lobby.status = LobbyStatus::Pending;
                                         lobby.game_id_input = game_id.to_string();

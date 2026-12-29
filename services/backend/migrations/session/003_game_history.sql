@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS games (
     player_black         TEXT,
     white_username       TEXT,
     black_username       TEXT,
-    stake_amount         REAL    NOT NULL DEFAULT 0.0,
+    stake_amount         REAL    NOT NULL DEFAULT 0.0,  -- SOL per player; only games with currency 'SOL'
     fee_lamports         INTEGER NOT NULL DEFAULT 0,
     start_time           INTEGER NOT NULL DEFAULT (strftime('%s','now')),
     end_time             INTEGER,
@@ -18,10 +18,16 @@ CREATE TABLE IF NOT EXISTS games (
     archived_at          INTEGER,
     created_at           INTEGER NOT NULL DEFAULT (strftime('%s','now')),
     broadcast_delay_secs INTEGER NOT NULL DEFAULT 0,  -- spectators see moves this late; 0 = live
-    pgn_text             TEXT
+    pgn_text             TEXT,
+    currency             TEXT    NOT NULL DEFAULT 'SOL', -- 'USDC' for every game since stakes are in USDC
+    stake_units          INTEGER NOT NULL DEFAULT 0,  -- per player, millionths of a USDC
+    fee_units            INTEGER NOT NULL DEFAULT 0
 );
 ALTER TABLE games ADD COLUMN broadcast_delay_secs INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE games ADD COLUMN pgn_text TEXT;
+ALTER TABLE games ADD COLUMN currency TEXT NOT NULL DEFAULT 'SOL';
+ALTER TABLE games ADD COLUMN stake_units INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE games ADD COLUMN fee_units INTEGER NOT NULL DEFAULT 0;
 
 CREATE INDEX IF NOT EXISTS idx_games_status       ON games (status, created_at);
 CREATE INDEX IF NOT EXISTS idx_games_start_time   ON games (start_time DESC);

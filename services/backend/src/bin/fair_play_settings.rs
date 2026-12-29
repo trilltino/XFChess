@@ -11,6 +11,7 @@ use backend::signing::wager_hold::WagerWait;
 use solana_sdk::pubkey::Pubkey;
 use solana_sdk::signature::Signer;
 use std::str::FromStr;
+use xfchess_platform_api::money;
 
 const DEFAULT_PROGRAM_ID: &str = "6idpQeH5YzXUT4sg8mG8dzxdK7ytmxfEyWkzUcNJJv4N";
 const DEFAULT_RPC_URL: &str = "https://api.devnet.solana.com";
@@ -18,7 +19,7 @@ const DEFAULT_RPC_URL: &str = "https://api.devnet.solana.com";
 fn usage() -> ! {
     eprintln!(
         "usage: fair_play_settings                                   show the settings\n       \
-         fair_play_settings <review-pubkey> <wait-secs> <min-lamports>   set them\n\n\
+         fair_play_settings <review-pubkey> <wait-secs> <min-stake-usdc>   set them, e.g. … 86400 20.00\n\n\
          PROGRAM_ID and SOLANA_RPC_URL choose the program and cluster (devnet by default)."
     );
     std::process::exit(2);
@@ -28,10 +29,10 @@ fn show(rpc: &solana_client::rpc_client::RpcClient, program_id: &Pubkey) -> anyh
     let account = rpc.get_account(&config_pda(program_id))?;
     match WagerWait::parse(&account.data) {
         Some(wait) => println!(
-            "review key: {}\nwager wait: {} s\nno wait below: {} lamports per player",
+            "review key: {}\nwager wait: {} s\nno wait below: {} per player",
             wait.review.map_or("not set".to_string(), |k| k.to_string()),
             wait.wait_secs,
-            wait.min_lamports
+            money::usdc(wait.min_units)
         ),
         None => println!("the settings account is too short for the fair play settings"),
     }
@@ -50,7 +51,8 @@ fn main() -> anyhow::Result<()> {
         3 => {
             let review = Pubkey::from_str(&args[0])?;
             let wait_secs: i64 = args[1].parse()?;
-            let min_lamports: u64 = args[2].parse()?;
+            let min_units =
+                money::parse(&args[2]).map_err(|e| anyhow::anyhow!("{}: {e}", args[2]))?;
             let key = std::env::var("CONFIG_AUTHORITY_KEY").unwrap_or_else(|_| {
                 eprintln!("[fair_play_settings] CONFIG_AUTHORITY_KEY is not set");
                 std::process::exit(1);
@@ -62,7 +64,7 @@ fn main() -> anyhow::Result<()> {
                 &authority.pubkey(),
                 &review,
                 wait_secs,
-                min_lamports,
+                min_units,
             );
             let sig = sign_and_submit(&rpc, &authority, &[ix])?;
             println!("updated, sig {sig}");

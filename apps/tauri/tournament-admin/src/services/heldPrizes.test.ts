@@ -3,7 +3,7 @@ import type { HeldPrizeEvent } from "./api";
 import { canApprove, describeCheck, describeReason, describeWager, flaggedWallets, gamesToLookAt } from "./heldPrizes";
 
 const event = (over: Partial<HeldPrizeEvent> = {}): HeldPrizeEvent => ({
-  tournament_id: 1, name: "t", prize_pool: 1_000_000, usdc_prize_units: 0, large: false,
+  tournament_id: 1, name: "t", usdc_prize_units: 16_000_000, large: false,
   completed_at: 1_000, held_since: 1_000, report_window_ends_at: null, approved: false, kept: false,
   release: false, reasons: [], games: [], ...over,
 });
@@ -49,9 +49,9 @@ describe("fair play decisions", () => {
   });
 
   it("describes a held wager without naming anyone as a cheat", () => {
-    const wager = { game_id: "7", white: "w", black: "b", winner: "b", wager_lamports: 500_000_000,
+    const wager = { game_id: "7", white: "w", black: "b", winner: "b", stake_units: 5_000_000,
       reason: "flagged", held_at: 1, hold_sig: null };
-    expect(describeWager(wager)).toBe("0.5 SOL each, won by black, flagged");
-    expect(describeWager({ ...wager, winner: null, reason: "review" })).toBe("0.5 SOL each, drawn, sent to review");
+    expect(describeWager(wager)).toBe("5.00 USDC each, won by black, flagged");
+    expect(describeWager({ ...wager, winner: null, reason: "review" })).toBe("5.00 USDC each, drawn, sent to review");
   });
 });

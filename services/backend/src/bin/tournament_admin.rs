@@ -7,6 +7,7 @@ use std::io::{self, Write};
 
 use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
+use xfchess_platform_api::money;
 
 static SERVICE_URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
@@ -189,6 +190,20 @@ fn read_max_players() -> anyhow::Result<u16> {
     }
 }
 
+/// A USDC amount in units; blank is 0.
+fn read_usdc(label: &str) -> anyhow::Result<u64> {
+    loop {
+        let typed = prompt(label)?;
+        if typed.is_empty() {
+            return Ok(0);
+        }
+        match money::parse(&typed) {
+            Ok(units) => return Ok(units),
+            Err(_) => println!("  Type an amount such as 5.00."),
+        }
+    }
+}
+
 fn read_prize_shares(max_players: u16, is_free: bool) -> anyhow::Result<[u16; 4]> {
     if is_free {
         println!("  [FREE] No monetary prizes.");
@@ -227,7 +242,7 @@ fn read_prize_shares(max_players: u16, is_free: bool) -> anyhow::Result<[u16; 4]
 struct TournamentSummary {
     tournament_id: u64,
     name: String,
-    entry_fee_lamports: u64,
+    entry_fee_units: Option<u64>,
     max_players: u16,
     registered: usize,
     status: String,
@@ -239,11 +254,13 @@ struct TournamentDetail {
     name: String,
     status: String,
     max_players: u16,
-    entry_fee_lamports: u64,
+    entry_fee: u64,
+    currency: Option<String>,
     players: Vec<String>,
     player_elos: Option<Vec<u32>>,
-    prize_pool: Option<u64>,
-    prize_shares: [u16; 4],
+    #[serde(default)]
+    usdc_prize_units: u64,
+    prize_shares: Vec<u16>,
     winner: Option<String>,
     second_place: Option<String>,
     third_place: Option<String>,
@@ -258,12 +275,16 @@ struct TournamentDetail {
 struct CreateTournamentReq {
     tournament_id: u64,
     name: String,
-    entry_fee_lamports: u64,
+    entry_fee: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    usdc_sponsor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    usdc_prize: Option<String>,
     max_players: u16,
     format: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     swiss_rounds: Option<u8>,
-    prize_shares: Option<[u16; 4]>,
+    prize_shares: Option<[u16; 10]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     elo_min: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -298,8 +319,13 @@ fn shorten(text: &str, length: usize) -> String {
     abbreviate(text, length)
 }
 
-fn lamports_to_sol(l: u64) -> f64 {
-    l as f64 / 1_000_000_000.0
+/// What an event costs to enter. `None`: an old event, from before fees were in USDC.
+fn fee_text(currency: Option<&str>, entry_fee: u64) -> String {
+    match (currency, entry_fee) {
+        (_, 0) => "FREE".to_string(),
+        (Some("USDC"), units) => money::usdc(units),
+        _ => "old event".to_string(),
+    }
 }
 
 fn fmt_timestamp(ts: i64) -> String {
@@ -319,11 +345,10 @@ fn list_tournaments() -> anyhow::Result<()> {
                 println!("│ ID         │ Name                    │ Status   │ Players     │ Entry Fee     │");
                 println!("├────────────┼─────────────────────────┼──────────┼─────────────┼───────────────┤");
                 for t in &ts {
-                    let fee = if t.entry_fee_lamports == 0 {
-                        "FREE".to_string()
-                    } else {
-                        format!("{:.4} SOL", lamports_to_sol(t.entry_fee_lamports))
-                    };
+                    let fee = fee_text(
+                        t.entry_fee_units.map(|_| "USDC"),
+                        t.entry_fee_units.unwrap_or(1),
+                    );
                     println!(
                         "│ {:<10} │ {:<23} │ {:<8} │ {:>3}/{:<3}     │ {:<13} │",
                         t.tournament_id,
@@ -382,16 +407,17 @@ fn create_tournament() -> anyhow::Result<()> {
         s.parse().ok()
     };
 
-    println!("\n  Entry fee examples:");
-    println!("    0          = FREE (no prizes)");
-    println!("    10000000   = 0.01 SOL");
-    println!("    100000000  = 0.1 SOL");
-    println!("    500000000  = 0.5 SOL");
-    let entry_fee_lamports = read_u64("Entry fee (lamports)")?;
-    let is_free = entry_fee_lamports == 0;
+    println!("\n  A paid event needs a prize, funded by a sponsor before anyone can enter.");
+    let entry_fee = read_usdc("Entry fee in USDC, e.g. 5.00 (blank for free)")?;
+    let prize = read_usdc("Prize in USDC, e.g. 100 (blank for none)")?;
+    let usdc_sponsor = if prize > 0 {
+        Some(prompt("Wallet that will fund the prize")?)
+    } else {
+        None
+    };
 
     println!();
-    let prize_shares = read_prize_shares(max_players, is_free)?;
+    let prize_shares = read_prize_shares(max_players, prize == 0)?;
 
     println!("\n  ELO gating (optional — leave blank to allow all ratings)");
     let elo_min = read_u32_opt("Minimum ELO")?;
@@ -421,14 +447,7 @@ fn create_tournament() -> anyhow::Result<()> {
             .map(|n| n.to_string())
             .unwrap_or_else(|| max_players.to_string())
     );
-    println!(
-        "  │ Entry fee: {:<44}│",
-        if is_free {
-            "FREE".to_string()
-        } else {
-            format!("{:.4} SOL", lamports_to_sol(entry_fee_lamports))
-        }
-    );
+    println!("  │ Entry fee: {:<44}│", fee_text(Some("USDC"), entry_fee));
     println!(
         "  │ Prizes:    {:.0}% / {:.0}% / {:.0}% / {:.0}%{:<31}│",
         prize_shares[0] as f32 / 100.0,
@@ -466,11 +485,15 @@ fn create_tournament() -> anyhow::Result<()> {
     let req = CreateTournamentReq {
         tournament_id,
         name: name.clone(),
-        entry_fee_lamports,
+        entry_fee: money::amount(entry_fee),
+        usdc_sponsor,
+        usdc_prize: (prize > 0).then(|| money::amount(prize)),
         max_players,
         format: format_str,
         swiss_rounds,
-        prize_shares: Some(prize_shares),
+        prize_shares: Some(std::array::from_fn(|place| {
+            prize_shares.get(place).copied().unwrap_or(0)
+        })),
         elo_min,
         elo_max,
         min_players,
@@ -512,10 +535,7 @@ fn view_tournament() -> anyhow::Result<()> {
 }
 
 fn print_tournament_detail(t: &TournamentDetail) {
-    let is_free = t.entry_fee_lamports == 0;
-    let prize_pool = t
-        .prize_pool
-        .unwrap_or(t.entry_fee_lamports * t.players.len() as u64);
+    let share = |place: usize| f32::from(t.prize_shares.get(place).copied().unwrap_or(0)) / 100.0;
 
     println!(
         "\n  ┌── Tournament #{} ─────────────────────────────────────┐",
@@ -530,23 +550,16 @@ fn print_tournament_detail(t: &TournamentDetail) {
     );
     println!(
         "  │ Entry fee: {:<44}│",
-        if is_free {
-            "FREE".to_string()
-        } else {
-            format!("{:.4} SOL", lamports_to_sol(t.entry_fee_lamports))
-        }
+        fee_text(t.currency.as_deref(), t.entry_fee)
     );
-    if !is_free {
-        println!(
-            "  │ Prize pool:{:<44}│",
-            format!("{:.4} SOL", lamports_to_sol(prize_pool))
-        );
+    if t.usdc_prize_units > 0 {
+        println!("  │ Prize pool:{:<44}│", money::usdc(t.usdc_prize_units));
         println!(
             "  │ Prize dist:{:.0}% / {:.0}% / {:.0}% / {:.0}%{:<31}│",
-            t.prize_shares[0] as f32 / 100.0,
-            t.prize_shares[1] as f32 / 100.0,
-            t.prize_shares[2] as f32 / 100.0,
-            t.prize_shares[3] as f32 / 100.0,
+            share(0),
+            share(1),
+            share(2),
+            share(3),
             ""
         );
     }
@@ -834,36 +847,30 @@ fn calculate_prizes() -> anyhow::Result<()> {
     match client()?.get(&url).send() {
         Ok(r) if r.status().is_success() => match r.json::<TournamentDetail>() {
             Ok(t) => {
-                let is_free = t.entry_fee_lamports == 0;
-                let pool = t
-                    .prize_pool
-                    .unwrap_or(t.entry_fee_lamports * t.players.len() as u64);
+                let pool = t.usdc_prize_units;
+                let share = |place: usize| t.prize_shares.get(place).copied().unwrap_or(0);
                 println!("\n  ┌── Prize Breakdown ─────────────────────────────────┐");
-                if is_free {
-                    println!("  │ FREE tournament — no monetary prizes.              │");
+                if pool == 0 {
+                    println!("  │ No prize for this tournament.                      │");
                 } else {
-                    println!(
-                        "  │ Total pool: {:>10.4} SOL                          │",
-                        lamports_to_sol(pool)
-                    );
+                    println!("  │ Total pool: {:<39}│", money::usdc(pool));
                     let places = [
-                        ("1st", t.prize_shares[0], t.winner.as_deref()),
-                        ("2nd", t.prize_shares[1], t.second_place.as_deref()),
-                        ("3rd", t.prize_shares[2], t.third_place.as_deref()),
-                        ("4th", t.prize_shares[3], t.fourth_place.as_deref()),
+                        ("1st", share(0), t.winner.as_deref()),
+                        ("2nd", share(1), t.second_place.as_deref()),
+                        ("3rd", share(2), t.third_place.as_deref()),
+                        ("4th", share(3), t.fourth_place.as_deref()),
                     ];
                     println!("  ├─────────────────────────────────────────────────────┤");
                     for (place, bps, wallet) in places {
                         if bps == 0 {
                             continue;
                         }
-                        let amount_sol =
-                            lamports_to_sol((pool as u128 * bps as u128 / 10000) as u64);
+                        let amount = (pool as u128 * bps as u128 / 10000) as u64;
                         let recipient = wallet.unwrap_or("TBD");
                         println!(
-                            "  │ {:<4} {:>8.4} SOL  {:<36}│",
+                            "  │ {:<4} {:>13}  {:<36}│",
                             place,
-                            amount_sol,
+                            money::usdc(amount),
                             shorten(recipient, 36)
                         );
                     }

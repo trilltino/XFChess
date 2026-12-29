@@ -1,4 +1,3 @@
-use crate::account_ix::session_guards;
 use crate::common::escrow::debit_program_pda;
 use crate::constants::*;
 use crate::errors::*;
@@ -83,7 +82,7 @@ pub struct SessionCreateGameCore<'info> {
         seeds = [WAGER_ESCROW_SEED, &game_id.to_le_bytes()],
         bump
     )]
-    /// CHECK: canonical escrow PDA receives the wager from the authenticated program-owned vault.
+    /// CHECK: canonical escrow PDA, unused: event games carry no stake. Kept for the interface.
     pub escrow_pda: UncheckedAccount<'info>,
 
     pub system_program: Program<'info, System>,
@@ -117,20 +116,8 @@ pub fn handler(
         session.is_valid(Clock::get()?.unix_timestamp),
         GameErrorCode::SessionExpired
     );
-    require!(
-        session_guards::checked_session_total(session.total_spent, wager_amount)?
-            <= session.spending_limit,
-        GameErrorCode::SpendingLimitExceeded
-    );
-
-    require!(
-        wager_amount <= session.max_wager,
-        GameErrorCode::WagerLimitExceeded
-    );
     let now = Clock::get()?.unix_timestamp;
-    // The fee in the arguments is ignored: a client could send 0.
-    let platform_fee =
-        crate::pricing::check_stake_and_fee(wager_amount, ctx.remaining_accounts, now)?;
+    require!(wager_amount == 0, GameErrorCode::NoStakesInEventGames);
 
     require!(
         tournament.status == TournamentStatus::Active,
@@ -164,23 +151,6 @@ pub fn handler(
         &ctx.accounts.game.to_account_info(),
         lamports,
     )?;
-
-    if wager_amount > 0 {
-        require!(
-            session_guards::checked_session_total(session.total_spent, wager_amount)?
-                <= session.spending_limit,
-            GameErrorCode::InsufficientFunds
-        );
-    }
-    debit_program_pda(
-        &ctx.accounts.session_delegation.to_account_info(),
-        &ctx.accounts.escrow_pda.to_account_info(),
-        wager_amount,
-    )?;
-
-    let session_account = &mut ctx.accounts.session_delegation;
-    session_account.total_spent =
-        session_guards::checked_session_total(session_account.total_spent, wager_amount)?;
 
     let mut game = Game {
         game_id: 0,
@@ -218,7 +188,7 @@ pub fn handler(
             fee_payer: fee_payer.key(),
             wager_amount,
             match_type,
-            platform_fee,
+            platform_fee: 0,
             base_time_seconds,
             increment_seconds,
             tournament_id: Some(tournament_id),

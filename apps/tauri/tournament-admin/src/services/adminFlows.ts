@@ -1,3 +1,4 @@
+import { UNITS_PER_USDC } from "./usdc";
 import type { CreateTournamentRequest, TournamentDetail } from "./api";
 
 export type ResultChoice = "white" | "black" | "draw";
@@ -48,7 +49,7 @@ export function duplicateConfig(source: TournamentDetail): CreateTournamentReque
   return {
     name: `${source.name} (copy)`,
     format: source.format, max_players: source.max_players as CreateTournamentRequest["max_players"],
-    entry_fee_lamports: source.entry_fee_lamports, platform_fee_lamports: source.platform_fee_lamports ?? 0,
+    entry_fee: source.entry_fee_units > 0 ? (source.entry_fee_units / UNITS_PER_USDC).toFixed(2) : undefined,
     prize_shares: source.prize_shares ? [...source.prize_shares] : undefined,
     swiss_rounds: source.total_rounds, elo_min: source.elo_min, elo_max: source.elo_max,
     kyc_required: source.kyc_required,

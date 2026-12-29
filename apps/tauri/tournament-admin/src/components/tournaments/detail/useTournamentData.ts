@@ -28,7 +28,7 @@ export interface Reconciliation {
   on_chain_player_count: number;
   local_player_count: number;
   reconciliation_status: string;
-  on_chain_prize_pool_lamports?: number;
+  prize_units?: number;
 }
 
 import { startPolling } from "../../../services/poll";
@@ -40,7 +40,7 @@ export function useTournamentData(tournamentId: number) {
   const [tournament, setTournament] = useState<TournamentDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [bracket, setBracket] = useState<BracketData | null>(null);
-  const [escrowSol, setEscrowSol] = useState<number | null>(null);
+  const [entryFeesUnits, setEntryFeesUnits] = useState<number | null>(null);
   const [reconciliation, setReconciliation] = useState<Reconciliation | null>(null);
   const [auditEntries, setAuditEntries] = useState<any[]>([]);
   const [operations, setOperations] = useState<TournamentOperation[]>([]);
@@ -69,7 +69,7 @@ export function useTournamentData(tournamentId: number) {
       report("tournament", detail.ok); report("matches", matches.ok);
       if (detail.ok && detail.data) setTournament(detail.data);
       if (matches.ok && matches.data) setBracket(matches.data);
-      if (escrow.ok) setEscrowSol(escrow.data?.balance_sol ?? null);
+      if (escrow.ok) setEntryFeesUnits(escrow.data?.entry_fees_units ?? null);
       if (recon.ok) setReconciliation(recon.data);
       report("audit", audit.ok); if (audit.ok) setAuditEntries(audit.data?.entries ?? []);
       report("operations", ops.ok); if (ops.ok) setOperations(ops.data?.operations ?? []);
@@ -82,13 +82,13 @@ export function useTournamentData(tournamentId: number) {
 
   useEffect(() => {
     setLoading(true); setTournament(null); setBracket(null);
-    setEscrowSol(null); setReconciliation(null); setAuditEntries([]); setOperations([]); setTransactions([]); setLoadErrors({});
+    setEntryFeesUnits(null); setReconciliation(null); setAuditEntries([]); setOperations([]); setTransactions([]); setLoadErrors({});
     const stop = startPolling(reload, POLL_MS);
     return () => { stop(); selection.current.generation++; };
   }, [reload]);
 
   return {
-    tournament, loading, bracket, escrowSol, reconciliation,
+    tournament, loading, bracket, entryFeesUnits, reconciliation,
     auditEntries, operations, transactions, loadErrors, reload,
   };
 }

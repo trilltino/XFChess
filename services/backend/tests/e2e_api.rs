@@ -467,7 +467,8 @@ async fn completed_game_surfaces_in_history() -> anyhow::Result<()> {
         winner: Some(white),
         final_fen: None,
         finalize_sig: "test-sig",
-        stake_amount: 0.0,
+        stake: backend::signing::stake::Stake::NONE,
+        platform_fee: 0,
     })
     .await
     .context("test setup failed")?;
@@ -1105,7 +1106,7 @@ async fn dual_accept_auth_guards_signing_endpoints() -> anyhow::Result<()> {
             "POST",
             "/session/create",
             Some(&token),
-            Some(&json!({ "game_id": 7, "wallet_pubkey": other })),
+            Some(&json!({ "game_id": 7, "wallet_pubkey": other, "setup": { "action": "join" } })),
         )
         .await?;
     assert_eq!(
@@ -1120,7 +1121,7 @@ async fn dual_accept_auth_guards_signing_endpoints() -> anyhow::Result<()> {
             "POST",
             "/session/create",
             Some(&token),
-            Some(&json!({ "game_id": 8, "wallet_pubkey": wallet })),
+            Some(&json!({ "game_id": 8, "wallet_pubkey": wallet, "setup": { "action": "join" } })),
         )
         .await?;
     assert_ne!(
@@ -1431,7 +1432,7 @@ fn relay_sign(kp: &Keypair, game_id: &str, message: &str) -> Vec<u8> {
 fn announce_body(game_id: &str, host: &str) -> Value {
     json!({
         "game_id": game_id, "host_node_id": host, "display_name": "host",
-        "stake_amount": 0.0, "game_type": "P2P", "base_time_seconds": 300,
+        "stake_units": 0, "game_type": "P2P", "base_time_seconds": 300,
         "increment_seconds": 0, "username": null, "elo": null,
         "region": null, "password": null
     })
@@ -2001,6 +2002,7 @@ async fn settlement_bookkeeping_uses_the_chain_result() -> anyhow::Result<()> {
         created_at: 0,
         updated_at: 0,
         wager_amount: 0,
+        staked_in_usdc: false,
         country_fee: 0,
         base_time_seconds: 300,
         increment_seconds: 0,
@@ -2067,7 +2069,7 @@ async fn valid_bearer_is_rejected_when_revocation_storage_is_unavailable() -> an
         .header("Authorization", format!("Bearer {token}"))
         .header("content-type", "application/json")
         .body(Body::from(serde_json::to_vec(
-            &json!({"game_id":55,"wallet_pubkey":"wallet"}),
+            &json!({"game_id":55,"wallet_pubkey":"wallet","setup":{"action":"join"}}),
         )?))?;
     let (status, _) = app.send(request).await?;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);

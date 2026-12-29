@@ -20,6 +20,7 @@ The RPC load test requires PowerShell 7 (`pwsh`) for parallel requests.
 | Windows package using a remote backend | `just package dev` (add `-BackendUrl https://your-host`) |
 | Push a release tag / release then deploy VPS | `just release` / `just release -Deploy` |
 | Stop local services / close wallet popups only | `just kill` / `just kill-wallets` |
+| Clear `target/` if it is over 30 GB / do that daily on this PC | `just cap-target` (add `-DryRun` to preview) / `just cap-target-daily` |
 | Eight tournament participants | `just dev8` |
 | Signing diagnostics / RPC load test | `just wallet-logs` / `just test-triton` |
 | Optional local monitoring | `just monitoring` |

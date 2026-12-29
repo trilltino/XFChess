@@ -1934,6 +1934,7 @@ dependencies = [
  "xfchess-client-solana",
  "xfchess-detector",
  "xfchess-game",
+ "xfchess-platform-api",
  "xfchess-rules",
  "zstd",
 ]
@@ -24242,6 +24243,7 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "windows 0.61.3",
+ "xfchess-platform-api",
 ]
 
 [[package]]

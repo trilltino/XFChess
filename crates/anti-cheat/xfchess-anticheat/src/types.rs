@@ -15,8 +15,15 @@ pub struct GameRecord {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum GameContext {
-    Pvp { wager_sol: f64 },
-    Tournament { tournament_id: u64, round: u32 },
+    Pvp {
+        /// USDC units (millionths). Zero in reports from before USDC.
+        #[serde(default)]
+        stake_units: u64,
+    },
+    Tournament {
+        tournament_id: u64,
+        round: u32,
+    },
 }
 
 impl GameContext {
@@ -25,11 +32,10 @@ impl GameContext {
     pub fn priority(&self) -> i64 {
         match self {
             Self::Tournament { .. } => i64::MAX,
-            Self::Pvp { wager_sol } if wager_sol.is_finite() && *wager_sol > 0.0 => {
-                // Lamports, capped below the tournament rank.
-                (wager_sol * 1e9).min(9.0e18) as i64
-            }
-            Self::Pvp { .. } => 0,
+            // Capped below the tournament rank.
+            Self::Pvp { stake_units } => i64::try_from(*stake_units)
+                .unwrap_or(i64::MAX)
+                .min(i64::MAX - 1),
         }
     }
 }

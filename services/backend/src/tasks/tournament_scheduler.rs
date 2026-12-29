@@ -442,6 +442,7 @@ impl TournamentScheduler {
             }
             let bracket = started.elimination().cloned();
             let max_players = record.max_players;
+            let usdc_entry_fee = record.has_usdc_entry_fee();
             let program_id_str = cfg.program_id.clone();
             let rpc_url = cfg.rpc_url.clone();
             let authority = cfg.vps_authority.clone();
@@ -469,7 +470,17 @@ impl TournamentScheduler {
                             max_players,
                             &authority.pubkey(),
                             &authority.pubkey(),
+                            usdc_entry_fee,
                         );
+                        if usdc_entry_fee {
+                            // The start pays the entry fees to the host.
+                            crate::signing::solana::usdc_accounts::ensure_usdc_accounts(
+                                &rpc,
+                                &authority,
+                                &[authority.pubkey()],
+                            )
+                            .map_err(|e| format!("host USDC account: {e:#}"))?;
+                        }
                         sign_and_submit(&rpc, &authority, &[ix])
                             .map_err(|e| format!("start_tournament tx: {e}"))?;
                     }
@@ -939,7 +950,7 @@ mod tests {
         Ok({
             let mut t = TournamentRecord::new(1, "t", 0);
             t.completed_at = completed_at;
-            t.prize_pool = 1_000_000;
+            t.usdc_prize_units = 1_000_000;
             t.status = crate::signing::storage::tournament::TournamentStatus::Completed;
             let mut bracket =
                 EliminationState::draw(1, &["white".to_string(), "black".to_string()]);
@@ -1011,7 +1022,7 @@ mod tests {
             float_ups: vec![],
         }];
         let mut t = TournamentRecord::new(3, "t", 0);
-        t.prize_pool = 1_000_000;
+        t.usdc_prize_units = 1_000_000;
         t.state = FormatState::Swiss(sd);
         let board_game =
             crate::signing::storage::tournament::TournamentStore::swiss_game_id(3, 1, 1)

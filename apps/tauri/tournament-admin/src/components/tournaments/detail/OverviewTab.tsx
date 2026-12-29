@@ -1,21 +1,22 @@
 import { useEffect, useState } from "react";
 import { apiClient, type TournamentDetail } from "../../../services/api";
 import { cancellationState, type TournamentOperation } from "../../../services/adminFlows";
-import { fmtSol, fmtTs, ghostButtonStyle, InfoCard, inputStyle, Message, primaryButtonStyle, Row, statusColor } from "./ui";
+import { fmtUsdc } from "../../../services/usdc";
+import { fmtTs, ghostButtonStyle, InfoCard, inputStyle, Message, primaryButtonStyle, Row, statusColor } from "./ui";
 import type { Reconciliation } from "./useTournamentData";
 
 interface Template { name: string; data: unknown; created_at: number; updated_at: number }
 
-export default function OverviewTab({ tournament, escrowSol, reconciliation, auditEntries, operations, transactions, onAnalyze }: {
+export default function OverviewTab({ tournament, entryFeesUnits, reconciliation, auditEntries, operations, transactions, onAnalyze }: {
   tournament: TournamentDetail;
-  escrowSol: number | null;
+  entryFeesUnits: number | null;
   reconciliation: Reconciliation | null;
   auditEntries: any[];
   operations: TournamentOperation[];
   transactions: any[];
   onAnalyze: (signature: string) => void;
 }) {
-  const prizePool = reconciliation?.on_chain_prize_pool_lamports ?? tournament.prize_pool ?? 0;
+  const prizePool = reconciliation?.prize_units ?? tournament.usdc_prize_units ?? 0;
   return (
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: "1.5rem" }}>
       <InfoCard title="TOURNAMENT">
@@ -33,17 +34,16 @@ export default function OverviewTab({ tournament, escrowSol, reconciliation, aud
             value={`${reconciliation.on_chain_player_count} on-chain / ${reconciliation.local_player_count} local`}
             color={reconciliation.reconciliation_status === "in_sync" ? "#4ade80" : "#f87171"} />
         )}
-        <Row label="ENTRY FEE" value={tournament.entry_fee_lamports > 0 ? fmtSol(tournament.entry_fee_lamports) : "FREE"} />
+        <Row label="ENTRY FEE" value={tournament.entry_fee_units > 0 ? fmtUsdc(tournament.entry_fee_units) : "FREE"} />
         {tournament.elo_min ? <Row label="ELO RANGE" value={`${tournament.elo_min} – ${tournament.elo_max || "∞"}`} /> : null}
         <Row label="KYC" value={tournament.kyc_required ? "REQUIRED" : "OPTIONAL"} color={tournament.kyc_required ? "var(--accent)" : "var(--text-dim)"} />
       </InfoCard>
 
       <InfoCard title="PRIZES">
-        <Row label="GUARANTEED PRIZE" value={prizePool > 0 ? fmtSol(prizePool) : "NONE"} color={prizePool > 0 ? "#4ade80" : "var(--text-dim)"} />
-        {tournament.entry_fee_lamports > 0 && <Row label="PLATFORM CUT" value={fmtSol(tournament.platform_fee_lamports || 0)} color="var(--text-dim)" />}
-        <Row label="ESCROW BALANCE" value={escrowSol != null ? `${escrowSol.toFixed(4)} SOL` : "—"} />
+        <Row label="PRIZE" value={prizePool > 0 ? fmtUsdc(prizePool) : "NONE"} color={prizePool > 0 ? "#4ade80" : "var(--text-dim)"} />
+        {tournament.entry_fee_units > 0 && <Row label="ENTRY FEES HELD" value={entryFeesUnits != null ? fmtUsdc(entryFeesUnits) : "—"} />}
         {prizePool > 0 && tournament.prize_shares.map((share, i) => share ? (
-          <Row key={i} label={`#${i + 1} · ${share / 100}%`} value={fmtSol((prizePool * share) / 10000)} />
+          <Row key={i} label={`#${i + 1} · ${share / 100}%`} value={fmtUsdc((prizePool * share) / 10000)} />
         ) : null)}
       </InfoCard>
 

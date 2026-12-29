@@ -71,7 +71,6 @@ struct ClaimWatch {
 }
 
 struct Target {
-    wallet: Pubkey,
     game_id: u64,
     rpc_url: String,
 }
@@ -84,8 +83,8 @@ fn target(wallet: Option<&SolanaWallet>, sync: Option<&SolanaGameSync>) -> Optio
     if !(sync.requires_delegation || sync.wager_amount > 0) {
         return None;
     }
+    wallet?.pubkey?;
     Some(Target {
-        wallet: wallet?.pubkey?,
         game_id: sync.game_id?,
         rpc_url: sync.rpc_url.clone(),
     })
@@ -106,10 +105,10 @@ impl ChainActions {
             return;
         }
         let (tx, rx) = oneshot::channel();
-        let (wallet, game_id, rpc_url) = (target.wallet, target.game_id, target.rpc_url.clone());
+        let (game_id, rpc_url) = (target.game_id, target.rpc_url.clone());
         self.rpc_url = rpc_url.clone();
         crate::core::net_task::spawn_detached("game-action", move || {
-            let result = submit_game_action(action, &rpc_url, wallet, game_id)
+            let result = submit_game_action(action, &rpc_url, game_id)
                 .map(|signature| signature.to_string());
             let _ = tx.send(result);
         });

@@ -106,6 +106,7 @@ fn tournament(authority: Pubkey, fee_payer: Pubkey, bump: u8, current_round: u8)
         increment_seconds: 0,
         winner_takes_all: false,
         round_boards_reported: [0u8; 16],
+        entry_fee_in_usdc: false,
     }
 }
 
@@ -299,19 +300,13 @@ async fn tournament_session_v2_funds_game_record_and_wager_from_its_vault() -> a
     let mut initial = serialize_padded(&session, 8 + TournamentSessionDelegation::INIT_SPACE)?;
     let rent = anchor_lang::prelude::Rent::default();
     let reserve = rent.minimum_balance(initial.data.len());
-    let wager = 10_000_000;
-    // The game account carries the FIDE rules extension.
+    let wager = 0; // event games carry no stakes
+                   // The game account carries the FIDE rules extension.
     initial.lamports = reserve
         + wager
         + rent.minimum_balance(xfchess_game::fide::GAME_ACCOUNT_SPACE)
         + rent.minimum_balance(8 + RecoveryIdentity::INIT_SPACE);
     ctx.set_account(&vault, &AccountSharedData::from(initial));
-    for (key, account) in [
-        common::config_fixture(Pubkey::default(), 0, 0)?,
-        common::sol_price_fixture(),
-    ] {
-        ctx.set_account(&key, &AccountSharedData::from(account));
-    }
     let mut accounts =
         xfchess_game::__client_accounts_session_create_game_core::SessionCreateGameCore {
             tournament: tournament_pda(TOURNAMENT_ID).0,
@@ -335,7 +330,6 @@ async fn tournament_session_v2_funds_game_record_and_wager_from_its_vault() -> a
         recovery_identity_pda(GAME_ID),
         false,
     ));
-    accounts.extend(common::pricing_metas());
     send(
         &mut ctx,
         Instruction {

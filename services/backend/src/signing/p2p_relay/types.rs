@@ -8,7 +8,9 @@ pub struct P2PGameAnnouncement {
     pub game_id: String,
     pub host_node_id: String, // Internal - not exposed in listing
     pub display_name: String,
-    pub stake_amount: f64,
+    /// Per player, in USDC units.
+    #[serde(default)]
+    pub stake_units: u64,
     pub game_type: String, // "P2P" or "Solana"
     pub base_time_seconds: u32,
     pub increment_seconds: u16,
@@ -33,7 +35,9 @@ pub enum GameStatus {
 pub struct GameListing {
     pub game_id: String,
     pub display_name: String,
-    pub stake_amount: f64,
+    /// Per player, in USDC units.
+    #[serde(default)]
+    pub stake_units: u64,
     pub game_type: String,
     pub base_time_seconds: u32,
     pub increment_seconds: u16,
@@ -64,7 +68,9 @@ pub struct AnnounceGameRequest {
     pub game_id: String,
     pub host_node_id: String,
     pub display_name: String,
-    pub stake_amount: f64,
+    /// Per player, in USDC units.
+    #[serde(default)]
+    pub stake_units: u64,
     pub game_type: String,
     pub base_time_seconds: u32,
     pub increment_seconds: u16,

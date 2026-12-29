@@ -74,29 +74,42 @@ struct FinalizeGameReq<'a> {
     winner: Option<&'a str>, // "white" | "black" | null
     white_pubkey: &'a str,
     black_pubkey: &'a str,
-    wager_lamports: u64,
 }
 
-#[derive(Debug, Clone, Default)]
+/// A settled game. Amounts are USDC units.
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct FinalizeResult {
     pub sig: String,
-    pub winner_lamports: u64,
-    pub country_fee: u64,
-    pub operating_cost_lamports: u64,
-    pub elo_fee: u64,
+    #[serde(default)]
+    pub payout_units: u64,
+    #[serde(default)]
+    pub platform_fee_units: u64,
 }
 
+/// A transaction the server built and pays for, waiting for the player's signature.
 #[derive(Deserialize)]
-struct FinalizeResp {
-    pub sig: String,
-    #[serde(default)]
-    pub winner_lamports: u64,
-    #[serde(default)]
-    pub country_fee: u64,
-    #[serde(default)]
-    pub operating_cost_lamports: u64,
-    #[serde(default)]
-    pub elo_fee: u64,
+pub struct GameActionTx {
+    /// Base64.
+    pub transaction: String,
+    /// Where to send it when the game is on the rollup.
+    pub er_endpoint: Option<String>,
+}
+
+/// Asks the server to build a player's own action on their game (`{"action": ...}`).
+pub fn game_action(game_id: u64, action: &serde_json::Value) -> Result<GameActionTx, String> {
+    let response = client()?
+        .post(format!("{}/game/{game_id}/action", vps_base()))
+        .json(action)
+        .send()
+        .map_err(|e| format!("Could not reach the server: {e}"))?;
+    if !response.status().is_success() {
+        let status = response.status();
+        let body = response.text().unwrap_or_default();
+        return Err(super::session::refusal("game_action", status, &body));
+    }
+    response
+        .json::<GameActionTx>()
+        .map_err(|e| format!("Invalid answer from the server: {e}"))
 }
 
 #[derive(Serialize)]
@@ -217,7 +230,6 @@ pub fn vps_finalize_game(
     winner: Option<&str>,
     white_pubkey: &str,
     black_pubkey: &str,
-    wager_lamports: u64,
 ) -> Result<FinalizeResult, String> {
     let response = client()?
         .post(format!("{}/game/finalize", vps_base()))
@@ -226,7 +238,6 @@ pub fn vps_finalize_game(
             winner,
             white_pubkey,
             black_pubkey,
-            wager_lamports,
         })
         .send()
         .map_err(|e| format!("vps finalize_game: {e}"))?;
@@ -235,16 +246,9 @@ pub fn vps_finalize_game(
         let body = response.text().unwrap_or_default();
         return Err(format!("vps finalize_game: HTTP {status} — {body}"));
     }
-    let resp = response
-        .json::<FinalizeResp>()
-        .map_err(|e| format!("vps finalize_game parse: {e}"))?;
-    Ok(FinalizeResult {
-        sig: resp.sig,
-        winner_lamports: resp.winner_lamports,
-        country_fee: resp.country_fee,
-        operating_cost_lamports: resp.operating_cost_lamports,
-        elo_fee: resp.elo_fee,
-    })
+    response
+        .json::<FinalizeResult>()
+        .map_err(|e| format!("vps finalize_game parse: {e}"))
 }
 
 pub fn vps_submit_free_rated_result(

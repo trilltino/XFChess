@@ -20,6 +20,7 @@ tournament-admin = []
 all = ["dev", "wallet", "tournament-admin"]
 
 [dependencies]
+xfchess-platform-api = { path = "../../crates/xfchess-platform-api" }
 base64 = "0.22"
 # Allow Tauri 2.x version drift; revisit if an upgrade breaks the wallet bridge.
 tauri = { version = "2.11", features = ["devtools", "unstable", "image-png"] }

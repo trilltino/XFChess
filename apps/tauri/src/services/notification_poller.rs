@@ -94,7 +94,8 @@ struct TournamentInfo {
   name: String,
   registered: usize,
   max_players: u16,
-  entry_fee_lamports: u64,
+  /// USDC units. Absent on an event from before USDC.
+  entry_fee_units: Option<u64>,
   status: String,
 }
 
@@ -108,13 +109,10 @@ impl TournamentInfo {
   }
 
   fn fee_label(&self) -> String {
-    if self.entry_fee_lamports == 0 {
-      "free".to_string()
-    } else {
-      format!(
-        "{:.4} SOL",
-        self.entry_fee_lamports as f64 / 1_000_000_000.0
-      )
+    match self.entry_fee_units {
+      Some(0) => "free".to_string(),
+      Some(units) => xfchess_platform_api::money::usdc(units),
+      None => "closed".to_string(),
     }
   }
 }

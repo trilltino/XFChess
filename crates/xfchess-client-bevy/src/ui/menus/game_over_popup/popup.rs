@@ -1,4 +1,5 @@
 use super::*;
+use xfchess_platform_api::money::usdc;
 
 pub(super) fn paint_black_backdrop(ctx: &egui::Context) {
     // The whole screen, camera cutout included.
@@ -20,18 +21,7 @@ pub fn game_over_popup_system(
     player_identity: Res<crate::states::main_menu::PlayerIdentity>,
     mut report: Local<ReportStatus>,
     mut rematch: ResMut<crate::multiplayer::rematch::Rematch>,
-    #[cfg(feature = "solana")] sol_usd_rate: Option<
-        Res<crate::multiplayer::solana::wager_rate::SolUsdRate>,
-    >,
 ) {
-    #[cfg(feature = "solana")]
-    let usd_per_sol = sol_usd_rate
-        .as_ref()
-        .and_then(|r| r.snapshot())
-        .map(|s| s.usd_per_sol);
-    #[cfg(not(feature = "solana"))]
-    let usd_per_sol: Option<f64> = None;
-
     let alpha: u8 = 220;
 
     let Ok(ctx) = contexts.ctx_mut() else { return };
@@ -188,33 +178,23 @@ pub fn game_over_popup_system(
                         );
                         ui.add_space(6.0);
 
-                        // Fee rows
-                        let rows: &[(&str, i64, bool)] = &[
-                            ("Pot (2× wager)", (info.wager_amount * 2) as i64, true),
-                            ("Treasury fee", -(info.country_fee as i64), false),
-                            ("ELO fee", -(info.elo_fee as i64), false),
-                            ("Network fee", -(info.operating_cost as i64), false),
-                            ("Rent returned", info.rent_return as i64, true),
-                        ];
-                        for (label, lamports, is_positive) in rows {
+                        let mut rows =
+                            vec![("Pot (both stakes)", '+', info.pot_units(), text_green)];
+                        if let Some(fee) = info.platform_fee_units {
+                            rows.push(("XFChess fee", '-', fee, text_red));
+                        }
+                        for (label, sign, units, color) in rows {
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    egui::RichText::new(*label)
+                                    egui::RichText::new(label)
                                         .size(crate::ui::responsive::small(11.0))
                                         .color(text_secondary),
                                 );
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        let sign = if *lamports < 0 { "- " } else { "+ " };
-                                        let color =
-                                            if *is_positive { text_green } else { text_red };
-                                        let sol = GameOverPayoutInfo::format_sol_usd(
-                                            (*lamports).unsigned_abs(),
-                                            usd_per_sol,
-                                        );
                                         ui.label(
-                                            egui::RichText::new(format!("{}{}", sign, sol))
+                                            egui::RichText::new(format!("{sign} {}", usdc(units)))
                                                 .size(crate::ui::responsive::small(11.0))
                                                 .color(color),
                                         );
@@ -228,9 +208,9 @@ pub fn game_over_popup_system(
                         ui.add_space(4.0);
 
                         let prize_label = if info.is_draw {
-                            "Returned:"
+                            "Each player receives:"
                         } else {
-                            "You Won:"
+                            "Winner receives:"
                         };
                         ui.horizontal(|ui| {
                             ui.label(
@@ -242,70 +222,21 @@ pub fn game_over_popup_system(
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    // USDC prize path
-                                    if let (Some(_mint), Some(usdc)) =
-                                        (&info.usdc_mint, info.usdc_prize_usdc)
-                                    {
-                                        let usdc_fmt =
-                                            format!("{:.2} USDC", usdc as f64 / 1_000_000.0);
-                                        ui.label(
-                                            egui::RichText::new(usdc_fmt)
-                                                .size(16.0)
-                                                .strong()
-                                                .color(text_gold),
-                                        );
-                                    } else {
-                                        ui.label(
-                                            egui::RichText::new(
-                                                GameOverPayoutInfo::format_sol_usd(
-                                                    info.player_winnings(),
-                                                    usd_per_sol,
-                                                ),
-                                            )
+                                    ui.label(
+                                        egui::RichText::new(usdc(info.received_units()))
                                             .size(16.0)
                                             .strong()
                                             .color(text_gold),
-                                        );
-                                    }
+                                    );
                                 },
                             );
                         });
-                        if info.is_draw {
-                            if let (Some(_mint), Some(usdc)) =
-                                (&info.usdc_mint, info.usdc_prize_usdc)
-                            {
-                                let usdc_fmt = format!("{:.2} USDC", usdc as f64 / 1_000_000.0);
-                                ui.label(
-                                    egui::RichText::new(format!(
-                                        "Both players receive: {}",
-                                        usdc_fmt
-                                    ))
-                                    .size(crate::ui::responsive::small(11.0))
-                                    .italics()
-                                    .color(text_secondary),
-                                );
-                            } else {
-                                ui.label(
-                                    egui::RichText::new(format!(
-                                        "Both players receive: {}",
-                                        GameOverPayoutInfo::format_sol_usd(
-                                            info.player_winnings(),
-                                            usd_per_sol
-                                        )
-                                    ))
-                                    .size(crate::ui::responsive::small(11.0))
-                                    .italics()
-                                    .color(text_secondary),
-                                );
-                            }
-                        }
-
                         ui.add_space(4.0);
                         // Settlement status row
                         if info.payout_confirmed {
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    egui::RichText::new("Prize claimed  ✓")
+                                    egui::RichText::new("Paid out  ✓")
                                         .size(12.0)
                                         .color(text_green),
                                 );

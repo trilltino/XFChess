@@ -100,6 +100,7 @@ fn tournament(authority: Pubkey, host_treasury: Pubkey, status: TournamentStatus
         increment_seconds: 0,
         winner_takes_all: false,
         round_boards_reported: [0u8; 16],
+        entry_fee_in_usdc: false,
     }
 }
 
@@ -210,7 +211,7 @@ fn register_ix(player: Pubkey, host_treasury: Pubkey, _claimed_elo: u32) -> Inst
 }
 
 #[tokio::test]
-async fn only_the_tournament_authority_funds_the_guaranteed_prize() -> anyhow::Result<()> {
+async fn nobody_can_fund_a_prize_in_sol_anymore() -> anyhow::Result<()> {
     let authority = Keypair::new();
     let t = tournament(
         authority.pubkey(),
@@ -220,27 +221,16 @@ async fn only_the_tournament_authority_funds_the_guaranteed_prize() -> anyhow::R
     let mut accounts = base_accounts(&t, Vec::new())?;
     accounts.push((authority.pubkey(), system_account(5_000_000_000)));
     let mut ctx = start(accounts).await;
-
-    // A front-runner locking in a token prize would block the real one.
-    let outsider = ctx.payer.pubkey();
-    let err = send(&mut ctx, fund_sol_prize_ix(outsider, 1), &[])
-        .await
-        .err()
-        .context("an outsider must not fund the prize")?;
-    assert_eq!(
-        custom_code(&err),
-        Some(ec(GameErrorCode::NotTournamentAuthority))
-    );
-    assert_eq!(fetch_tournament(&mut ctx).await?.prize_pool, 0);
-
-    send(
+    let err = send(
         &mut ctx,
         fund_sol_prize_ix(authority.pubkey(), 1_000_000_000),
         &[&authority],
     )
     .await
-    .context("the authority funds the prize")?;
-    assert_eq!(fetch_tournament(&mut ctx).await?.prize_pool, 1_000_000_000);
+    .err()
+    .context("prizes are in USDC")?;
+    assert_eq!(custom_code(&err), Some(ec(GameErrorCode::SolMoneyRetired)));
+    assert_eq!(fetch_tournament(&mut ctx).await?.prize_pool, 0);
     Ok(())
 }
 
@@ -307,7 +297,7 @@ fn waiting_game(white: Pubkey, tournament_id: Option<u64>) -> anyhow::Result<Acc
             turn: 1,
             created_at: 0,
             updated_at: 0,
-            wager_amount: 10_000_000,
+            wager_amount: 0,
             wager_token: None,
             game_type: GameType::PvP,
             match_type: MatchType::Rated,
@@ -401,7 +391,7 @@ async fn session_join(
                 GAME_ID,
                 creator,
                 Pubkey::default(),
-                10_000_000,
+                0,
                 xfchess_game::state::RecoveryStatus::Waiting,
             )?,
             (profile_pda(&creator).0, profile(creator, 0)?),

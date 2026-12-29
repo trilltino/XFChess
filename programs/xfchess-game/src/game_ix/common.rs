@@ -1,4 +1,4 @@
-use crate::constants::{CREATE_GAME_COST, MAX_PLATFORM_FEE_LAMPORTS};
+use crate::constants::{CREATE_GAME_COST, MAX_PLATFORM_FEE_UNITS, USDC_MINT};
 use crate::errors::GameErrorCode;
 use crate::state::{Game, GameResult, GameStatus, GameType, MatchType};
 use anchor_lang::prelude::*;
@@ -17,7 +17,7 @@ pub struct InitGameArgs {
 
 pub fn init_game_fields(game: &mut Game, args: InitGameArgs, now: i64, bump: u8) -> Result<()> {
     require!(
-        args.platform_fee <= MAX_PLATFORM_FEE_LAMPORTS,
+        args.platform_fee <= MAX_PLATFORM_FEE_UNITS,
         GameErrorCode::PlatformFeeTooLarge
     );
 
@@ -43,7 +43,7 @@ pub fn init_game_fields(game: &mut Game, args: InitGameArgs, now: i64, bump: u8)
     game.updated_at = now;
     game.last_move_timestamp = now;
     game.wager_amount = args.wager_amount;
-    game.wager_token = None;
+    game.wager_token = (args.wager_amount > 0).then_some(USDC_MINT);
     game.game_type = GameType::PvP;
     game.match_type = args.match_type;
     game.country_fee = args.platform_fee;

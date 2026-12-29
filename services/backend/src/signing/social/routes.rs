@@ -524,7 +524,7 @@ async fn push_lobby_invite(
             .ok_or_else(|| err("This lobby has closed"))?;
         if room.announcement.host_node_id != transport
             || room.announcement.status != crate::signing::p2p_relay::types::GameStatus::Open
-            || room.announcement.stake_amount != 0.0
+            || room.announcement.stake_units != 0
             || room.announcement.password_hash.is_some()
         {
             return Err(err(

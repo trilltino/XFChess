@@ -60,6 +60,7 @@ fn tournament(winner: Pubkey, prizes_claimed: u16) -> Tournament {
         increment_seconds: 0,
         winner_takes_all: false,
         round_boards_reported: [0u8; 16],
+        entry_fee_in_usdc: false,
     }
 }
 

@@ -6,14 +6,14 @@ import { request } from './client';
 export interface TournamentSummaryResponse {
   tournament_id: number;
   name: string;
-  entry_fee_lamports: number;
-  prize_pool: number;
+  /** USDC units (millionths). Null on an event from before USDC. */
+  entry_fee_units: number | null;
+  prize_units: number;
   max_players: number;
   registered: number;
   status: string;
   is_private: boolean;
   is_tournament: boolean;
-  usdc_mint: string | null;
   min_elo: number;
   max_elo: number;
   format: string;

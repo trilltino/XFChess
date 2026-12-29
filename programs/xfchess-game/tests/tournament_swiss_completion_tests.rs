@@ -107,6 +107,7 @@ fn tournament(authority: Pubkey, fee_payer: Pubkey, bump: u8, current_round: u8)
         increment_seconds: 0,
         winner_takes_all: false,
         round_boards_reported: [0u8; 16],
+        entry_fee_in_usdc: false,
     }
 }
 

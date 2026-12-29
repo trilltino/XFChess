@@ -235,11 +235,6 @@ pub(crate) fn render_solana_sidebar(ui: &mut egui::Ui, params: &mut GameUIParams
     ) {
         let solana_integration = params.solana_integration.as_ref();
         let profile_view = params.profile_view.as_mut();
-        let sol_usd_rate = params
-            .sol_usd_rate
-            .as_ref()
-            .and_then(|r| r.snapshot())
-            .map(|s| s.usd_per_sol);
         if let Some(si) = solana_integration {
             let mut pv_open = profile_view.as_ref().map(|pv| pv.open).unwrap_or(false);
             let gs = params.global_session_active.as_deref();
@@ -254,7 +249,6 @@ pub(crate) fn render_solana_sidebar(ui: &mut egui::Ui, params: &mut GameUIParams
                 &mut pv_open,
                 gs,
                 gs_pending,
-                sol_usd_rate,
                 params.solana_session.as_deref(),
             );
             if let Some(pv) = profile_view {
@@ -271,7 +265,6 @@ pub(crate) fn render_solana_sidebar(ui: &mut egui::Ui, params: &mut GameUIParams
                 &mut false,
                 None,
                 false,
-                sol_usd_rate,
                 params.solana_session.as_deref(),
             );
         }

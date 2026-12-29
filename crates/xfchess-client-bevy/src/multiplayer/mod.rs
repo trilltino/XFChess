@@ -86,7 +86,7 @@ impl Plugin for MultiplayerPlugin {
             solana::integration::SolanaIntegrationPlugin,
             solana::lobby::SolanaLobbyPlugin,
             solana::chain_actions::ChainActionsPlugin,
-            solana::wager_rate::SolUsdRatePlugin,
+            solana::wager_rate::WagerPricingPlugin,
             // Tournament click handlers require this resource; a missing client silently disables them.
             solana::tournament::TournamentClientPlugin,
             monitoring::RollupHealthMonitorPlugin,

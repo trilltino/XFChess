@@ -561,7 +561,7 @@ pub async fn case_file(
                 .and_then(|(e,)| serde_json::from_str::<serde_json::Value>(&e).ok())
                 .unwrap_or(serde_json::Value::Null);
             let result: Option<ResultRow> = sqlx::query_as(
-                "SELECT white, black, winner, plies, wager_lamports, tournament_id, white_elo,
+                "SELECT white, black, winner, plies, stake_units, tournament_id, white_elo,
                             black_elo, ended_at
                      FROM fair_play_results WHERE game_id = ?",
             )
@@ -595,7 +595,7 @@ pub async fn case_file(
                 "subject": key,
                 "game_id": game,
                 "result": result.map(|(w, b, winner, plies, wager, tournament, we, be, ended)| json!({
-                    "white": w, "black": b, "winner": winner, "plies": plies, "wager_lamports": wager,
+                    "white": w, "black": b, "winner": winner, "plies": plies, "stake_units": wager,
                     "tournament_id": tournament, "white_elo": we, "black_elo": be, "ended_at": ended })),
                 "moves": moves,
                 "verdicts": verdicts,
@@ -653,7 +653,7 @@ async fn earlier_games(
         Option<String>,
     );
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT r.game_id, r.white, r.black, r.winner, r.plies, r.wager_lamports, r.tournament_id,
+        "SELECT r.game_id, r.white, r.black, r.winner, r.plies, r.stake_units, r.tournament_id,
                 r.ended_at,
                 (SELECT CASE WHEN v.white_pubkey = ?1 THEN v.white_verdict ELSE v.black_verdict END
                    FROM anticheat_verdicts v
@@ -678,7 +678,7 @@ async fn earlier_games(
                     Some(_) => "loss",
                 };
                 serde_json::json!({ "game_id": game, "opponent": opponent, "result": result,
-                "plies": plies, "wager_lamports": wager, "tournament_id": tournament,
+                "plies": plies, "stake_units": wager, "tournament_id": tournament,
                 "ended_at": ended, "verdict": verdict })
             },
         )
@@ -707,7 +707,7 @@ mod tests {
                 white: "W",
                 black: "B",
                 winner: Some("W"),
-                wager_lamports: 1,
+                stake: crate::signing::stake::Stake::usdc(1),
                 reason: "flagged",
                 sig: "s",
             },

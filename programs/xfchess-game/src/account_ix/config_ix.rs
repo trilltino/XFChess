@@ -12,15 +12,15 @@ pub struct InitializeConfigArgs {
     pub kyc_authority: Pubkey,
     pub max_wager_amount: Option<u64>,
     pub min_wager_lamports: Option<u64>,
-    pub max_platform_fee_lamports: Option<u64>,
+    pub max_platform_fee_units: Option<u64>,
     pub er_session_fee_lamports: Option<u64>,
-    pub dispute_bond_lamports: Option<u64>,
+    pub dispute_bond_units: Option<u64>,
     pub dispute_ttl_secs: Option<i64>,
     pub crank_max_slot_delay: Option<u64>,
     pub crank_max_seconds_early: Option<i64>,
     pub review_authority: Option<Pubkey>,
     pub wager_settle_wait_secs: Option<i64>,
-    pub wager_wait_min_lamports: Option<u64>,
+    pub wager_wait_min_units: Option<u64>,
 }
 
 fn require_wager_wait(secs: i64) -> Result<()> {
@@ -62,13 +62,13 @@ pub fn initialize_config_handler(
 
     config.max_wager_amount = args.max_wager_amount.unwrap_or(MAX_WAGER_AMOUNT);
     config.min_wager_lamports = args.min_wager_lamports.unwrap_or(MIN_WAGER_LAMPORTS);
-    config.max_platform_fee_lamports = args
-        .max_platform_fee_lamports
-        .unwrap_or(MAX_PLATFORM_FEE_LAMPORTS);
+    config.max_platform_fee_units = args
+        .max_platform_fee_units
+        .unwrap_or(MAX_PLATFORM_FEE_UNITS);
     config.er_session_fee_lamports = args
         .er_session_fee_lamports
         .unwrap_or(ER_SESSION_FEE_LAMPORTS);
-    config.dispute_bond_lamports = args.dispute_bond_lamports.unwrap_or(DISPUTE_BOND_LAMPORTS);
+    config.dispute_bond_units = args.dispute_bond_units.unwrap_or(DISPUTE_BOND_UNITS);
     config.dispute_ttl_secs = args.dispute_ttl_secs.unwrap_or(DISPUTE_TTL_SECS);
     config.crank_max_slot_delay = args.crank_max_slot_delay.unwrap_or(CRANK_MAX_SLOT_DELAY);
     config.crank_max_seconds_early = args
@@ -81,7 +81,7 @@ pub fn initialize_config_handler(
         .unwrap_or(DEFAULT_WAGER_SETTLE_WAIT_SECS);
     require_wager_wait(wait)?;
     config.wager_settle_wait_secs = wait;
-    config.wager_wait_min_lamports = args.wager_wait_min_lamports.unwrap_or(0);
+    config.wager_wait_min_units = args.wager_wait_min_units.unwrap_or(0);
 
     config.bump = ctx.bumps.config;
     config.min_wager_usd_cents = DEFAULT_MIN_WAGER_USD_CENTS;
@@ -101,15 +101,15 @@ pub struct UpdateConfigArgs {
     pub new_kyc_authority: Option<Pubkey>,
     pub new_max_wager_amount: Option<u64>,
     pub new_min_wager_lamports: Option<u64>,
-    pub new_max_platform_fee_lamports: Option<u64>,
+    pub new_max_platform_fee_units: Option<u64>,
     pub new_er_session_fee_lamports: Option<u64>,
-    pub new_dispute_bond_lamports: Option<u64>,
+    pub new_dispute_bond_units: Option<u64>,
     pub new_dispute_ttl_secs: Option<i64>,
     pub new_crank_max_slot_delay: Option<u64>,
     pub new_crank_max_seconds_early: Option<i64>,
     pub new_review_authority: Option<Pubkey>,
     pub new_wager_settle_wait_secs: Option<i64>,
-    pub new_wager_wait_min_lamports: Option<u64>,
+    pub new_wager_wait_min_units: Option<u64>,
     pub new_min_wager_usd_cents: Option<u32>,
     pub new_platform_fee_usd_cents: Option<u32>,
 }
@@ -155,14 +155,14 @@ pub fn update_config_handler(ctx: Context<UpdateConfig>, args: UpdateConfigArgs)
     if let Some(val) = args.new_min_wager_lamports {
         config.min_wager_lamports = val;
     }
-    if let Some(val) = args.new_max_platform_fee_lamports {
-        config.max_platform_fee_lamports = val;
+    if let Some(val) = args.new_max_platform_fee_units {
+        config.max_platform_fee_units = val;
     }
     if let Some(val) = args.new_er_session_fee_lamports {
         config.er_session_fee_lamports = val;
     }
-    if let Some(val) = args.new_dispute_bond_lamports {
-        config.dispute_bond_lamports = val;
+    if let Some(val) = args.new_dispute_bond_units {
+        config.dispute_bond_units = val;
     }
     if let Some(val) = args.new_dispute_ttl_secs {
         config.dispute_ttl_secs = val;
@@ -180,8 +180,8 @@ pub fn update_config_handler(ctx: Context<UpdateConfig>, args: UpdateConfigArgs)
         require_wager_wait(secs)?;
         config.wager_settle_wait_secs = secs;
     }
-    if let Some(val) = args.new_wager_wait_min_lamports {
-        config.wager_wait_min_lamports = val;
+    if let Some(val) = args.new_wager_wait_min_units {
+        config.wager_wait_min_units = val;
     }
     if let Some(cents) = args.new_min_wager_usd_cents {
         require!(cents > 0, GameErrorCode::InvalidUsdPrice);

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { fmtUsdc } from "../services/usdc";
 import { apiClient } from "../services/api";
 
 type TxDebugState = {
@@ -263,7 +264,7 @@ export default function GameExplorer() {
                 <div><span style={{ color: "var(--text-dim)" }}>White </span><span style={{ color: "#fff" }}>{selectedGame.white_username || short(selectedGame.player_white)}</span></div>
                 <div><span style={{ color: "var(--text-dim)" }}>Black </span><span style={{ color: "#fff" }}>{selectedGame.black_username || short(selectedGame.player_black)}</span></div>
                 <div><span style={{ color: "var(--text-dim)" }}>Status </span><span style={{ color: "#4ade80" }}>{selectedGame.status}</span></div>
-                <div><span style={{ color: "var(--text-dim)" }}>Stake </span><span style={{ color: "var(--accent)" }}>{selectedGame.stake_amount || 0} SOL</span></div>
+                <div><span style={{ color: "var(--text-dim)" }}>Stake </span><span style={{ color: "var(--accent)" }}>{selectedGame.stake_units ? fmtUsdc(selectedGame.stake_units) : "None"}</span></div>
               </div>
               <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginTop: "1rem" }}>
                 {(bundle.available_sections || []).map((s: string) => <span key={s} style={{ fontSize: "10px", color: "#4ade80", background: "rgba(74,222,128,0.08)", borderRadius: "8px", padding: "3px 8px" }}>{s.toUpperCase()}</span>)}

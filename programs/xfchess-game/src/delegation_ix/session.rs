@@ -57,7 +57,7 @@ pub struct AuthorizeSessionCtx<'info> {
 
     #[account(
         init,
-        payer = player,
+        payer = fee_payer,
         seeds = [b"session_delegation", game_id.to_le_bytes().as_ref(), player.key().as_ref()],
         bump,
         space = 8 + std::mem::size_of::<SessionDelegation>() + 8
@@ -66,6 +66,10 @@ pub struct AuthorizeSessionCtx<'info> {
 
     #[account(mut)]
     pub player: Signer<'info>,
+
+    /// Pays the record's deposit, so a player needs no SOL.
+    #[account(mut)]
+    pub fee_payer: Signer<'info>,
 
     pub system_program: Program<'info, System>,
 }

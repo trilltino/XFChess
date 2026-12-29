@@ -81,8 +81,9 @@ pub struct GameConfig {
     #[arg(long, env = "XFCHESS_GAME_PDA")]
     pub game_pda: Option<String>,
 
-    #[arg(long, env = "XFCHESS_WAGER_AMOUNT")]
-    pub wager_amount: Option<f64>,
+    /// Per player, in USDC units.
+    #[arg(long, env = "XFCHESS_WAGER_UNITS")]
+    pub wager_units: Option<u64>,
 
     #[arg(long)]
     pub debug: bool,
@@ -120,7 +121,7 @@ pub enum TournamentCommand {
     Create {
         #[arg(long, default_value = "XFChess Cup")]
         name: String,
-        #[arg(long, default_value = "0.05")]
+        #[arg(long, default_value = "5")]
         entry_fee: f64,
     },
     List,
@@ -141,7 +142,7 @@ impl Default for GameConfig {
             p2p_port: 5001,
             bootstrap_node: None,
             game_pda: None,
-            wager_amount: None,
+            wager_units: None,
             debug: false,
             log_file: "rollup_debug.log".to_string(),
             ai_difficulty: None,
@@ -169,7 +170,7 @@ impl GameConfig {
             self.session_pubkey = Some(session.session_pubkey);
             self.rpc_url = session.rpc_url;
             self.game_pda = Some(session.game_pda);
-            self.wager_amount = Some(session.wager_amount);
+            self.wager_units = Some(session.wager_units);
         }
         Ok(())
     }
@@ -183,7 +184,7 @@ struct SessionConfigFile {
     pub session_pubkey: String,
     pub rpc_url: String,
     pub game_pda: String,
-    pub wager_amount: f64,
+    pub wager_units: u64,
 }
 
 pub fn build_app(game_config: GameConfig) -> Result<App, std::io::Error> {

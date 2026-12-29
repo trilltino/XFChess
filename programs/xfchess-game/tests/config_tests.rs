@@ -33,15 +33,15 @@ async fn test_initialize_and_update_config() -> anyhow::Result<()> {
         kyc_authority: kyc_auth,
         max_wager_amount: Some(5_000_000_000),
         min_wager_lamports: Some(2_000_000),
-        max_platform_fee_lamports: None,
+        max_platform_fee_units: None,
         er_session_fee_lamports: None,
-        dispute_bond_lamports: None,
+        dispute_bond_units: None,
         dispute_ttl_secs: None,
         crank_max_slot_delay: None,
         crank_max_seconds_early: None,
         review_authority: None,
         wager_settle_wait_secs: None,
-        wager_wait_min_lamports: None,
+        wager_wait_min_units: None,
     };
 
     let init_ix = Instruction {

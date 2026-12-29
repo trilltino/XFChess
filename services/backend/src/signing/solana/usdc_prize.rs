@@ -236,54 +236,18 @@ pub fn return_usdc_prize_remainder_ix(
     }
 }
 
-/// Parses a decimal USDC amount ("500", "12.5") into base units, refusing
-/// more than six decimals, zero and overflow.
+/// Reads a typed USDC amount ("500", "12.50") as units; zero is refused.
 pub fn parse_usdc_amount(text: &str) -> Result<u64, String> {
-    let text = text.trim();
-    let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
-    if whole.is_empty() && fraction.is_empty() {
-        return Err("Enter an amount".into());
+    match xfchess_platform_api::money::parse(text) {
+        Ok(0) => Err("Amount must be more than zero".into()),
+        Ok(units) => Ok(units),
+        Err(e) => Err(e.to_string()),
     }
-    if !whole.chars().all(|c| c.is_ascii_digit()) || !fraction.chars().all(|c| c.is_ascii_digit()) {
-        return Err("Amount must be a number".into());
-    }
-    if fraction.len() > usize::from(USDC_DECIMALS) {
-        return Err("USDC has at most 6 decimal places".into());
-    }
-    let whole: u64 = if whole.is_empty() {
-        0
-    } else {
-        whole
-            .parse()
-            .map_err(|_| "Amount is too large".to_string())?
-    };
-    let mut padded = fraction.to_string();
-    while padded.len() < usize::from(USDC_DECIMALS) {
-        padded.push('0');
-    }
-    let fraction: u64 = padded
-        .parse()
-        .map_err(|_| "Amount must be a number".to_string())?;
-    let units = whole
-        .checked_mul(10u64.pow(u32::from(USDC_DECIMALS)))
-        .and_then(|units| units.checked_add(fraction))
-        .ok_or_else(|| "Amount is too large".to_string())?;
-    if units == 0 {
-        return Err("Amount must be more than zero".into());
-    }
-    Ok(units)
 }
 
-/// Formats base units as a USDC amount without trailing zeros ("500", "12.5").
+/// "12.50", rounded down to the cent.
 pub fn format_usdc_amount(units: u64) -> String {
-    let scale = 10u64.pow(u32::from(USDC_DECIMALS));
-    let whole = units / scale;
-    let fraction = units % scale;
-    if fraction == 0 {
-        return whole.to_string();
-    }
-    let fraction = format!("{fraction:06}");
-    format!("{whole}.{}", fraction.trim_end_matches('0'))
+    xfchess_platform_api::money::amount(units)
 }
 
 #[cfg(test)]
@@ -291,19 +255,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn usdc_amounts_round_trip_through_base_units() {
-        assert_eq!(parse_usdc_amount("500"), Ok(500_000_000));
+    fn a_prize_is_whole_cents_and_more_than_zero() {
         assert_eq!(parse_usdc_amount("12.5"), Ok(12_500_000));
-        assert_eq!(parse_usdc_amount("0.000001"), Ok(1));
-        assert_eq!(parse_usdc_amount(" 1. "), Ok(1_000_000));
         assert!(parse_usdc_amount("0").is_err());
-        assert!(parse_usdc_amount("1.0000001").is_err());
-        assert!(parse_usdc_amount("-1").is_err());
-        assert!(parse_usdc_amount("abc").is_err());
-        assert!(parse_usdc_amount("99999999999999999999").is_err());
-        assert_eq!(format_usdc_amount(500_000_000), "500");
-        assert_eq!(format_usdc_amount(12_500_000), "12.5");
-        assert_eq!(format_usdc_amount(1), "0.000001");
+        assert!(parse_usdc_amount("0.000001").is_err());
+        assert_eq!(format_usdc_amount(12_500_000), "12.50");
     }
 
     #[test]

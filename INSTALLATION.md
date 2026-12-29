@@ -20,7 +20,7 @@ The builds are **unsigned** at this stage, so Windows and macOS will warn you th
 Offline play and playing the AI work without any account. Online play needs an internet connection. Wagered games also need a Solana wallet:
 
 - The **Phantom** or **Solflare** extension installed in your default browser. The game opens wallet approvals there. On Windows, if your default browser is Chrome, Edge or another Chromium browser, they open in a small window of their own.
-- Some devnet SOL while the beta runs on devnet. Get it from <https://faucet.solana.com>.
+- Some test USDC for staked games while the beta runs on devnet. Get it from <https://faucet.circle.com> (choose Solana Devnet). Free games need none.
 
 ---
 

@@ -73,8 +73,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(ref game_id) = game_config.game_id {
         println!(" Game ID: {}", game_id);
         println!(" Player: {:?}", game_config.player_color);
-        if let Some(wager) = game_config.wager_amount {
-            println!(" Wager: {} SOL", wager);
+        if let Some(wager) = game_config.wager_units {
+            println!(
+                " Wager: {}.{:02} USDC",
+                wager / 1_000_000,
+                wager / 10_000 % 100
+            );
         }
         println!(
             " Session: {}...",

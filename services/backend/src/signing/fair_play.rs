@@ -11,7 +11,7 @@
 //! - Every game needs a result. A game with none, one the analysis could not check, one
 //!   sent to review or flagged, and one ended early by the players holds the event.
 //! - A database error holds the event too; it never counts as "nothing waiting".
-//! - A large event (5 SOL or 500 USDC in prizes, or more) also waits
+//! - A large event (500 USDC in prizes, or more) also waits
 //!   [`LARGE_EVENT_REPORT_WINDOW_SECS`] for player reports, and needs an admin's approval.
 //! - An admin's approval pays the event as played. "Keep holding" stops it until approved.
 
@@ -25,8 +25,6 @@ use crate::signing::storage::tournament::{TournamentRecord, TournamentStatus};
 /// Fewer half-moves than this are too few to judge, the same limit the analysis uses.
 pub const MIN_PLIES: u32 = 10;
 
-/// From this many lamports in prizes an event is large.
-pub const LARGE_EVENT_LAMPORTS: u64 = 5_000_000_000;
 /// From this many USDC base units (6 decimals) in prizes an event is large.
 pub const LARGE_EVENT_USDC_UNITS: u64 = 500_000_000;
 /// How long a large event waits after its last game for players to report a game.
@@ -45,25 +43,13 @@ fn env_u64(name: &str, default: u64) -> u64 {
 }
 
 /// Whether an event is large enough to need the report window and an admin's approval.
-/// `PRIZE_AUTO_RELEASE_THRESHOLD_LAMPORTS` and `PRIZE_AUTO_RELEASE_THRESHOLD_USDC_UNITS`
-/// override the limits.
+/// `PRIZE_AUTO_RELEASE_THRESHOLD_USDC_UNITS` overrides the limit.
 pub fn is_large_event(t: &TournamentRecord) -> bool {
-    is_large(
-        t.prize_pool,
-        t.usdc_prize_units,
-        env_u64(
-            "PRIZE_AUTO_RELEASE_THRESHOLD_LAMPORTS",
-            LARGE_EVENT_LAMPORTS,
-        ),
-        env_u64(
+    t.usdc_prize_units
+        >= env_u64(
             "PRIZE_AUTO_RELEASE_THRESHOLD_USDC_UNITS",
             LARGE_EVENT_USDC_UNITS,
-        ),
-    )
-}
-
-fn is_large(prize_lamports: u64, usdc_units: u64, lamports_limit: u64, usdc_limit: u64) -> bool {
-    prize_lamports >= lamports_limit || usdc_units >= usdc_limit
+        )
 }
 
 /// Whether the event has anything to pay at all.
@@ -472,20 +458,20 @@ pub async fn meets_entry_requirement(
     Ok(checked_games(pool, wallet).await? >= t.checked_games_needed)
 }
 
-/// What a new wallet may play for, per player and game: 1 SOL.
-pub const NEW_WALLET_MAX_WAGER_LAMPORTS: u64 = 1_000_000_000;
+/// What a new wallet may play for, per player and game: 20 USDC.
+pub const NEW_WALLET_MAX_WAGER_UNITS: u64 = 20_000_000;
 /// Checked games after which a wallet may play for the contract's full limit.
 pub const KNOWN_WALLET_CHECKED_GAMES: u32 = 20;
 
-/// Whether `wallet` may play a wager of `wager_lamports` per player. Up to 1 SOL is open
+/// Whether `wallet` may play for `stake_units` per player. Up to 20 USDC is open
 /// to anyone; more needs 20 checked games, no flagged game and no block from a linked
 /// wallet. `Err` means the history could not be read; the caller refuses.
 pub async fn may_wager(
     pool: &SqlitePool,
     wallet: &str,
-    wager_lamports: u64,
+    stake_units: u64,
 ) -> Result<bool, sqlx::Error> {
-    if wager_lamports <= NEW_WALLET_MAX_WAGER_LAMPORTS {
+    if stake_units <= NEW_WALLET_MAX_WAGER_UNITS {
         return Ok(true);
     }
     if has_flag(pool, wallet).await? {
@@ -507,9 +493,9 @@ pub async fn may_wager(
 mod tests {
     use super::*;
 
-    fn event(prize_pool: u64) -> TournamentRecord {
+    fn event(prize_units: u64) -> TournamentRecord {
         let mut t = TournamentRecord::new(7, "held", 0);
-        t.prize_pool = prize_pool;
+        t.usdc_prize_units = prize_units;
         t.status = TournamentStatus::Completed;
         t.completed_at = Some(1_000);
         t
@@ -626,36 +612,14 @@ mod tests {
     }
 
     #[test]
-    fn large_means_five_sol_or_five_hundred_usdc_and_up() {
-        assert!(is_large(
-            5_000_000_000,
-            0,
-            LARGE_EVENT_LAMPORTS,
-            LARGE_EVENT_USDC_UNITS
-        ));
-        assert!(!is_large(
-            4_999_999_999,
-            0,
-            LARGE_EVENT_LAMPORTS,
-            LARGE_EVENT_USDC_UNITS
-        ));
-        assert!(is_large(
-            0,
-            500_000_000,
-            LARGE_EVENT_LAMPORTS,
-            LARGE_EVENT_USDC_UNITS
-        ));
-        assert!(!is_large(
-            0,
-            499_999_999,
-            LARGE_EVENT_LAMPORTS,
-            LARGE_EVENT_USDC_UNITS
-        ));
+    fn large_means_five_hundred_usdc_and_up() {
+        assert!(!is_large_event(&event(499_999_999)));
+        assert!(is_large_event(&event(500_000_000)));
     }
 
     #[test]
     fn a_large_clean_event_waits_for_the_window_and_an_approval() {
-        let mut t = event(LARGE_EVENT_LAMPORTS);
+        let mut t = event(LARGE_EVENT_USDC_UNITS);
         let before = 1_000 + LARGE_EVENT_REPORT_WINDOW_SECS - 1;
         let after = 1_000 + LARGE_EVENT_REPORT_WINDOW_SECS;
         let d = decide(&t, games(vec![GameCheck::Clean]), before);
@@ -665,14 +629,6 @@ mod tests {
         t.prize_release_approved = true;
         assert!(!decide(&t, games(vec![GameCheck::Clean]), before).release);
         assert!(decide(&t, games(vec![GameCheck::Clean]), after).release);
-    }
-
-    #[test]
-    fn a_usdc_prize_counts_toward_large() {
-        let mut t = event(0);
-        t.usdc_prize_units = LARGE_EVENT_USDC_UNITS;
-        let d = decide(&t, games(vec![GameCheck::Clean]), 10_000_000);
-        assert_eq!(d.reasons, vec![HoldReason::NeedsApproval]);
     }
 
     #[test]
@@ -835,21 +791,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn new_wallets_wager_up_to_1_sol_until_20_checked_games() -> anyhow::Result<()> {
+    async fn new_wallets_wager_up_to_20_usdc_until_20_checked_games() -> anyhow::Result<()> {
         let pool = pool().await?;
-        let sol = NEW_WALLET_MAX_WAGER_LAMPORTS;
-        assert!(may_wager(&pool, "W", sol).await?, "1 SOL is open to anyone");
-        assert!(!may_wager(&pool, "W", sol + 1).await?, "more needs history");
+        let limit = NEW_WALLET_MAX_WAGER_UNITS;
+        assert!(
+            may_wager(&pool, "W", limit).await?,
+            "20 USDC is open to anyone"
+        );
+        assert!(
+            !may_wager(&pool, "W", limit + 1).await?,
+            "more needs history"
+        );
         for game in 0..u64::from(KNOWN_WALLET_CHECKED_GAMES) - 1 {
             verdict(&pool, game, "stockfish-depth18", "Clean", "Clean").await?;
         }
         assert!(
-            !may_wager(&pool, "W", 5 * sol).await?,
+            !may_wager(&pool, "W", 5 * limit).await?,
             "19 checked games are not enough"
         );
         verdict(&pool, 100, "stockfish-depth18", "Clean", "Clean").await?;
         assert!(
-            may_wager(&pool, "W", 5 * sol).await?,
+            may_wager(&pool, "W", 5 * limit).await?,
             "20 checked games are"
         );
 
@@ -857,15 +819,15 @@ mod tests {
             .execute(&pool)
             .await?;
         assert!(
-            !may_wager(&pool, "W", 5 * sol).await?,
+            !may_wager(&pool, "W", 5 * limit).await?,
             "a block from a linked wallet keeps the limit"
         );
-        assert!(may_wager(&pool, "W", sol).await?);
+        assert!(may_wager(&pool, "W", limit).await?);
 
-        assert!(may_wager(&pool, "B", sol).await?);
+        assert!(may_wager(&pool, "B", limit).await?);
         verdict(&pool, 101, "stockfish-depth18", "Clean", "Flag").await?;
         assert!(
-            !may_wager(&pool, "B", 5 * sol).await?,
+            !may_wager(&pool, "B", 5 * limit).await?,
             "a flagged game keeps the limit"
         );
         Ok(())

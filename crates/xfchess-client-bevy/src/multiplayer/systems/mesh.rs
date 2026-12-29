@@ -296,7 +296,7 @@ pub(super) async fn process_gossip_stream(
                         node_id: bs58_id.clone(),
                         wallet_address: format!("sol:{}...", &bs58_id[..8]),
                         game_preferences: GamePreferences {
-                            stake_amount: 0.5,
+                            stake_units: 0,
                             time_control: TimeControl {
                                 base_time_seconds: 600,
                                 increment_seconds: 2,

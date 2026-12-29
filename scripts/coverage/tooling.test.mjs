@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { rustSummary } from './collect.mjs';
 import { decreases } from './ratchet.mjs';
 import { callsIn, check } from './callers.mjs';
+import { check as checkNoSol, linesNamingSol } from '../ci/check_no_sol_text.mjs';
 
 test('attributes files to the deepest package and excludes test/dependency sources', () => {
   const f = (filename, covered, count) => ({filename, summary: {lines: {covered, count}, branches: {covered: 0, count: 0}}});
@@ -43,4 +44,12 @@ test('a wrong method, a missing route, an unused route and a stale reason all fa
   const { errors } = check(routes, [call('POST', '/dispute/submit'), call('GET', '/games/7/chat'), call('GET', '/metrics')], { 'GET /metrics': 'Monitoring.' });
   assert.equal(errors.length, 5, errors.join('\n'));
   assert.deepEqual(check(routes.slice(1), [call('GET', '/games')], { 'GET /metrics': 'Monitoring.' }).errors, []);
+});
+
+test('no text people see names SOL', () => {
+  const rust = 'let a = "Pay 5 SOL"; // 5 SOL\nlet b = "Solana, https://x/sol";\nlet c = "10 lamports";';
+  assert.deepEqual(linesNamingSol(rust, true), [1, 3]);
+  const page = "const a = 'test SOL';\n<b>Win {n} SOL</b>\n<i>USDC on Solana</i>";
+  assert.deepEqual(linesNamingSol(page, false), [1, 2]);
+  assert.deepEqual(checkNoSol(), []);
 });

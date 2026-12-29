@@ -1,7 +1,5 @@
 use super::*;
 
-use crate::solana::instructions::{claim_draw_ix, resign_ix};
-
 /// What the player does to a running wagered game that the Game account must record
 /// for it to settle: a resignation or an agreed draw only pays out once the account
 /// says `Finished`.
@@ -30,20 +28,26 @@ impl GameChainAction {
         }
     }
 
-    fn instruction(
-        self,
-        program_id: Pubkey,
-        game_id: u64,
-        player: Pubkey,
-    ) -> Result<solana_sdk::instruction::Instruction, String> {
+    /// The request that has the server build this action.
+    fn request(self, claim_nonce: Option<u64>) -> serde_json::Value {
         match self {
-            Self::Resign => resign_ix(program_id, game_id, player),
-            Self::OfferDraw => offer_draw_ix(program_id, game_id, player),
-            Self::AcceptDraw => accept_draw_ix(program_id, game_id, player),
-            // Needs live nonces: built in `submit_game_action`.
-            Self::ClaimDraw { .. } => Err(anyhow::anyhow!("claim needs live nonces")),
+            Self::Resign => serde_json::json!({ "action": "resign" }),
+            Self::OfferDraw => serde_json::json!({ "action": "offer_draw" }),
+            Self::AcceptDraw => serde_json::json!({ "action": "accept_draw" }),
+            Self::ClaimDraw {
+                repetition,
+                intended,
+                expected_nonce,
+            } => serde_json::json!({
+                "action": "claim_draw",
+                "repetition": repetition,
+                "intended": intended.map(|uci| {
+                    String::from_utf8_lossy(&uci).trim_end_matches('\0').to_string()
+                }),
+                "expected_nonce": expected_nonce,
+                "claim_nonce": claim_nonce,
+            }),
         }
-        .map_err(|e| format!("build {self:?} instruction: {e}"))
     }
 }
 
@@ -71,61 +75,53 @@ fn resolve_game_rpc(base_rpc_url: &str, game_id: u64) -> Result<String, String> 
 }
 
 /// Failures that happen before the wallet is asked to sign (the simulation, the
-/// blockhash) say nothing about the player's intent and are worth retrying: a draw
-/// acceptance can race the offer reaching the chain, and a game can move between
-/// the base layer and the rollup mid-settlement.
+/// server not reaching the game) say nothing about the player's intent and are worth
+/// retrying: a draw acceptance can race the offer reaching the chain, and a game can move
+/// between the base layer and the rollup mid-settlement.
 fn is_retryable(error: &str) -> bool {
-    error.starts_with("Transaction simulation") || error.starts_with("get_latest_blockhash")
+    error.starts_with("Transaction simulation") || error.starts_with("Could not reach the game")
+}
+
+/// Has the server build an action, and the wallet sign it, wherever the game lives.
+pub(super) fn sign_action(
+    base_rpc_url: &str,
+    game_id: u64,
+    request: &serde_json::Value,
+    label: &str,
+) -> Result<solana_sdk::signature::Signature, String> {
+    use crate::multiplayer::solana::wallet_signer::{
+        sign_and_send_b64, sign_and_send_b64_to_rollup,
+    };
+    let built = crate::multiplayer::network::vps::game::game_action(game_id, request)?;
+    match built.er_endpoint.as_deref() {
+        Some(endpoint) => sign_and_send_b64_to_rollup(endpoint, &built.transaction, label),
+        None => sign_and_send_b64(base_rpc_url, &built.transaction, label),
+    }
 }
 
 const MAX_ATTEMPTS: u32 = 6;
 const RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// Send `action` for `wallet`, signed in the wallet, to wherever the game lives.
+/// Send `action`, signed in the wallet, to wherever the game lives.
 /// Blocking; call from a background thread.
 pub fn submit_game_action(
     action: GameChainAction,
     base_rpc_url: &str,
-    wallet: Pubkey,
     game_id: u64,
 ) -> Result<solana_sdk::signature::Signature, String> {
-    use crate::multiplayer::solana::wallet_signer::sign_and_send;
-
-    let program_id: Pubkey = SOLANA_PROGRAM_ID
-        .parse()
-        .map_err(|e| format!("program id: {e}"))?;
-    let fixed_ix = match action {
-        GameChainAction::ClaimDraw { .. } => None,
-        _ => Some(action.instruction(program_id, game_id, wallet)?),
-    };
     let mut last_error = String::new();
     for attempt in 1..=MAX_ATTEMPTS {
-        let result = resolve_game_rpc(base_rpc_url, game_id).and_then(|rpc_url| {
-            let ix = match (&fixed_ix, action) {
-                (Some(ix), _) => ix.clone(),
-                (
-                    None,
-                    GameChainAction::ClaimDraw {
-                        repetition,
-                        intended,
-                        expected_nonce,
-                    },
-                ) => claim_instruction(
-                    &rpc_url,
-                    program_id,
-                    game_id,
-                    wallet,
-                    repetition,
-                    intended,
-                    expected_nonce,
-                )?,
-                (None, _) => return Err("instruction unavailable".to_string()),
-            };
-            sign_and_send(
-                &rpc_url,
-                wallet,
-                std::slice::from_ref(&ix),
-                &[],
+        let claim_nonce = match action {
+            GameChainAction::ClaimDraw { expected_nonce, .. } => {
+                claim_nonce_for(base_rpc_url, game_id, expected_nonce).map(Some)
+            }
+            _ => Ok(None),
+        };
+        let result = claim_nonce.and_then(|nonce| {
+            sign_action(
+                base_rpc_url,
+                game_id,
+                &action.request(nonce),
                 action.wallet_label(),
             )
         });
@@ -159,20 +155,16 @@ pub fn claim_nonce_from_account(data: &[u8]) -> Option<u64> {
     Some(u64::from_le_bytes(tail.get(17..25)?.try_into().ok()?))
 }
 
-/// Build a claim against the live position: the nonce it adjudicates against
-/// and the next unused claim nonce come from the account itself, never from
-/// client-local state.
-fn claim_instruction(
-    rpc_url: &str,
-    program_id: Pubkey,
-    game_id: u64,
-    wallet: Pubkey,
-    repetition: bool,
-    intended: Option<[u8; 5]>,
-    expected_nonce: u64,
-) -> Result<solana_sdk::instruction::Instruction, String> {
+/// The claim nonce for a claim against the live position. It comes from the account
+/// itself, never from client-local state, and only while the position is still the one
+/// the player saw.
+fn claim_nonce_for(base_rpc_url: &str, game_id: u64, expected_nonce: u64) -> Result<u64, String> {
+    let program_id: Pubkey = SOLANA_PROGRAM_ID
+        .parse()
+        .map_err(|e| format!("program id: {e}"))?;
+    let rpc_url = resolve_game_rpc(base_rpc_url, game_id)?;
     let pda = Pubkey::find_program_address(&[GAME_SEED, &game_id.to_le_bytes()], &program_id).0;
-    let client = RpcClient::new_with_commitment(rpc_url.to_string(), CommitmentConfig::confirmed());
+    let client = RpcClient::new_with_commitment(rpc_url, CommitmentConfig::confirmed());
     let account = client
         .get_account(&pda)
         .map_err(|e| format!("Transaction simulation: could not read the game: {e}"))?;
@@ -183,19 +175,8 @@ fn claim_instruction(
             "The position changed before the claim was sent; nothing was claimed.".to_string(),
         );
     }
-    let claim_nonce = claim_nonce_from_account(&account.data)
-        .ok_or_else(|| "this game predates FIDE claims and cannot take one".to_string())?;
-    claim_draw_ix(
-        program_id,
-        game_id,
-        wallet,
-        None,
-        game.nonce,
-        claim_nonce,
-        intended,
-        repetition,
-    )
-    .map_err(|e| format!("build claim instruction: {e}"))
+    claim_nonce_from_account(&account.data)
+        .ok_or_else(|| "this game predates FIDE claims and cannot take one".to_string())
 }
 
 /// What the program decided about a filed claim.
@@ -257,9 +238,28 @@ mod tests {
         assert!(is_retryable(
             "Transaction simulation failed: custom program error: 0x1778"
         ));
-        assert!(is_retryable("get_latest_blockhash: timed out"));
+        assert!(is_retryable("Could not reach the game; try again"));
         assert!(!is_retryable("Wallet request was rejected"));
         assert!(!is_retryable("Wallet changed the requested transaction"));
         assert!(!is_retryable("Could not locate the live game (503): busy"));
+    }
+
+    #[test]
+    fn a_claim_names_the_position_and_the_declared_move() {
+        let claim = GameChainAction::ClaimDraw {
+            repetition: true,
+            intended: Some(*b"e2e4\0"),
+            expected_nonce: 9,
+        };
+        assert_eq!(
+            claim.request(Some(1)),
+            serde_json::json!({
+                "action": "claim_draw",
+                "repetition": true,
+                "intended": "e2e4",
+                "expected_nonce": 9,
+                "claim_nonce": 1,
+            })
+        );
     }
 }

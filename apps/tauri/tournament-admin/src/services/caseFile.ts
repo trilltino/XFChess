@@ -49,8 +49,3 @@ export function moveRows(moves: CaseMove[], evals: CaseEval[] | null | undefined
     };
   });
 }
-
-/** Lamports as SOL with up to three decimals. */
-export function sol(lamports: number): string {
-  return `${Number((lamports / 1e9).toFixed(3))} SOL`;
-}

@@ -116,7 +116,7 @@ pub struct RestoredSession<'a> {
     pub my_color: PieceColor,
     pub replay: &'a MoveReplay,
     pub last_move_uci: Option<String>,
-    pub wager_sol: f64,
+    pub stake_units: u64,
     pub base_time_seconds: u64,
     pub increment_seconds: u16,
     /// Overrides the clock derived from `base_time_seconds`, which cannot express
@@ -198,7 +198,7 @@ pub fn restore_session(
             &mut t.online_session,
             t.network_config.vps_base_url.clone(),
             plan.session_game_id.clone(),
-            plan.wager_sol,
+            plan.stake_units,
             network_state,
         );
     }

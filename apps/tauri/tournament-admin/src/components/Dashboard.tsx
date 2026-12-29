@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { fmtUsdc } from "../services/usdc";
 import { apiClient } from "../services/api";
 import { useAuth } from "../hooks/useAuth";
 import { getOpsConfig } from "../config/environments";
@@ -27,15 +28,13 @@ export default function Dashboard({ onOpenDisputes }: { onOpenDisputes?: () => v
   const [workers, setWorkers] = useState<Record<string, MetricGroup>>({});
   const [cpuUsage, setCpuUsage] = useState<number | null>(null);
   const [ramUsage, setRamUsage] = useState<number | null>(null);
-  const [rates, setRates] = useState<Record<string, number>>({});
-  type WalletKey = "feepayer" | "vps_signer" | "kyc_signer" | "treasury";
+  type WalletKey = "feepayer" | "vps_signer" | "kyc_signer";
   const WALLET_LABELS: Record<WalletKey, string> = {
     feepayer: "FEEPAYER",
     vps_signer: "VPS AUTHORITY",
     kyc_signer: "KYC AUTHORITY",
-    treasury: "TREASURY AUTHORITY",
   };
-  const [wallets, setWallets] = useState<Record<WalletKey, WalletData> | undefined>();
+  const [wallets, setWallets] = useState<(Record<WalletKey, WalletData> & { fees?: { pubkey: string; usdc_units: number } }) | undefined>();
   const [flaggedGames, setFlaggedGames] = useState(0);
 
   const [logs, setLogs] = useState<string[]>([]);
@@ -53,9 +52,9 @@ export default function Dashboard({ onOpenDisputes }: { onOpenDisputes?: () => v
   const addLog = (msg: string) => setLogs(prev => [...prev.slice(-199), `[${new Date().toLocaleTimeString()}] ${msg}`]);
 
   useEffect(() => startPolling(async active => {
-    const [ms, wb, rr, ar] = await Promise.all([
+    const [ms, wb, ar] = await Promise.all([
       apiClient.getMetricsSummary(), apiClient.getWalletBalances(),
-      apiClient.getExchangeRates(), apiClient.getAntiCheatReports(),
+      apiClient.getAntiCheatReports(),
     ]);
     if (!active()) return;
     if (ms.ok && ms.data) {
@@ -70,7 +69,6 @@ export default function Dashboard({ onOpenDisputes }: { onOpenDisputes?: () => v
       setCpuUsage(resources.cpu); setRamUsage(resources.ram);
     } else { setCpuUsage(null); setRamUsage(null); }
     if (wb.ok) setWallets(wb.data);
-    if (rr.ok && rr.data) setRates(rr.data.rates);
     if (ar.ok && ar.data) setFlaggedGames(ar.data.reports.length);
   }, 5000), [backendUrl]);
 
@@ -101,7 +99,6 @@ export default function Dashboard({ onOpenDisputes }: { onOpenDisputes?: () => v
 
   const fpBalance = parseFloat(wallets?.feepayer?.balance_sol?.replace(" SOL", "") ?? "999");
   const fpLow = fpBalance < feepayerThreshold;
-  const sym = (code: string) => ({ usd: "$", gbp: "£", eur: "€", cad: "CA$", brl: "R$" }[code.toLowerCase()] ?? "");
 
   const tabBtn = (t: MainTab) => ({
     background: "none", border: "none", fontSize: "11px", fontWeight: "bold" as const, letterSpacing: "1px",
@@ -128,7 +125,7 @@ export default function Dashboard({ onOpenDisputes }: { onOpenDisputes?: () => v
         <MetricCard label="PLAYERS IN GAME"   value={onlineCount}      icon="" color="var(--primary)" />
         <MetricCard label="GAMES IN PROGRESS" value={gamesInProgress}  icon="" color="#3b82f6" />
         <MetricCard label="CONFIRMED TXS"     value={txConfirmed}      icon="" color="var(--accent)" />
-        <MetricCard label="TREASURY"          value={wallets?.treasury?.balance_sol || "0.00 SOL"} icon="" color="#4ade80" />
+        <MetricCard label="FEES HELD"         value={wallets?.fees ? fmtUsdc(wallets.fees.usdc_units) : "…"} icon="" color="#4ade80" />
         <MetricCard
           label="ER HEALTH"
           value={erStaleCount > 0 ? `${erStaleCount} STUCK` : erConnected ? "LIVE" : "POLL-ONLY"}
@@ -287,23 +284,10 @@ export default function Dashboard({ onOpenDisputes }: { onOpenDisputes?: () => v
           </div>
 
           <div style={{ padding: "1.5rem", backgroundColor: "rgba(255,255,255,0.02)", borderRadius: "12px", border: "1px solid var(--border)" }}>
-            <h4 style={{ color: "rgba(255,255,255,0.2)", margin: "0 0 16px", fontSize: "11px", letterSpacing: "1px" }}>PLATFORM WALLETS</h4>
+            <h4 style={{ color: "rgba(255,255,255,0.2)", margin: "0 0 16px", fontSize: "11px", letterSpacing: "1px" }}>SERVER WALLETS (NETWORK COSTS)</h4>
             <div style={{ display: "flex", flexDirection: "column", gap: "12px", fontSize: "12px", color: "var(--text-dim)" }}>
               {(Object.keys(WALLET_LABELS) as WalletKey[]).map(key => (
-                <WalletStatus key={key} label={WALLET_LABELS[key]} data={wallets?.[key]} warn={key === "feepayer" && fpLow} usdRate={rates.usd ?? rates.USD} />
-              ))}
-            </div>
-          </div>
-
-          <div style={{ padding: "1.5rem", backgroundColor: "rgba(255,255,255,0.02)", borderRadius: "12px", border: "1px solid var(--border)", flex: 1 }}>
-            <h4 style={{ color: "rgba(255,255,255,0.2)", margin: "0 0 16px", fontSize: "11px", letterSpacing: "1px" }}>SOL RATES</h4>
-            <div style={{ display: "flex", flexDirection: "column", gap: "12px", fontSize: "12px", color: "var(--text-dim)" }}>
-              {Object.keys(rates).length === 0 && <div style={{ fontStyle: "italic", opacity: 0.5 }}>Loading…</div>}
-              {Object.entries(rates).map(([cur, rate]) => (
-                <div key={cur} style={{ display: "flex", justifyContent: "space-between" }}>
-                  <span style={{ textTransform: "uppercase" }}>{cur}</span>
-                  <span style={{ color: "var(--primary)", fontWeight: "bold" }}>{sym(cur)}{Number(rate).toFixed(2)}</span>
-                </div>
+                <WalletStatus key={key} label={WALLET_LABELS[key]} data={wallets?.[key]} warn={key === "feepayer" && fpLow} />
               ))}
             </div>
           </div>
@@ -362,15 +346,13 @@ function MetricCard({ label, value, icon, color }: { label: string; value: strin
   );
 }
 
-function WalletStatus({ label, data, warn, usdRate }: { label: string; data?: { pubkey: string; balance_sol: string; balance_lamports: number }; warn?: boolean; usdRate?: number }) {
-  const usd = data && usdRate ? (data.balance_lamports / 1e9) * usdRate : null;
+function WalletStatus({ label, data, warn }: { label: string; data?: { pubkey: string; balance_sol: string; balance_lamports: number }; warn?: boolean }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
       <div style={{ display: "flex", justifyContent: "space-between" }}>
         <span style={{ fontWeight: "600", color: "var(--text)" }}>{label}</span>
         <span style={{ color: warn ? "#f87171" : "var(--primary)", fontWeight: "bold" }}>
           {data ? data.balance_sol : "…"}
-          {usd !== null && <span style={{ color: "var(--text-dim)", fontWeight: "normal", marginLeft: "6px" }}>(${usd.toFixed(2)})</span>}
         </span>
       </div>
       <div style={{ fontSize: "9px", fontFamily: "monospace", color: "var(--text-dim)", opacity: 0.6, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>

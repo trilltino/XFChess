@@ -15,7 +15,7 @@ interface PlayerDetailProps {
   onClose: () => void;
 }
 
-interface GameResultEntry { game_id: string; result: "win" | "loss" | "draw" | "in_progress"; stake_amount: number; ended_at: number | null; }
+interface GameResultEntry { game_id: string; result: "win" | "loss" | "draw" | "in_progress"; stake_units: number; ended_at: number | null; }
 
 function PlayerDetail({ wallet, onClose }: PlayerDetailProps) {
   // Show real game outcomes; no per-game ELO snapshots are stored.

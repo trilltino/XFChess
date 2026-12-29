@@ -17,7 +17,7 @@ use crate::multiplayer::solana::integration::state::SolanaIntegrationState;
 #[cfg(feature = "solana")]
 use crate::multiplayer::solana::lobby::SolanaLobbyState;
 #[cfg(feature = "solana")]
-use crate::multiplayer::solana::wager_rate::SolUsdRate;
+use crate::multiplayer::solana::wager_rate::WagerPricing;
 use crate::multiplayer::spectator::SpectateViaLinkEvent;
 use crate::multiplayer::{NetworkConfig, OnlineNetworkState};
 use crate::states::main_menu::menu::{MenuExitConfirm, MenuFocusMode};
@@ -65,7 +65,7 @@ pub struct MainMenuUIContext<'w, 's> {
     #[cfg(feature = "solana")]
     pub solana_session: Option<Res<'w, crate::solana::session::SessionState>>,
     #[cfg(feature = "solana")]
-    pub sol_usd_wager_rate: Option<Res<'w, SolUsdRate>>,
+    pub wager_pricing: Option<Res<'w, WagerPricing>>,
     #[cfg(feature = "solana")]
     pub resume: Option<ResMut<'w, crate::multiplayer::resume::ResumeState>>,
     #[cfg(feature = "solana")]

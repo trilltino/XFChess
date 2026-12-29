@@ -1,3 +1,4 @@
+use crate::common::usdc;
 use crate::constants::*;
 use crate::errors::GameErrorCode;
 use crate::state::*;
@@ -10,7 +11,7 @@ pub struct DisputeGame<'info> {
     pub game: Account<'info, Game>,
     #[account(
         init,
-        payer = player,
+        payer = fee_payer,
         space = 8 + DisputeRecord::INIT_SPACE,
         seeds = [b"dispute".as_ref(), &game_id.to_le_bytes()],
         bump
@@ -22,13 +23,18 @@ pub struct DisputeGame<'info> {
             @ GameErrorCode::NotInGame
     )]
     pub player: Signer<'info>,
+    /// Pays the record's deposit, so a player needs no SOL.
+    #[account(mut)]
+    pub fee_payer: Signer<'info>,
     pub system_program: Program<'info, System>,
     #[account(seeds = [CONFIG_SEED], bump = config.bump)]
     pub config: Account<'info, ProgramConfig>,
 }
 
-pub fn handler(
-    ctx: Context<DisputeGame>,
+/// Extra accounts for a game staked in USDC, whose bond joins the stakes in its escrow:
+/// those of `usdc::pay_in`.
+pub fn handler<'info>(
+    ctx: Context<'info, DisputeGame<'info>>,
     _game_id: u64,
     reason: String,
     evidence_hash: [u8; 32],
@@ -53,8 +59,26 @@ pub fn handler(
         .checked_add(crate::constants::DISPUTE_TTL_SECS)
         .ok_or(GameErrorCode::ArithmeticOverflow)?;
     dispute.created_at = now;
-    dispute.bond_amount = DISPUTE_BOND_LAMPORTS;
+    let in_usdc = usdc::is_usdc_game(game)?;
+    dispute.bond_amount = if in_usdc {
+        DISPUTE_BOND_UNITS
+    } else {
+        DISPUTE_BOND_LAMPORTS
+    };
     dispute.bump = ctx.bumps.dispute_record;
+
+    if in_usdc {
+        let escrow =
+            Pubkey::find_program_address(&[WAGER_ESCROW_SEED, &_game_id.to_le_bytes()], &crate::ID)
+                .0;
+        return usdc::pay_in(
+            ctx.remaining_accounts,
+            &escrow,
+            &ctx.accounts.player,
+            &[],
+            DISPUTE_BOND_UNITS,
+        );
+    }
 
     anchor_lang::system_program::transfer(
         CpiContext::new(

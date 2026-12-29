@@ -1,4 +1,5 @@
 import type { GameCheck, HeldPrizeEvent, HeldWager, HoldReason } from "./api";
+import { fmtUsdc } from "./usdc";
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -59,7 +60,6 @@ export function flaggedWallets(e: HeldPrizeEvent): string[] {
 
 /** A held wager in a few words. */
 export function describeWager(w: HeldWager): string {
-  const sol = (w.wager_lamports / 1e9).toLocaleString(undefined, { maximumFractionDigits: 4 });
   const result = w.winner === null ? "drawn" : w.winner === w.white ? "won by white" : "won by black";
-  return `${sol} SOL each, ${result}, ${w.reason === "flagged" ? "flagged" : "sent to review"}`;
+  return `${fmtUsdc(w.stake_units)} each, ${result}, ${w.reason === "flagged" ? "flagged" : "sent to review"}`;
 }

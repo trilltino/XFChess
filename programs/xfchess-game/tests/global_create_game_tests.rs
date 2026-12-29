@@ -49,6 +49,7 @@ fn global_session_account(
 
 #[allow(clippy::too_many_arguments)]
 fn global_create_game_ix(
+    fee_payer: Pubkey,
     session_pda: Pubkey,
     session_signer: Pubkey,
     player: Pubkey,
@@ -66,6 +67,7 @@ fn global_create_game_ix(
             player,
             game: game_pda(game_id).0,
             escrow_pda: escrow_pda(game_id),
+            fee_payer,
             system_program: solana_system_interface::program::ID,
         }
         .to_account_metas(None);
@@ -80,7 +82,9 @@ fn global_create_game_ix(
         .0,
         false,
     ));
-    accounts.extend(pricing_metas());
+    if wager_amount > 0 {
+        accounts.extend(stake_metas(&session_pda, &escrow_pda(game_id)));
+    }
     let data = xfchess_game::instruction::GlobalCreateGame {
         game_id,
         wager_amount,
@@ -110,10 +114,16 @@ async fn global_create_game_funds_rent_and_wager_from_session_vault() -> anyhow:
         1_000_000_000,
     )?;
 
-    let mut ctx = start(vec![(session_pda, session_account_data)]).await;
+    let mut ctx = start(vec![
+        (session_pda, session_account_data),
+        usdc_account(session_pda, 50_000_000),
+        usdc_account(escrow_pda(42), 0),
+    ])
+    .await;
 
     let game_id = 42u64;
     let ix = global_create_game_ix(
+        ctx.payer.pubkey(),
         session_pda,
         session_signer.pubkey(),
         player,
@@ -135,13 +145,9 @@ async fn global_create_game_funds_rent_and_wager_from_session_vault() -> anyhow:
     assert_eq!(game.black, Pubkey::default());
     assert_eq!(game.status, GameStatus::WaitingForOpponent);
     assert_eq!(game.wager_amount, wager_amount);
-    assert_eq!(game.fee_payer, session_signer.pubkey());
+    assert_eq!(game.fee_payer, ctx.payer.pubkey());
 
-    let escrow_balance = ctx
-        .banks_client
-        .get_balance(escrow_pda(game_id))
-        .await
-        .context("required operation value")?;
+    let escrow_balance = usdc_of(&mut ctx, escrow_pda(game_id)).await?;
     assert_eq!(escrow_balance, wager_amount);
 
     let session_acc = ctx
@@ -184,8 +190,14 @@ async fn try_create(
     let signer = Keypair::new();
     let (session_pda, session) =
         global_session_account(player, signer.pubkey(), 5_000_000_000, 1_000_000_000)?;
-    let mut ctx = start(vec![(session_pda, session)]).await;
+    let mut ctx = start(vec![
+        (session_pda, session),
+        usdc_account(session_pda, 50_000_000),
+        usdc_account(escrow_pda(43), 0),
+    ])
+    .await;
     let mut ix = global_create_game_ix(
+        ctx.payer.pubkey(),
         session_pda,
         signer.pubkey(),
         player,
@@ -197,7 +209,7 @@ async fn try_create(
         0,
     );
     if !with_pricing {
-        ix.accounts.truncate(ix.accounts.len() - 2);
+        ix.accounts.truncate(ix.accounts.len() - 5);
     }
     match send(&mut ctx, ix, &[&signer]).await {
         Ok(_) => Ok(Ok(fetch_game(&mut ctx, 43).await?)),
@@ -207,7 +219,6 @@ async fn try_create(
 
 #[tokio::test]
 async fn the_contract_sets_the_platform_fee_whatever_the_client_sends() -> anyhow::Result<()> {
-    // $0.25 at $250 per SOL.
     for (sent, match_type) in [
         (0, MatchType::Rated),
         (2_000_000_000, MatchType::Rated),
@@ -216,7 +227,7 @@ async fn the_contract_sets_the_platform_fee_whatever_the_client_sends() -> anyho
         let game = try_create(10_000_000, sent, match_type, true)
             .await?
             .map_err(|code| anyhow::anyhow!("create failed: {code:?}"))?;
-        assert_eq!(game.country_fee, 1_000_000);
+        assert_eq!(game.country_fee, 250_000);
     }
     Ok(())
 }
@@ -224,12 +235,13 @@ async fn the_contract_sets_the_platform_fee_whatever_the_client_sends() -> anyho
 #[tokio::test]
 async fn a_stake_below_two_dollars_is_refused() -> anyhow::Result<()> {
     use xfchess_game::errors::GameErrorCode as E;
-    // $2 at $250 per SOL is 8,000,000 lamports; 2% below still passes.
-    assert!(try_create(7_840_000, 0, MatchType::Rated, true)
+    assert!(try_create(2_000_000, 0, MatchType::Rated, true)
         .await?
         .is_ok());
     for (wager, with_pricing, expected) in [
-        (7_839_999, true, E::StakeTooLow),
+        (1_990_000, true, E::StakeTooLow),
+        (2_000_001, true, E::NotWholeCents),
+        (100_010_000, true, E::WagerTooHigh),
         (10_000_000, false, E::WagerPricingAccountsMissing),
     ] {
         let code = try_create(wager, 0, MatchType::Rated, with_pricing)
@@ -248,21 +260,24 @@ async fn global_create_game_rejects_an_underfunded_session_vault() -> anyhow::Re
 
     // Caps are deliberately generous, so `has_budget` passes and the ONLY thing
     // that can reject this is the balance check.
-    let (session_pda, mut session_account_data) = global_session_account(
+    let (session_pda, session_account_data) = global_session_account(
         player,
         session_signer.pubkey(),
         5_000_000_000,
         1_000_000_000,
     )?;
 
-    // Enough to keep the delegation account itself rent-exempt, but nowhere
-    // near enough to also fund the new Game PDA's rent plus the wager.
-    session_account_data.lamports = 2_000_000;
-
-    let mut ctx = start(vec![(session_pda, session_account_data)]).await;
+    // One cent short of the stake.
+    let mut ctx = start(vec![
+        (session_pda, session_account_data),
+        usdc_account(session_pda, wager_amount - 10_000),
+        usdc_account(escrow_pda(45), 0),
+    ])
+    .await;
 
     let game_id = 45u64;
     let ix = global_create_game_ix(
+        ctx.payer.pubkey(),
         session_pda,
         session_signer.pubkey(),
         player,
@@ -281,10 +296,8 @@ async fn global_create_game_rejects_an_underfunded_session_vault() -> anyhow::Re
 
     assert_eq!(
         custom_code(&err),
-        Some(ec(
-            xfchess_game::errors::GameErrorCode::GlobalSessionVaultUnderfunded
-        )),
-        "expected GlobalSessionVaultUnderfunded, got {err:?}"
+        Some(1), // the token program's "insufficient funds"
+        "got {err:?}"
     );
     Ok(())
 }
@@ -295,26 +308,24 @@ async fn global_create_game_accepts_a_vault_funded_exactly_enough() -> anyhow::R
     let session_signer = Keypair::new();
     let wager_amount = 10_000_000u64;
 
-    let (session_pda, mut session_account_data) = global_session_account(
+    let (session_pda, session_account_data) = global_session_account(
         player,
         session_signer.pubkey(),
         5_000_000_000,
         1_000_000_000,
     )?;
 
-    // Both permanent accounts must be funded while preserving the vault reserve.
-    let rent = anchor_lang::prelude::Rent::default();
-    let reserve = rent.minimum_balance(session_account_data.data.len());
-    // The game account carries the FIDE rules extension.
-    session_account_data.lamports = reserve
-        + rent.minimum_balance(xfchess_game::fide::GAME_ACCOUNT_SPACE)
-        + rent.minimum_balance(8 + xfchess_game::state::RecoveryIdentity::INIT_SPACE)
-        + wager_amount;
-
-    let mut ctx = start(vec![(session_pda, session_account_data)]).await;
+    let reserve = session_account_data.lamports;
+    let mut ctx = start(vec![
+        (session_pda, session_account_data),
+        usdc_account(session_pda, wager_amount),
+        usdc_account(escrow_pda(46), 0),
+    ])
+    .await;
 
     let game_id = 46u64;
     let ix = global_create_game_ix(
+        ctx.payer.pubkey(),
         session_pda,
         session_signer.pubkey(),
         player,
@@ -330,19 +341,16 @@ async fn global_create_game_accepts_a_vault_funded_exactly_enough() -> anyhow::R
         .await
         .context("a vault holding rent + wager + rent-exemption must be accepted")?;
 
-    let escrow_balance = ctx
-        .banks_client
-        .get_balance(escrow_pda(game_id))
-        .await
-        .context("required operation value")?;
+    let escrow_balance = usdc_of(&mut ctx, escrow_pda(game_id)).await?;
     assert_eq!(escrow_balance, wager_amount);
+    assert_eq!(usdc_of(&mut ctx, session_pda).await?, 0);
+    // The vault keeps its SOL: the fee payer covers the deposits.
     assert_eq!(ctx.banks_client.get_balance(session_pda).await?, reserve);
     Ok(())
 }
 
 #[tokio::test]
 async fn global_create_game_works_for_a_free_zero_wager_game() -> anyhow::Result<()> {
-    // The PDA vault must fund account rent even for a zero-wager game.
     let player = Pubkey::new_unique();
     let session_signer = Keypair::new();
 
@@ -353,10 +361,16 @@ async fn global_create_game_works_for_a_free_zero_wager_game() -> anyhow::Result
         1_000_000_000,
     )?;
 
-    let mut ctx = start(vec![(session_pda, session_account_data)]).await;
+    let mut ctx = start(vec![
+        (session_pda, session_account_data),
+        usdc_account(session_pda, 50_000_000),
+        usdc_account(escrow_pda(42), 0),
+    ])
+    .await;
 
     let game_id = 7u64;
     let ix = global_create_game_ix(
+        ctx.payer.pubkey(),
         session_pda,
         session_signer.pubkey(),
         player,
@@ -391,6 +405,9 @@ async fn wallet_v2_create_join_cancel_conserves_wagers_and_closes_identity() -> 
     let mut ctx = start(vec![
         (white.pubkey(), system_account(1_000_000_000)),
         (black.pubkey(), system_account(1_000_000_000)),
+        usdc_account(white.pubkey(), 1_000_000_000),
+        usdc_account(black.pubkey(), 1_000_000_000),
+        usdc_account(escrow_pda(501), 0),
         player_profile_account(white.pubkey())?,
         player_profile_account(black.pubkey())?,
     ])
@@ -412,7 +429,7 @@ async fn wallet_v2_create_join_cancel_conserves_wagers_and_closes_identity() -> 
     }
     .to_account_metas(None);
     create_accounts.push(solana_sdk::instruction::AccountMeta::new(record_key, false));
-    create_accounts.extend(pricing_metas());
+    create_accounts.extend(stake_metas(&white.pubkey(), &escrow_pda(game_id)));
     send(
         &mut ctx,
         Instruction {
@@ -432,7 +449,7 @@ async fn wallet_v2_create_join_cancel_conserves_wagers_and_closes_identity() -> 
     )
     .await?;
     assert_eq!(
-        ctx.banks_client.get_balance(white.pubkey()).await?,
+        usdc_of(&mut ctx, white.pubkey()).await?,
         1_000_000_000 - wager
     );
     let mut join_accounts = xfchess_game::__client_accounts_join_game_core::JoinGameCore {
@@ -446,6 +463,7 @@ async fn wallet_v2_create_join_cancel_conserves_wagers_and_closes_identity() -> 
     }
     .to_account_metas(None);
     join_accounts.push(solana_sdk::instruction::AccountMeta::new(record_key, false));
+    join_accounts.extend(pay_in_metas(&black.pubkey(), &escrow_pda(game_id)));
     send(
         &mut ctx,
         Instruction {
@@ -457,13 +475,10 @@ async fn wallet_v2_create_join_cancel_conserves_wagers_and_closes_identity() -> 
     )
     .await?;
     assert_eq!(
-        ctx.banks_client.get_balance(black.pubkey()).await?,
+        usdc_of(&mut ctx, black.pubkey()).await?,
         1_000_000_000 - wager
     );
-    assert_eq!(
-        ctx.banks_client.get_balance(escrow_pda(game_id)).await?,
-        2 * wager
-    );
+    assert_eq!(usdc_of(&mut ctx, escrow_pda(game_id)).await?, 2 * wager);
     let before = ctx
         .banks_client
         .get_account(record_key)
@@ -485,6 +500,12 @@ async fn wallet_v2_create_join_cancel_conserves_wagers_and_closes_identity() -> 
     .to_account_metas(None);
     // The legacy optional recipient is writable only after an opponent joins.
     cancel_accounts[4].is_writable = true;
+    cancel_accounts.extend(recovery_and_payout_metas(
+        game_id,
+        &white.pubkey(),
+        &black.pubkey(),
+        payer,
+    ));
     let cancel = Instruction {
         program_id: xfchess_game::ID,
         accounts: cancel_accounts,
@@ -498,9 +519,9 @@ async fn wallet_v2_create_join_cancel_conserves_wagers_and_closes_identity() -> 
         .await?;
     send(&mut ctx, cancel, &[&white]).await?;
     for player in [white.pubkey(), black.pubkey()] {
-        assert_eq!(ctx.banks_client.get_balance(player).await?, 1_000_000_000);
+        assert_eq!(usdc_of(&mut ctx, player).await?, 1_000_000_000);
     }
-    assert_eq!(ctx.banks_client.get_balance(escrow_pda(game_id)).await?, 0);
+    assert_eq!(usdc_of(&mut ctx, escrow_pda(game_id)).await?, 0);
     let after = ctx
         .banks_client
         .get_account(record_key)
@@ -551,7 +572,7 @@ fn waiting_game_account(
             created_at: 0,
             updated_at: 0,
             wager_amount,
-            wager_token: None,
+            wager_token: Some(xfchess_game::constants::USDC_MINT),
             game_type: GameType::PvP,
             match_type: MatchType::Rated,
             country_fee: 0,
@@ -606,6 +627,7 @@ fn global_join_game_ix(
         recovery_identity_pda(game_id).0,
         false,
     ));
+    accounts.extend(pay_in_metas(&session_pda, &escrow_pda(game_id)));
     let data = xfchess_game::instruction::GlobalJoinGame { game_id }.data();
     Instruction {
         program_id: xfchess_game::ID,
@@ -622,17 +644,17 @@ async fn global_join_game_rejects_an_underfunded_session_vault() -> anyhow::Resu
     let game_id = 101u64;
     let wager_amount = 20_000_000u64;
 
-    // Generous caps again â€” only the balance check may reject this.
-    let (session_pda, mut session_account_data) =
+    // Generous caps: only the balance may reject this.
+    let (session_pda, session_account_data) =
         global_session_account(black, session_signer.pubkey(), 5_000_000_000, 1_000_000_000)?;
-    session_account_data.lamports = 2_000_000;
-
     let (game_pda_key, game_account_data) = waiting_game_account(game_id, white, wager_amount)?;
     let (white_profile_pda, white_profile_data) = player_profile_account(white)?;
     let (black_profile_pda, black_profile_data) = player_profile_account(black)?;
 
     let mut ctx = start(vec![
         (session_pda, session_account_data),
+        usdc_account(session_pda, wager_amount - 10_000),
+        usdc_account(escrow_pda(game_id), 0),
         (game_pda_key, game_account_data),
         waiting_recovery_identity(game_id, white, wager_amount)?,
         (white_profile_pda, white_profile_data),
@@ -648,10 +670,8 @@ async fn global_join_game_rejects_an_underfunded_session_vault() -> anyhow::Resu
 
     assert_eq!(
         custom_code(&err),
-        Some(ec(
-            xfchess_game::errors::GameErrorCode::GlobalSessionVaultUnderfunded
-        )),
-        "expected GlobalSessionVaultUnderfunded, got {err:?}"
+        Some(1), // the token program's "insufficient funds"
+        "got {err:?}"
     );
     Ok(())
 }
@@ -672,6 +692,8 @@ async fn global_join_game_funds_wager_from_session_vault() -> anyhow::Result<()>
 
     let mut ctx = start(vec![
         (session_pda, session_account_data),
+        usdc_account(session_pda, wager_amount),
+        usdc_account(escrow_pda(game_id), 0),
         (game_pda_key, game_account_data),
         waiting_recovery_identity(game_id, white, wager_amount)?,
         (white_profile_pda, white_profile_data),
@@ -688,11 +710,7 @@ async fn global_join_game_funds_wager_from_session_vault() -> anyhow::Result<()>
     assert_eq!(game.black, black);
     assert_eq!(game.status, GameStatus::Active);
 
-    let escrow_balance = ctx
-        .banks_client
-        .get_balance(escrow_pda(game_id))
-        .await
-        .context("required operation value")?;
+    let escrow_balance = usdc_of(&mut ctx, escrow_pda(game_id)).await?;
     assert_eq!(escrow_balance, wager_amount);
 
     let session_acc = ctx
@@ -749,8 +767,14 @@ async fn global_create_game_spend_is_capped_exactly_at_the_limit() -> anyhow::Re
         let signer = Keypair::new();
         let (session_pda, session_account) =
             session_with_spend(player, signer.pubkey(), limit, spent, max_wager)?;
-        let mut ctx = start(vec![(session_pda, session_account.clone())]).await;
+        let mut ctx = start(vec![
+            (session_pda, session_account.clone()),
+            usdc_account(session_pda, wager),
+            usdc_account(escrow_pda(7), 0),
+        ])
+        .await;
         let ix = global_create_game_ix(
+            ctx.payer.pubkey(),
             session_pda,
             signer.pubkey(),
             player,
@@ -788,7 +812,7 @@ async fn global_create_game_spend_is_capped_exactly_at_the_limit() -> anyhow::Re
                 session_account
             );
             assert!(ctx.banks_client.get_account(game_pda(7).0).await?.is_none());
-            assert_eq!(ctx.banks_client.get_balance(escrow_pda(7)).await?, 0);
+            assert_eq!(usdc_of(&mut ctx, escrow_pda(7)).await?, 0);
         }
     }
     Ok(())

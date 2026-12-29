@@ -102,7 +102,7 @@ pub fn handle_resync_response(
                     != crate::multiplayer::network::online_game_session::numeric_game_id(
                         &session.game_id,
                     )
-                || session.wager_amount > 0.0
+                || session.stake_units > 0
                 || {
                     #[cfg(feature = "solana")]
                     {
@@ -491,7 +491,7 @@ pub fn handle_resync_request(
                     != crate::multiplayer::network::online_game_session::numeric_game_id(
                         &session.game_id,
                     )
-                || session.wager_amount > 0.0
+                || session.stake_units > 0
                 || {
                     #[cfg(feature = "solana")]
                     {

@@ -9,7 +9,10 @@ pub fn render(report: &AcReport) -> String {
     out.push_str(&format!("Game ID   : {}\n", report.game_id));
 
     let ctx = match &report.context {
-        GameContext::Pvp { wager_sol } => format!("PvP (wager: {wager_sol:.3} SOL)"),
+        GameContext::Pvp { stake_units } => {
+            let cents = stake_units / 10_000;
+            format!("PvP (stake: {}.{:02} USDC)", cents / 100, cents % 100)
+        }
         GameContext::Tournament {
             tournament_id,
             round,

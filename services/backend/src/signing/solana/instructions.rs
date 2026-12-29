@@ -4,6 +4,10 @@ use solana_sdk::{
     pubkey::Pubkey,
 };
 
+use xfchess_client_solana::instructions::{
+    game_payout_metas, pay_in_metas, usdc_account, DEVNET_USDC_MINT, TOKEN_PROGRAM,
+};
+
 use super::{
     DELEGATION_PROGRAM_ID, GAME_SEED, MAGIC_CONTEXT_PUBKEY, MAGIC_PROGRAM_PUBKEY, PROFILE_SEED,
     SESSION_DELEGATION_SEED, TOURNAMENT_SEED, WAGER_ESCROW_SEED,
@@ -43,15 +47,15 @@ fn recovery_identity_meta(program_id: &Pubkey, game_id: u64) -> AccountMeta {
     )
 }
 
-/// Sets the fair play settings: the review key, the wager wait and the stake below which
-/// a wager does not wait. Every other setting is left as it is. Signed by the settings
+/// Sets the fair play settings: the review key, the wager wait and the stake (in USDC units)
+/// below which a wager does not wait. Every other setting is left as it is. Signed by the settings
 /// authority.
 pub fn update_fair_play_settings_ix(
     program_id: &Pubkey,
     authority: &Pubkey,
     review_authority: &Pubkey,
     wait_secs: i64,
-    min_lamports: u64,
+    min_units: u64,
 ) -> Instruction {
     let mut data = anchor_discriminator("update_config").to_vec();
     // `UpdateConfigArgs`: fourteen settings left unchanged (None), then the three set here.
@@ -61,7 +65,7 @@ pub fn update_fair_play_settings_ix(
     data.push(1);
     data.extend_from_slice(&wait_secs.to_le_bytes());
     data.push(1);
-    data.extend_from_slice(&min_lamports.to_le_bytes());
+    data.extend_from_slice(&min_units.to_le_bytes());
     // The dollar prices, left unchanged (None).
     data.extend_from_slice(&[0u8; 2]);
     Instruction {
@@ -125,7 +129,7 @@ pub fn hold_game_ix(
 }
 
 /// Decides a held or disputed game. `winner` None is a draw. Signed by the review key or
-/// the dispute key.
+/// the dispute key. `usdc_deposit_to`: for a game staked in USDC, its `fee_payer`.
 pub fn resolve_dispute_ix(
     program_id: &Pubkey,
     game_id: u64,
@@ -134,6 +138,7 @@ pub fn resolve_dispute_ix(
     resolver: &Pubkey,
     resolution: &str,
     winner: Option<&Pubkey>,
+    usdc_deposit_to: Option<&Pubkey>,
 ) -> Instruction {
     let game_pda = Pubkey::find_program_address(&[GAME_SEED, &game_id.to_le_bytes()], program_id).0;
     let escrow_pda =
@@ -150,49 +155,63 @@ pub fn resolve_dispute_ix(
         }
         None => data.push(0),
     }
+    let mut accounts = vec![
+        AccountMeta::new(game_pda, false),
+        AccountMeta::new(dispute_pda(program_id, game_id), false),
+        AccountMeta::new(escrow_pda, false),
+        AccountMeta::new_readonly(*resolver, true),
+        AccountMeta::new(*white, false),
+        AccountMeta::new(*black, false),
+        AccountMeta::new(treasury_vault, false),
+        AccountMeta::new_readonly(solana_system_interface::program::id(), false),
+        AccountMeta::new_readonly(config_pda(program_id), false),
+        recovery_identity_meta(program_id, game_id),
+    ];
+    if let Some(deposit_to) = usdc_deposit_to {
+        accounts.extend(game_payout_metas(
+            program_id, game_id, white, black, deposit_to,
+        ));
+    }
     Instruction {
         program_id: *program_id,
-        accounts: vec![
-            AccountMeta::new(game_pda, false),
-            AccountMeta::new(dispute_pda(program_id, game_id), false),
-            AccountMeta::new(escrow_pda, false),
-            AccountMeta::new_readonly(*resolver, true),
-            AccountMeta::new(*white, false),
-            AccountMeta::new(*black, false),
-            AccountMeta::new(treasury_vault, false),
-            AccountMeta::new_readonly(solana_system_interface::program::id(), false),
-            AccountMeta::new_readonly(config_pda(program_id), false),
-            recovery_identity_meta(program_id, game_id),
-        ],
+        accounts,
         data,
     }
 }
 
-/// Ends a hold or dispute nobody decided in time. Anyone may sign.
+/// Ends a hold or dispute nobody decided in time. Anyone may sign. `usdc_deposit_to` as in
+/// [`resolve_dispute_ix`].
 pub fn claim_stale_dispute_ix(
     program_id: &Pubkey,
     game_id: u64,
     white: &Pubkey,
     black: &Pubkey,
     caller: &Pubkey,
+    usdc_deposit_to: Option<&Pubkey>,
 ) -> Instruction {
     let game_pda = Pubkey::find_program_address(&[GAME_SEED, &game_id.to_le_bytes()], program_id).0;
     let escrow_pda =
         Pubkey::find_program_address(&[WAGER_ESCROW_SEED, &game_id.to_le_bytes()], program_id).0;
     let mut data = anchor_discriminator("claim_stale_dispute").to_vec();
     data.extend_from_slice(&game_id.to_le_bytes());
+    let mut accounts = vec![
+        AccountMeta::new(game_pda, false),
+        AccountMeta::new(dispute_pda(program_id, game_id), false),
+        AccountMeta::new(escrow_pda, false),
+        AccountMeta::new_readonly(*caller, true),
+        AccountMeta::new(*white, false),
+        AccountMeta::new(*black, false),
+        AccountMeta::new_readonly(solana_system_interface::program::id(), false),
+        recovery_identity_meta(program_id, game_id),
+    ];
+    if let Some(deposit_to) = usdc_deposit_to {
+        accounts.extend(game_payout_metas(
+            program_id, game_id, white, black, deposit_to,
+        ));
+    }
     Instruction {
         program_id: *program_id,
-        accounts: vec![
-            AccountMeta::new(game_pda, false),
-            AccountMeta::new(dispute_pda(program_id, game_id), false),
-            AccountMeta::new(escrow_pda, false),
-            AccountMeta::new_readonly(*caller, true),
-            AccountMeta::new(*white, false),
-            AccountMeta::new(*black, false),
-            AccountMeta::new_readonly(solana_system_interface::program::id(), false),
-            recovery_identity_meta(program_id, game_id),
-        ],
+        accounts,
         data,
     }
 }
@@ -247,7 +266,7 @@ pub struct TournamentInit<'a> {
     pub prize_shares: [u16; 10],
     pub winner_takes_all: bool,
     pub host_treasury: &'a Pubkey,
-    /// The mint of a sponsored token prize; `None` for a SOL-only tournament.
+    /// The mint of a sponsored prize; `None` for an event without one.
     pub usdc_mint: Option<&'a Pubkey>,
 }
 
@@ -544,12 +563,15 @@ pub fn force_undelegate_after_timeout_ix(
     })
 }
 
+/// `staked`: the game has a stake. The USDC accounts are needed even for a stake in SOL,
+/// because the wiped game no longer says which it was.
 pub fn recover_stuck_delegation_ix(
     program_id: &Pubkey,
     game_id: u64,
     white: &Pubkey,
     black: &Pubkey,
     dispute_authority: &Pubkey,
+    staked: bool,
 ) -> Instruction {
     let game_pda = Pubkey::find_program_address(&[GAME_SEED, &game_id.to_le_bytes()], program_id).0;
     let escrow_pda =
@@ -559,25 +581,33 @@ pub fn recover_stuck_delegation_ix(
     let mut data = anchor_discriminator("recover_stuck_delegation").to_vec();
     data.extend_from_slice(&game_id.to_le_bytes());
 
+    // The wiped game no longer says who paid its costs, so the deposit goes to the treasury.
+    let usdc_deposit_to = staked.then_some(&treasury_vault);
+    let mut accounts = vec![
+        AccountMeta::new(game_pda, false),
+        AccountMeta::new(escrow_pda, false),
+        AccountMeta::new(treasury_vault, false),
+        AccountMeta::new(*white, false),
+        AccountMeta::new(*black, false),
+        AccountMeta::new_readonly(*dispute_authority, true),
+        AccountMeta::new_readonly(solana_system_interface::program::id(), false),
+        AccountMeta::new(
+            Pubkey::find_program_address(
+                &[b"recovery_identity", &game_id.to_le_bytes()],
+                program_id,
+            )
+            .0,
+            false,
+        ),
+    ];
+    if let Some(deposit_to) = usdc_deposit_to {
+        accounts.extend(game_payout_metas(
+            program_id, game_id, white, black, deposit_to,
+        ));
+    }
     Instruction {
         program_id: *program_id,
-        accounts: vec![
-            AccountMeta::new(game_pda, false),
-            AccountMeta::new(escrow_pda, false),
-            AccountMeta::new(treasury_vault, false),
-            AccountMeta::new(*white, false),
-            AccountMeta::new(*black, false),
-            AccountMeta::new_readonly(*dispute_authority, true),
-            AccountMeta::new_readonly(solana_system_interface::program::id(), false),
-            AccountMeta::new(
-                Pubkey::find_program_address(
-                    &[b"recovery_identity", &game_id.to_le_bytes()],
-                    program_id,
-                )
-                .0,
-                false,
-            ),
-        ],
+        accounts,
         data,
     }
 }
@@ -690,6 +720,7 @@ pub fn finalize_game_ix(
     _winner: Option<&str>,
     fee_payer: &Pubkey,
     review_authority: Option<&Pubkey>,
+    usdc_deposit_to: Option<&Pubkey>,
 ) -> Instruction {
     let game_pda = Pubkey::find_program_address(&[GAME_SEED, &game_id.to_le_bytes()], program_id).0;
     let white_profile = Pubkey::find_program_address(&[PROFILE_SEED, white.as_ref()], program_id).0;
@@ -701,26 +732,32 @@ pub fn finalize_game_ix(
     let mut data = anchor_discriminator("finalize_game").to_vec();
     data.extend_from_slice(&game_id.to_le_bytes());
 
+    let mut accounts = vec![
+        AccountMeta::new(game_pda, false),
+        AccountMeta::new(white_profile, false),
+        AccountMeta::new(black_profile, false),
+        AccountMeta::new(*white, false),
+        AccountMeta::new(*black, false),
+        AccountMeta::new(escrow_pda, false),
+        AccountMeta::new(treasury_vault, false),
+        AccountMeta::new(*fee_payer, false),
+        AccountMeta::new_readonly(solana_system_interface::program::id(), false),
+        AccountMeta::new_readonly(config_pda(program_id), false),
+        // Anchor reads the program's own address as "no review key".
+        match review_authority {
+            Some(key) => AccountMeta::new_readonly(*key, true),
+            None => AccountMeta::new_readonly(*program_id, false),
+        },
+        recovery_identity_meta(program_id, game_id),
+    ];
+    if let Some(deposit_to) = usdc_deposit_to {
+        accounts.extend(game_payout_metas(
+            program_id, game_id, white, black, deposit_to,
+        ));
+    }
     Instruction {
         program_id: *program_id,
-        accounts: vec![
-            AccountMeta::new(game_pda, false),
-            AccountMeta::new(white_profile, false),
-            AccountMeta::new(black_profile, false),
-            AccountMeta::new(*white, false),
-            AccountMeta::new(*black, false),
-            AccountMeta::new(escrow_pda, false),
-            AccountMeta::new(treasury_vault, false),
-            AccountMeta::new(*fee_payer, false),
-            AccountMeta::new_readonly(solana_system_interface::program::id(), false),
-            AccountMeta::new_readonly(config_pda(program_id), false),
-            // Anchor reads the program's own address as "no review key".
-            match review_authority {
-                Some(key) => AccountMeta::new_readonly(*key, true),
-                None => AccountMeta::new_readonly(*program_id, false),
-            },
-            recovery_identity_meta(program_id, game_id),
-        ],
+        accounts,
         data,
     }
 }
@@ -798,11 +835,47 @@ pub fn withdraw_treasury_ix(
     }
 }
 
+/// Moves USDC fees from the treasury to the USDC account `destination`.
+pub fn withdraw_treasury_usdc_ix(
+    program_id: &Pubkey,
+    authority: &Pubkey,
+    destination: &Pubkey,
+    amount: u64,
+) -> Instruction {
+    let treasury_vault = Pubkey::find_program_address(&[b"treasury_vault"], program_id).0;
+    let mut data = anchor_discriminator("withdraw_treasury_usdc").to_vec();
+    data.extend_from_slice(&amount.to_le_bytes());
+    Instruction {
+        program_id: *program_id,
+        accounts: vec![
+            AccountMeta::new_readonly(treasury_vault, false),
+            AccountMeta::new(usdc_account(&treasury_vault), false),
+            AccountMeta::new_readonly(*authority, true),
+            AccountMeta::new(*destination, false),
+            AccountMeta::new_readonly(DEVNET_USDC_MINT, false),
+            AccountMeta::new_readonly(TOKEN_PROGRAM, false),
+        ],
+        data,
+    }
+}
+
+/// The accounts to pay an event's USDC entry fees out to `recipient`.
+fn entry_fee_out_metas(entry_escrow: &Pubkey, recipient: &Pubkey) -> [AccountMeta; 4] {
+    [
+        AccountMeta::new_readonly(DEVNET_USDC_MINT, false),
+        AccountMeta::new_readonly(TOKEN_PROGRAM, false),
+        AccountMeta::new(usdc_account(entry_escrow), false),
+        AccountMeta::new(usdc_account(recipient), false),
+    ]
+}
+
+/// `usdc_entry_fee`: the event has an entry fee in USDC, which leaving returns.
 pub fn leave_tournament_ix(
     program_id: &Pubkey,
     tournament_id: u64,
     max_players: u16,
     player: &Pubkey,
+    usdc_entry_fee: bool,
 ) -> Instruction {
     let tournament_pda =
         Pubkey::find_program_address(&[TOURNAMENT_SEED, &tournament_id.to_le_bytes()], program_id)
@@ -835,20 +908,24 @@ pub fn leave_tournament_ix(
     let mut data = anchor_discriminator("leave_tournament").to_vec();
     data.extend_from_slice(&tournament_id.to_le_bytes());
 
+    // Account order must match `LeaveTournament`: tournament, shards 0-3,
+    // player, escrow, system_program.
+    let mut accounts = vec![
+        AccountMeta::new(tournament_pda, false),
+        shard(0),
+        shard(1),
+        shard(2),
+        shard(3),
+        AccountMeta::new(*player, true),
+        AccountMeta::new(escrow_pda, false),
+        AccountMeta::new_readonly(solana_system_interface::program::id(), false),
+    ];
+    if usdc_entry_fee {
+        accounts.extend(entry_fee_out_metas(&escrow_pda, player));
+    }
     Instruction {
         program_id: *program_id,
-        // Account order must match `LeaveTournament`: tournament, shards 0-3,
-        // player, escrow, system_program.
-        accounts: vec![
-            AccountMeta::new(tournament_pda, false),
-            shard(0),
-            shard(1),
-            shard(2),
-            shard(3),
-            AccountMeta::new(*player, true),
-            AccountMeta::new(escrow_pda, false),
-            AccountMeta::new_readonly(solana_system_interface::program::id(), false),
-        ],
+        accounts,
         data,
     }
 }
@@ -925,7 +1002,7 @@ pub fn initialize_tournament_ix(
 
     Instruction {
         program_id: *program_id,
-        // Account order matches InitializeTournament. SOL-only tournaments use the
+        // Account order matches InitializeTournament. An event without a prize uses the
         // program ID as Anchor's None marker for the two optional USDC accounts.
         accounts: vec![
             AccountMeta::new(tournament_pda, false),
@@ -1094,12 +1171,14 @@ pub fn bracket_position(max_players: u16, match_index: u16) -> (u8, Option<u16>,
     (round, next, (pos_in_round % 2) as u8)
 }
 
+/// `usdc_entry_fee`: the event has an entry fee in USDC, which now goes to the host.
 pub fn start_tournament_ix(
     program_id: &Pubkey,
     tournament_id: u64,
     max_players: u16,
     authority: &Pubkey,
     host_treasury: &Pubkey,
+    usdc_entry_fee: bool,
 ) -> Instruction {
     let tournament_pda =
         Pubkey::find_program_address(&[TOURNAMENT_SEED, &tournament_id.to_le_bytes()], program_id)
@@ -1134,25 +1213,35 @@ pub fn start_tournament_ix(
     let mut data = anchor_discriminator("start_tournament").to_vec();
     data.extend_from_slice(&tournament_id.to_le_bytes());
 
+    let mut accounts = vec![
+        AccountMeta::new(tournament_pda, false),
+        shard(0),
+        shard(1),
+        shard(2),
+        shard(3),
+        AccountMeta::new(escrow_pda, false),
+        AccountMeta::new(*host_treasury, false),
+        AccountMeta::new(*authority, true),
+        AccountMeta::new_readonly(solana_system_interface::program::id(), false),
+    ];
+    if usdc_entry_fee {
+        accounts.extend(entry_fee_out_metas(&escrow_pda, host_treasury));
+    }
     Instruction {
         program_id: *program_id,
-        accounts: vec![
-            AccountMeta::new(tournament_pda, false),
-            shard(0),
-            shard(1),
-            shard(2),
-            shard(3),
-            AccountMeta::new(escrow_pda, false),
-            AccountMeta::new(*host_treasury, false),
-            AccountMeta::new(*authority, true),
-            AccountMeta::new_readonly(solana_system_interface::program::id(), false),
-        ],
+        accounts,
         data,
     }
 }
 
 /// `usdc_refund` is `(mint, sponsor)` for a tournament whose USDC prize was
 /// funded: the prize goes back to the sponsor's token account for that mint.
+/// `players` in registration order get their entry fee back: into their USDC accounts when
+/// it was paid in USDC (`usdc_entry_fee`), as SOL for an event from before that.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "One argument per account the program needs"
+)]
 pub fn cancel_tournament_ix(
     program_id: &Pubkey,
     tournament_id: u64,
@@ -1161,6 +1250,7 @@ pub fn cancel_tournament_ix(
     host_treasury: &Pubkey,
     players: &[Pubkey],
     usdc_refund: Option<(&Pubkey, &Pubkey)>,
+    usdc_entry_fee: bool,
 ) -> Instruction {
     let tournament_pda =
         Pubkey::find_program_address(&[TOURNAMENT_SEED, &tournament_id.to_le_bytes()], program_id)
@@ -1231,7 +1321,21 @@ pub fn cancel_tournament_ix(
         AccountMeta::new_readonly(token_program, false),
         AccountMeta::new_readonly(solana_system_interface::program::id(), false),
     ]);
-    accounts.extend(players.iter().map(|p| AccountMeta::new(*p, false)));
+    if usdc_entry_fee {
+        accounts.extend([
+            AccountMeta::new_readonly(DEVNET_USDC_MINT, false),
+            AccountMeta::new(usdc_account(&escrow_pda), false),
+            AccountMeta::new(usdc_account(host_treasury), false),
+        ]);
+    }
+    accounts.extend(players.iter().map(|player| {
+        let paid_to = if usdc_entry_fee {
+            usdc_account(player)
+        } else {
+            *player
+        };
+        AccountMeta::new(paid_to, false)
+    }));
 
     Instruction {
         program_id: *program_id,
@@ -1240,38 +1344,7 @@ pub fn cancel_tournament_ix(
     }
 }
 
-pub fn fund_sol_prize_ix(
-    program_id: &Pubkey,
-    tournament_id: u64,
-    operator: &Pubkey,
-    amount_lamports: u64,
-) -> Instruction {
-    let tournament_pda =
-        Pubkey::find_program_address(&[TOURNAMENT_SEED, &tournament_id.to_le_bytes()], program_id)
-            .0;
-
-    let escrow_pda = Pubkey::find_program_address(
-        &[TOURNAMENT_ESCROW_SEED, &tournament_id.to_le_bytes()],
-        program_id,
-    )
-    .0;
-
-    let mut data = anchor_discriminator("fund_sol_prize").to_vec();
-    data.extend_from_slice(&tournament_id.to_le_bytes());
-    data.extend_from_slice(&amount_lamports.to_le_bytes());
-
-    Instruction {
-        program_id: *program_id,
-        accounts: vec![
-            AccountMeta::new(tournament_pda, false),
-            AccountMeta::new(escrow_pda, false),
-            AccountMeta::new(*operator, true),
-            AccountMeta::new_readonly(solana_system_interface::program::id(), false),
-        ],
-        data,
-    }
-}
-
+/// `usdc_entry_fee`: the event has an entry fee in USDC, which registering pays.
 pub fn register_player_ix(
     program_id: &Pubkey,
     tournament_id: u64,
@@ -1279,6 +1352,7 @@ pub fn register_player_ix(
     player: &Pubkey,
     max_players: u16,
     host_treasury: &Pubkey,
+    usdc_entry_fee: bool,
 ) -> Instruction {
     let tournament_pda =
         Pubkey::find_program_address(&[TOURNAMENT_SEED, &tournament_id.to_le_bytes()], program_id)
@@ -1314,7 +1388,7 @@ pub fn register_player_ix(
             AccountMeta::new_readonly(*program_id, false)
         }
     };
-    let accounts = vec![
+    let mut accounts = vec![
         AccountMeta::new(tournament_pda, false),
         AccountMeta::new_readonly(profile_pda, false),
         AccountMeta::new(*player, true),
@@ -1335,6 +1409,9 @@ pub fn register_player_ix(
         AccountMeta::new_readonly(*program_id, false),
         AccountMeta::new_readonly(*program_id, false),
     ];
+    if usdc_entry_fee {
+        accounts.extend(pay_in_metas(player, &escrow_pda));
+    }
 
     Instruction {
         program_id: *program_id,
@@ -2008,12 +2085,14 @@ mod swiss_instruction_layout_tests {
             (200, 3),
             (256, 3),
         ] {
-            let ix = register_player_ix(&program_id, 1, 0, &any, max_players, &any);
-            let present = ix.accounts[5..8]
-                .iter()
-                .filter(|meta| meta.pubkey != program_id)
-                .count();
-            assert_eq!(present, used, "{max_players} players");
+            for paid in [false, true] {
+                let ix = register_player_ix(&program_id, 1, 0, &any, max_players, &any, paid);
+                let present = ix.accounts[5..8]
+                    .iter()
+                    .filter(|meta| meta.pubkey != program_id)
+                    .count();
+                assert_eq!(present, used, "{max_players} players, paid entry: {paid}");
+            }
         }
     }
 

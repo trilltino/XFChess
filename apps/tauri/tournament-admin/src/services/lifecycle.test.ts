@@ -3,16 +3,18 @@ import { nextStep, playersNeededToStart } from "./lifecycle";
 import type { TournamentDetail } from "./tournamentDetail";
 
 const base = (over: Partial<TournamentDetail> = {}): TournamentDetail => ({
-  tournament_id: 1, name: "T", status: "Registration", max_players: 4, entry_fee_lamports: 0,
+  tournament_id: 1, name: "T", status: "Registration", max_players: 4, entry_fee_units: 0,
   players: [], prize_shares: [6000, 3000, 1000, 0, 0, 0, 0, 0, 0, 0], format: "SingleElimination",
   ...over,
 });
 
 describe("nextStep", () => {
-  it("asks to fund a paid event before anything else", () => {
-    const step = nextStep(base({ entry_fee_lamports: 1_000_000 }), { onChainPrizeLamports: 0 });
-    expect(step.action).toBe("fund-prize");
-    expect(nextStep(base({ entry_fee_lamports: 1_000_000 }), { onChainPrizeLamports: 5 }).action).not.toBe("fund-prize");
+  it("waits for the sponsor before anything else", () => {
+    const prize = { mint: "m", sponsor: "s", amount: "500.00", funded: false, funded_amount: "0", fund_action: "" };
+    const full = base({ entry_fee_units: 5_000_000, players: ["a", "b", "c", "d"], usdc_prize: prize });
+    expect(nextStep(full).title).toMatch("500.00 USDC");
+    expect(nextStep(full).action).toBeUndefined();
+    expect(nextStep({ ...full, usdc_prize: { ...prize, funded: true } }).action).toBe("start");
   });
 
   it("brackets wait until full, then offer start", () => {

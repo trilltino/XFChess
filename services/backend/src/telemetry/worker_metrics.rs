@@ -48,10 +48,6 @@ pub static SESSION_CREATE_THROTTLED_TOTAL: AtomicU64 = AtomicU64::new(0);
 
 pub static SPONSORSHIP_BUDGET_EXHAUSTED_TOTAL: AtomicU64 = AtomicU64::new(0);
 
-pub static RATES_FETCH_FAILED_TOTAL: AtomicU64 = AtomicU64::new(0);
-pub static RATES_SANITY_REJECTED_TOTAL: AtomicU64 = AtomicU64::new(0);
-pub static RATES_SOURCE_DIVERGENCE_TOTAL: AtomicU64 = AtomicU64::new(0);
-
 pub fn render_prometheus() -> String {
     let c = |v: &AtomicU64| v.load(Ordering::Relaxed);
     format!(
@@ -160,15 +156,6 @@ pub fn render_prometheus() -> String {
          # HELP xfchess_linkage_hard_blocked_total Prize registrations refused for a hard linkage/KYC collision\n\
          # TYPE xfchess_linkage_hard_blocked_total counter\n\
          xfchess_linkage_hard_blocked_total {}\n\
-         # HELP xfchess_rates_fetch_failed_total Refreshes where both rate sources failed\n\
-         # TYPE xfchess_rates_fetch_failed_total counter\n\
-         xfchess_rates_fetch_failed_total {}\n\
-         # HELP xfchess_rates_sanity_rejected_total Fetched rates discarded for failing sanity bounds\n\
-         # TYPE xfchess_rates_sanity_rejected_total counter\n\
-         xfchess_rates_sanity_rejected_total {}\n\
-         # HELP xfchess_rates_source_divergence_total Refreshes where primary/secondary rate sources disagreed beyond threshold\n\
-         # TYPE xfchess_rates_source_divergence_total counter\n\
-         xfchess_rates_source_divergence_total {}\n\
          # HELP xfchess_auth_unconfigured_relay_rejected_total Session-signing requests rejected because RELAY_SHARED_SECRET is unset and no valid JWT was presented (misconfiguration signal)\n\
          # TYPE xfchess_auth_unconfigured_relay_rejected_total counter\n\
          xfchess_auth_unconfigured_relay_rejected_total {}\n\
@@ -178,7 +165,7 @@ pub fn render_prometheus() -> String {
          # HELP xfchess_session_create_throttled_total /session/create calls refused by the per-wallet fee-payer funding guard\n\
          # TYPE xfchess_session_create_throttled_total counter\n\
          xfchess_session_create_throttled_total {}\n\
-         # HELP xfchess_sponsorship_budget_exhausted_total Sponsored profile creations refused because the daily lamport budget was spent\n\
+         # HELP xfchess_sponsorship_budget_exhausted_total Player transactions refused because the shared daily limit was used up or every fee payer was empty\n\
          # TYPE xfchess_sponsorship_budget_exhausted_total counter\n\
          xfchess_sponsorship_budget_exhausted_total {}\n",
         c(&SETTLEMENT_TICKS_TOTAL),
@@ -216,9 +203,6 @@ pub fn render_prometheus() -> String {
         c(&PRIZE_EVENTS_HELD),
         c(&LINKAGE_FLAGGED_TOTAL),
         c(&LINKAGE_HARD_BLOCKED_TOTAL),
-        c(&RATES_FETCH_FAILED_TOTAL),
-        c(&RATES_SANITY_REJECTED_TOTAL),
-        c(&RATES_SOURCE_DIVERGENCE_TOTAL),
         c(&AUTH_UNCONFIGURED_RELAY_REJECTED_TOTAL),
         c(&ANTICHEAT_NOT_CHECKED_GAMES),
         c(&SESSION_CREATE_THROTTLED_TOTAL),

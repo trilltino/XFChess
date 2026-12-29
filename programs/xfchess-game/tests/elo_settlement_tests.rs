@@ -7,7 +7,7 @@ use crate::agave::ProgramTestBanksClientExt;
 use anchor_lang::{InstructionData, Space, ToAccountMetas};
 use common::*;
 use solana_sdk::{instruction::Instruction, pubkey::Pubkey, signature::Keypair, signer::Signer};
-use xfchess_game::constants::MIN_RATED_WAGER_LAMPORTS;
+use xfchess_game::constants::MIN_RATED_WAGER;
 use xfchess_game::elo::k_factor::{SCORE_DRAW, SCORE_WIN};
 use xfchess_game::elo::{calculate_elo_update, Side};
 use xfchess_game::state::{Game, GameResult, GameStatus, GameType, MatchType, PlayerProfile};
@@ -182,7 +182,7 @@ async fn finalize_game_applies_the_provisional_k_update_to_winner_and_loser() ->
         black_elo,
         GameResult::Winner(white),
         MatchType::Rated,
-        MIN_RATED_WAGER_LAMPORTS,
+        MIN_RATED_WAGER,
     )
     .await?;
 
@@ -254,7 +254,7 @@ async fn finalize_game_applies_elo_update_for_a_draw() -> anyhow::Result<()> {
         black_elo,
         GameResult::Draw,
         MatchType::Rated,
-        MIN_RATED_WAGER_LAMPORTS,
+        MIN_RATED_WAGER,
     )
     .await?;
 
@@ -307,7 +307,7 @@ async fn finalize_game_does_not_change_elo_for_a_free_match() -> anyhow::Result<
         black_elo,
         GameResult::Winner(white),
         MatchType::Free,
-        MIN_RATED_WAGER_LAMPORTS,
+        MIN_RATED_WAGER,
     )
     .await?;
 
@@ -357,7 +357,7 @@ async fn finalize_game_cannot_be_replayed_to_double_apply_elo() -> anyhow::Resul
         black_elo,
         GameResult::Winner(white),
         MatchType::Rated,
-        MIN_RATED_WAGER_LAMPORTS,
+        MIN_RATED_WAGER,
     )
     .await?;
 
@@ -402,7 +402,7 @@ async fn finalize_game_counts_rated_games_and_remembers_the_opponent() -> anyhow
         120_000,
         GameResult::Winner(white),
         MatchType::Rated,
-        MIN_RATED_WAGER_LAMPORTS,
+        MIN_RATED_WAGER,
     )
     .await?;
     let ix = finalize_game_ix(game_id, white, black, fee_payer.pubkey());
@@ -440,7 +440,7 @@ async fn finalize_game_below_the_minimum_wager_settles_but_does_not_move_ratings
         rating,
         GameResult::Winner(white),
         MatchType::Rated,
-        MIN_RATED_WAGER_LAMPORTS - 1,
+        MIN_RATED_WAGER - 1,
     )
     .await?;
     let ix = finalize_game_ix(game_id, white, black, fee_payer.pubkey());

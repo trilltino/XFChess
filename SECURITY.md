@@ -32,7 +32,7 @@ The XFChess Solana program handles:
 - Game move verification
 - Wager escrow and settlement
 - Tournament management
-- Prize escrow and distribution, in SOL and USDC
+- Prize escrow and distribution, in USDC
 - Ephemeral Rollups delegation
 
 ### Contract-Specific Vulnerabilities

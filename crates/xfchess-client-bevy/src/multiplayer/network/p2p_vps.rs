@@ -30,14 +30,14 @@ pub struct P2PVpsState {
     pub hosting_game_id: Option<String>,
     pub hosting_node_id: Option<String>,
     pub host_poll_last: Option<std::time::Instant>,
-    pub hosting_stake_amount: f64,
+    pub hosting_stake_units: u64,
     pub hosting_base_secs: u32,
     pub hosting_inc: u16,
     pub pending_joiner: Option<PendingJoinerInfo>,
 
     pub joining_game_id: Option<String>,
     pub joining_host_node_id: Option<String>,
-    pub joining_stake_amount: f64,
+    pub joining_stake_units: u64,
     pub joiner_poll_last: Option<std::time::Instant>,
     pub joining_since: Option<std::time::Instant>,
 }
@@ -73,13 +73,13 @@ impl Default for P2PVpsState {
             hosting_game_id: None,
             hosting_node_id: None,
             host_poll_last: None,
-            hosting_stake_amount: 0.0,
+            hosting_stake_units: 0,
             hosting_base_secs: 0,
             hosting_inc: 0,
             pending_joiner: None,
             joining_game_id: None,
             joining_host_node_id: None,
-            joining_stake_amount: 0.0,
+            joining_stake_units: 0,
             joiner_poll_last: None,
             joining_since: None,
         }
@@ -91,7 +91,7 @@ pub enum VpsResponse {
     JoinResult {
         game_id: String,
         host_node_id: Option<String>,
-        stake_amount: f64,
+        stake_units: u64,
     },
     JoinerDetected {
         game_id: String,
@@ -110,7 +110,7 @@ pub enum VpsResponse {
 pub struct VpsGameListing {
     pub game_id: String,
     pub display_name: String,
-    pub stake_amount: f64,
+    pub stake_units: u64,
     pub game_type: String,
     pub status: String,
     pub base_time_seconds: u32,
@@ -427,7 +427,7 @@ fn handle_vps_responses(
                     .map(|g| VpsGameListing {
                         game_id: g.game_id,
                         display_name: g.display_name,
-                        stake_amount: g.stake_amount,
+                        stake_units: g.stake_units,
                         game_type: g.game_type,
                         status: g.status,
                         base_time_seconds: g.base_time_seconds,
@@ -451,12 +451,12 @@ fn handle_vps_responses(
             VpsResponse::JoinResult {
                 game_id,
                 host_node_id,
-                stake_amount,
+                stake_units,
             } => {
                 if let Some(host_id) = host_node_id {
                     info!(
                         "[P2P VPS] Joined game {} (stake={}). Host node: {}",
-                        game_id, stake_amount, host_id
+                        game_id, stake_units, host_id
                     );
 
                     // Adopt the host's time control (from the cached lobby listing) so the
@@ -485,7 +485,7 @@ fn handle_vps_responses(
                         &mut online_session,
                         network_config.vps_base_url.clone(),
                         game_id.clone(),
-                        stake_amount,
+                        stake_units,
                         &network_state,
                     );
 
@@ -495,18 +495,18 @@ fn handle_vps_responses(
                     // Remember the joined game until the host sends GAME_START.
                     vps_state.joining_game_id = Some(game_id.clone());
                     vps_state.joining_host_node_id = Some(host_id);
-                    vps_state.joining_stake_amount = stake_amount;
+                    vps_state.joining_stake_units = stake_units;
                     vps_state.joiner_poll_last = None; // poll immediately
                     vps_state.joining_since = Some(std::time::Instant::now());
 
-                    if stake_amount > 0.0 {
+                    if stake_units > 0 {
                         #[cfg(feature = "solana")]
                         {
                             info!("[P2P VPS] Wager — transitioning to Solana Lobby for signing...");
                             menu_state.set(crate::core::MenuState::SolanaLobby);
                             if let Some(ref mut lobby) = solana_lobby {
                                 lobby.game_id_input = game_id;
-                                lobby.wager_sol = stake_amount as f32;
+                                lobby.stake_units = stake_units;
                                 lobby.mode = crate::multiplayer::solana::lobby::LobbyMode::Join;
                             }
                         }
@@ -536,10 +536,10 @@ fn handle_vps_responses(
                 if vps_state.hosting_game_id.as_deref() != Some(game_id.as_str()) {
                     continue;
                 }
-                let stake = vps_state.hosting_stake_amount;
+                let stake = vps_state.hosting_stake_units;
                 info!(
-                    "[P2P VPS] Joiner {} ({} / {}) connected to {} (stake={:.3} SOL). Starting as host (White).",
-                    joiner_node_id, joiner_display, joiner_elo, game_id, stake
+                    "[P2P VPS] Joiner {} ({} / {}) connected to {} (stake={stake} units). Starting as host (White).",
+                    joiner_node_id, joiner_display, joiner_elo, game_id
                 );
 
                 // Apply the host's chosen time control so the clock matches the mode.
@@ -564,7 +564,7 @@ fn handle_vps_responses(
                     elo_str: joiner_elo,
                 });
 
-                // Stop searching for opponents but retain hosting_stake_amount for the Start Game button.
+                // Stop searching for opponents but retain hosting_stake_units for the Start Game button.
                 vps_state.hosting_game_id = None;
                 vps_state.hosting_node_id = None;
 
@@ -601,7 +601,7 @@ fn handle_vps_responses(
                     continue;
                 }
 
-                let stake = vps_state.joining_stake_amount;
+                let stake = vps_state.joining_stake_units;
                 info!(
                     "[P2P VPS] Host started game {} (stake={:.3}) — entering as joiner (Black)",
                     game_id, stake
@@ -641,7 +641,7 @@ fn handle_vps_responses(
 
                 vps_state.joining_game_id = None;
                 vps_state.joining_host_node_id = None;
-                vps_state.joining_stake_amount = 0.0;
+                vps_state.joining_stake_units = 0;
                 vps_state.joining_since = None;
 
                 info!("[P2P VPS] Game started (joiner/Black) via HTTP relay");

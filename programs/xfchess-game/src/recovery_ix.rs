@@ -1,5 +1,6 @@
 //! Versioned lifecycle instructions preserve legacy account prefixes and append
 //! the permanent recovery record. Legacy empty-Game recovery stays fail-closed.
+use crate::common::usdc::{GamePayout, GameSeeds};
 use crate::delegation_ix::delegate::{
     __client_accounts_delegate_game_ctx, __cpi_client_accounts_delegate_game_ctx, DelegateGameCtx,
     DelegateGameCtxBumps,
@@ -207,7 +208,12 @@ pub fn close_identity(accounts: &[AccountInfo<'_>], game_id: u64) -> Result<()> 
     Ok(())
 }
 
-pub fn recover(ctx: Context<RecoverStuckDelegation>, game_id: u64) -> Result<()> {
+/// Extra accounts for a staked game: those of `GamePayout`, with the treasury vault as the
+/// deposit's destination, because the wiped game no longer says who paid it.
+pub fn recover<'info>(
+    ctx: Context<'info, RecoverStuckDelegation<'info>>,
+    game_id: u64,
+) -> Result<()> {
     require_identity_pda(&ctx.accounts.recovery_identity.to_account_info(), game_id)?;
     let accounts = &ctx.accounts.core;
     require!(
@@ -237,28 +243,57 @@ pub fn recover(ctx: Context<RecoverStuckDelegation>, game_id: u64) -> Result<()>
     let pot = share
         .checked_mul(2)
         .ok_or(GameErrorCode::ArithmeticOverflow)?;
-    require!(
-        accounts.escrow_pda.lamports() >= pot,
-        GameErrorCode::RecoveryIdentityMismatch
-    );
-    if share > 0 {
-        crate::common::escrow::require_rent_exempt_after(accounts.white_authority.as_ref(), share)?;
-        crate::common::escrow::require_rent_exempt_after(accounts.black_authority.as_ref(), share)?;
+    // The record does not say what the stakes were in, but only one escrow can hold the pot.
+    let seeds = GameSeeds::new(game_id, ctx.bumps.core.escrow_pda);
+    let seeds = seeds.as_seeds();
+    let usdc_payout = if share > 0 {
+        let payout = GamePayout::new(
+            ctx.remaining_accounts,
+            accounts.escrow_pda.to_account_info(),
+            &seeds,
+            record.white,
+            record.black,
+        )?;
+        (payout.escrow.balance()? >= pot).then_some(payout)
+    } else {
+        None
+    };
+    if usdc_payout.is_none() {
+        require!(
+            accounts.escrow_pda.lamports() >= pot,
+            GameErrorCode::RecoveryIdentityMismatch
+        );
+        if share > 0 {
+            crate::common::escrow::require_rent_exempt_after(
+                accounts.white_authority.as_ref(),
+                share,
+            )?;
+            crate::common::escrow::require_rent_exempt_after(
+                accounts.black_authority.as_ref(),
+                share,
+            )?;
+        }
     }
     // State and all transfers are atomic at the Solana instruction boundary.
     record.status = RecoveryStatus::Recovered;
-    for recipient in [
-        accounts.white_authority.as_ref(),
-        accounts.black_authority.as_ref(),
-    ] {
-        crate::common::escrow::pay_from_game_escrow(
-            &accounts.system_program,
-            &accounts.escrow_pda,
-            recipient,
-            share,
-            game_id,
-            ctx.bumps.core.escrow_pda,
-        )?;
+    if let Some(payout) = usdc_payout {
+        let vault = accounts.treasury_vault.key();
+        payout.refund(share, true)?;
+        payout.close_to_treasury(&vault, &vault)?;
+    } else {
+        for recipient in [
+            accounts.white_authority.as_ref(),
+            accounts.black_authority.as_ref(),
+        ] {
+            crate::common::escrow::pay_from_game_escrow(
+                &accounts.system_program,
+                &accounts.escrow_pda,
+                recipient,
+                share,
+                game_id,
+                ctx.bumps.core.escrow_pda,
+            )?;
+        }
     }
     // Sub-rent dust (e.g. a donation) would leave the escrow rent-paying and
     // fail the whole recovery; balances at or above the rent minimum stay put.

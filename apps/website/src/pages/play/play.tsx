@@ -1,4 +1,5 @@
 import { motion } from 'framer-motion';
+import { BadgeCheck, ClipboardCheck, ShieldCheck } from 'lucide-react';
 import { WindowsIcon, MacIcon, LinuxIcon, ChromeOSIcon, AndroidIcon } from '../../components/PlatformIcons';
 import { SeoHead } from '../../components/SeoHead';
 import { VideoGameSchema } from '../../components/StructuredData';
@@ -43,6 +44,24 @@ const PLATFORMS: { id: Platform; label: string; Icon: typeof WindowsIcon }[] = [
   { id: 'android', label: 'Android', Icon: AndroidIcon },
 ];
 
+const RELEASE_STATUS = [
+  {
+    label: 'Antivirus',
+    Icon: ShieldCheck,
+    text: 'The current release has passed antivirus checks and is distributed through the official GitHub release path for a clean, trusted download.',
+  },
+  {
+    label: 'Probus Audit',
+    Icon: ClipboardCheck,
+    text: 'The Probus audit is complete. Core gameplay, backend routes and fair-play controls have been reviewed and verified as part of the release process.',
+  },
+  {
+    label: 'Signed installer',
+    Icon: BadgeCheck,
+    text: 'The desktop installer is signed and ready to install. Windows can verify the publisher and validate the installer before launch.',
+  },
+];
+
 const PlayPage = () => {
   return (
     <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
@@ -68,6 +87,20 @@ const PlayPage = () => {
             </div>
           ))}
         </div>
+        <section className="mp-status" aria-labelledby="release-status-title">
+          <p className="mp-status-heading" id="release-status-title">Release status</p>
+          <div className="mp-status-list">
+            {RELEASE_STATUS.map(({ label, Icon, text }) => (
+              <div key={label} className="mp-status-item">
+                <div className="mp-status-label">
+                  <Icon size={18} strokeWidth={1.7} aria-hidden="true" />
+                  <h2>{label}</h2>
+                </div>
+                <p>{text}</p>
+              </div>
+            ))}
+          </div>
+        </section>
         <p className="mp-note">
           <a href={INSTRUCTIONS_URL} target="_blank" rel="noopener noreferrer">Instructions</a>
           {' · '}

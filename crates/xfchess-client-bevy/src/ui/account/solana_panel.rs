@@ -36,7 +36,6 @@ pub fn render_solana_panel(
     profile_view_open: &mut bool,
     global_session: Option<&GlobalSessionActive>,
     global_session_pending: bool,
-    sol_usd_rate: Option<f64>,
     imported_session: Option<&SessionState>,
 ) {
     ui.vertical(|ui| {
@@ -129,7 +128,7 @@ pub fn render_solana_panel(
                         } else {
                             UiColors::DANGER
                         },
-                        "KYC — required for wagered play",
+                        "KYC — required for eligible on-chain play",
                     );
                 });
 
@@ -286,18 +285,17 @@ pub fn render_solana_panel(
         let wager_active = competitive.active || sync.wager_amount > 0;
         if wager_active {
             ui.group(|ui| {
-                ui.label(egui::RichText::new("ACTIVE WAGER").strong());
-                let lamports = if competitive.wager_lamports > 0 {
-                    competitive.wager_lamports
+                ui.label(egui::RichText::new("ACTIVE USDC GAME").strong());
+                let units = if competitive.wager_units > 0 {
+                    competitive.wager_units
                 } else {
                     sync.wager_amount
                 };
-                if lamports > 0 {
-                    let sol = lamports as f64 / 1_000_000_000.0;
-                    let amount_text = match sol_usd_rate.map(|rate| sol * rate) {
-                        Some(usd) => format!("Amount: ${:.2}", usd),
-                        None => format!("Amount: {:.3} SOL", sol),
-                    };
+                if units > 0 {
+                    let amount_text = format!(
+                        "Amount: {}",
+                        xfchess_platform_api::money::usdc_on(units, crate::core::IS_DEVNET)
+                    );
                     ui.label(amount_text);
                 } else {
                     ui.label("Amount: —");
@@ -399,7 +397,7 @@ impl SolanaSessionHealthView {
             };
         }
 
-        if global_session_pending || solana_state.global_session_setup_in_progress {
+        if global_session_pending {
             return Self {
                 label: "Verifying session",
                 detail: "Checking whether quick-sign session support is available.".to_string(),
@@ -410,12 +408,7 @@ impl SolanaSessionHealthView {
 
         Self {
             label: "Per-game signing",
-            detail: solana_state
-                .global_session_unavailable_reason
-                .clone()
-                .unwrap_or_else(|| {
-                    "Wallet is connected; transactions will ask for approval per game.".to_string()
-                }),
+            detail: "Wallet is connected; transactions will ask for approval per game.".to_string(),
             recovery: None,
             color: UiColors::TEXT_SECONDARY,
         }

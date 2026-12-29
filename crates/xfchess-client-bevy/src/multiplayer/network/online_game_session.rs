@@ -12,7 +12,7 @@ pub struct OnlineGameSession {
     pub active: bool,
     pub next_move_number: u32,
     pub next_nonce: u64,
-    pub wager_amount: f64,
+    pub stake_units: u64,
     pub last_published_move_version: String,
     /// The last move played by either side; a move's authorisation covers the
     /// move it answers.
@@ -27,7 +27,7 @@ impl Default for OnlineGameSession {
             active: false,
             next_move_number: 1,
             next_nonce: 1,
-            wager_amount: 0.0,
+            stake_units: 0,
             last_published_move_version: "0".to_string(),
             last_move_uci: None,
         }
@@ -52,7 +52,7 @@ impl OnlineGameSession {
         self.active = false;
         self.next_move_number = 1;
         self.next_nonce = 1;
-        self.wager_amount = 0.0;
+        self.stake_units = 0;
         self.last_published_move_version = "0".to_string();
         self.last_move_uci = None;
     }
@@ -617,7 +617,7 @@ pub fn start_session(
     session: &mut OnlineGameSession,
     base_url: String,
     game_id: String,
-    wager_amount: f64,
+    stake_units: u64,
     network_state: &crate::multiplayer::OnlineNetworkState,
 ) {
     if session.active && session.base_url == base_url && session.game_id == game_id {
@@ -626,7 +626,7 @@ pub fn start_session(
     session.reset();
     session.base_url = base_url;
     session.game_id = game_id.clone();
-    session.wager_amount = wager_amount;
+    session.stake_units = stake_units;
     session.active = true;
 
     if let Some(ref sub_tx) = network_state.subscription_sender {

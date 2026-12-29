@@ -58,6 +58,9 @@ pub struct Tournament {
     pub increment_seconds: u16,
     pub winner_takes_all: bool,
     pub round_boards_reported: [u8; 16],
+    /// The entry fee is in USDC units. Older events read `false`: their fee is in lamports.
+    /// Keep this last, so events made before it still load.
+    pub entry_fee_in_usdc: bool,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, InitSpace, Debug)]

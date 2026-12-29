@@ -109,8 +109,12 @@ CREATE TABLE IF NOT EXISTS wager_holds (
     decision        TEXT,
     decision_note   TEXT,
     decided_at      INTEGER,
-    decision_sig    TEXT
+    decision_sig    TEXT,
+    currency        TEXT    NOT NULL DEFAULT 'SOL', -- 'USDC': the stake is in stake_units
+    stake_units     INTEGER NOT NULL DEFAULT 0
 );
+ALTER TABLE wager_holds ADD COLUMN currency TEXT NOT NULL DEFAULT 'SOL';
+ALTER TABLE wager_holds ADD COLUMN stake_units INTEGER NOT NULL DEFAULT 0;
 
 -- Player reports (signing/player_reports.rs): one per reporter and game. A report
 -- queues the reported player's recent games for a full check; it decides nothing.
@@ -162,8 +166,12 @@ CREATE TABLE IF NOT EXISTS fair_play_results (
     tournament_id   INTEGER,
     white_elo       INTEGER NOT NULL DEFAULT 0,
     black_elo       INTEGER NOT NULL DEFAULT 0,
-    ended_at        INTEGER NOT NULL
+    ended_at        INTEGER NOT NULL,
+    currency        TEXT    NOT NULL DEFAULT 'SOL', -- 'USDC': the stake is in stake_units
+    stake_units     INTEGER NOT NULL DEFAULT 0
 );
+ALTER TABLE fair_play_results ADD COLUMN currency TEXT NOT NULL DEFAULT 'SOL';
+ALTER TABLE fair_play_results ADD COLUMN stake_units INTEGER NOT NULL DEFAULT 0;
 
 CREATE INDEX IF NOT EXISTS idx_fair_play_results_pair  ON fair_play_results (white, black);
 CREATE INDEX IF NOT EXISTS idx_fair_play_results_white ON fair_play_results (white, ended_at);

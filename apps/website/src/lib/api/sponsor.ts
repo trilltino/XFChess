@@ -2,7 +2,7 @@
 
 import { request } from './client';
 
-/** `usdc_prize` on GET /api/tournament/{id}; absent for a SOL-only tournament. */
+/** `usdc_prize` on GET /api/tournament/{id}; absent for a tournament without a prize. */
 export interface UsdcPrize {
   mint: string;
   sponsor: string | null;

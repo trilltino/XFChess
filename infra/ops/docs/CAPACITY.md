@@ -5,7 +5,6 @@ There is no sustained-QPS claim in this guide.
 
 | Boundary | Current mechanism | Measure |
 | --- | --- | --- |
-| Rates | `RateCache`: 60-second freshness, stale-on-fetch-error | Upstream requests and stale duration |
 | Player ratings | Wallet-keyed `EloCache`, caller-configured TTL/invalidation | Cache misses and RPC latency |
 | RPC | Primary/fallback reads, timeouts and circuit breaker | Throttling, retries, confirmations and billed calls/traffic |
 | SQLite | WAL databases and serialized writes | Busy errors, latency, DB/WAL growth and recovery time |

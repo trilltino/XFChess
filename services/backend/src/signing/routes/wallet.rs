@@ -4,240 +4,77 @@ use axum::{
     routing::get,
     Json, Router,
 };
-use serde::{Deserialize, Serialize};
-use std::time::Duration;
+use serde::Serialize;
+use solana_client::rpc_request::TokenAccountsFilter;
+use solana_sdk::pubkey::Pubkey;
+use std::str::FromStr;
 use tracing::warn;
 
-// ── Stablecoin mint addresses (Solana mainnet) ──────────────────────────────
-// Verify at: https://solana.fm/address/<mint> before deploying to mainnet
-const USDC_MINT: &str = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
-const EURC_MINT: &str = "HzwqbKZw8HxMN6bF2yFZNrht3c2iXXzpKcFu7uBEDKtr"; // Circle EURC — verify on mainnet
-const BRLA_MINT: &str = "BRLbKUMNMHhpSA6pppwJT6MLBpVtCVhpPAMHu9KMLVH"; // BRLA Digital — verify on mainnet
-
-fn helius_rpc_url() -> String {
-    let key = std::env::var("HELIUS_API_KEY").unwrap_or_default();
-    format!("https://mainnet.helius-rpc.com/?api-key={key}")
-}
-
-fn helius_beta_url() -> String {
-    let key = std::env::var("HELIUS_API_KEY").unwrap_or_default();
-    format!("https://beta.helius-rpc.com/?api-key={key}")
-}
-
-#[derive(Deserialize)]
-struct RpcResponse<T> {
-    result: T,
-}
-
-#[derive(Deserialize)]
-struct BalanceResult {
-    value: u64,
-}
-
-#[derive(Deserialize)]
-struct TokenAccountsResult {
-    value: Vec<TokenAccountEntry>,
-}
-
-#[derive(Deserialize)]
-struct TokenAccountEntry {
-    account: TokenAccountData,
-}
-
-#[derive(Deserialize)]
-struct TokenAccountData {
-    data: TokenParsedData,
-}
-
-#[derive(Deserialize)]
-struct TokenParsedData {
-    parsed: TokenParsedInfo,
-}
-
-#[derive(Deserialize)]
-struct TokenParsedInfo {
-    info: TokenInfo,
-}
-
-#[derive(Deserialize)]
-struct TokenInfo {
-    #[serde(rename = "tokenAmount")]
-    token_amount: TokenAmount,
-    mint: String,
-}
-
-#[derive(Deserialize)]
-struct TokenAmount {
-    #[serde(rename = "uiAmount")]
-    ui_amount: Option<f64>,
-}
-
-async fn fetch_sol_lamports(client: &reqwest::Client, pubkey: &str) -> Result<u64, String> {
-    let body = serde_json::json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "getBalance",
-        "params": [pubkey, {"commitment": "confirmed"}]
-    });
-
-    let resp = client
-        .post(helius_rpc_url())
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("Helius getBalance: {e}"))?;
-
-    if !resp.status().is_success() {
-        // Fall back to beta endpoint
-        let beta_resp = client
-            .post(helius_beta_url())
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| format!("Helius beta getBalance: {e}"))?;
-        let rpc: RpcResponse<BalanceResult> = beta_resp
-            .json()
-            .await
-            .map_err(|e| format!("Helius beta json: {e}"))?;
-        return Ok(rpc.result.value);
-    }
-
-    let rpc: RpcResponse<BalanceResult> =
-        resp.json().await.map_err(|e| format!("Helius json: {e}"))?;
-    Ok(rpc.result.value)
-}
-
-async fn fetch_token_balances(
-    client: &reqwest::Client,
-    pubkey: &str,
-) -> Result<Vec<TokenAccountEntry>, String> {
-    let body = serde_json::json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "getTokenAccountsByOwner",
-        "params": [
-            pubkey,
-            {"programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"},
-            {"encoding": "jsonParsed", "commitment": "confirmed"}
-        ]
-    });
-
-    let resp = client
-        .post(helius_rpc_url())
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("Helius getTokenAccountsByOwner: {e}"))?;
-
-    let rpc: RpcResponse<TokenAccountsResult> = resp
-        .json()
-        .await
-        .map_err(|e| format!("Helius token accounts json: {e}"))?;
-    Ok(rpc.result.value)
-}
-
-#[derive(Serialize)]
-pub struct StablecoinBalances {
-    pub usdc: f64,
-    pub eurc: f64,
-    pub brla: f64,
-}
+use crate::signing::solana::{redact_urls_in, usdc_prize::DEVNET_USDC_MINT};
 
 #[derive(Serialize)]
 pub struct WalletBalanceResponse {
     pub pubkey: String,
-    pub sol_balance: f64,
-    pub usd_value: f64,
-    pub local_value: f64,
-    pub local_currency: String,
-    pub local_symbol: String,
-    pub stablecoins: StablecoinBalances,
-}
-
-fn country_currency(country: &str) -> (&'static str, &'static str) {
-    match country {
-        "GB" => ("gbp", "£"),
-        "BR" => ("brl", "R$"),
-        "CA" => ("cad", "C$"),
-        "DE" | "AT" | "FR" | "NL" | "ES" | "IT" | "PT" => ("eur", "€"),
-        _ => ("usd", "$"),
-    }
+    /// All the wallet's USDC, in millionths.
+    pub usdc_units: u64,
+    /// What a stake can be paid from: the wallet's standard USDC account.
+    pub spendable_units: u64,
 }
 
 async fn get_wallet_balance(
     Path(pubkey): Path<String>,
-    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
     State(state): State<crate::signing::AppState>,
 ) -> Result<Json<WalletBalanceResponse>, StatusCode> {
-    let country = params.get("country").map(|s| s.as_str()).unwrap_or("US");
-
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .map_err(|e| {
-            warn!("[WALLET] HTTP client build failed: {e}");
-            StatusCode::INTERNAL_SERVER_ERROR
-        })?;
-
-    let lamports = fetch_sol_lamports(&client, &pubkey).await.map_err(|e| {
-        warn!("[WALLET] SOL balance fetch failed for {pubkey}: {e}");
+    let owner = Pubkey::from_str(&pubkey).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let rpc = std::sync::Arc::clone(&state.solana_rpc);
+    let accounts = tokio::task::spawn_blocking(move || {
+        rpc.get_token_accounts_by_owner(&owner, TokenAccountsFilter::Mint(DEVNET_USDC_MINT))
+    })
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .map_err(|e| {
+        warn!(
+            "[WALLET] USDC balance of {pubkey}: {}",
+            redact_urls_in(&e.to_string())
+        );
         StatusCode::BAD_GATEWAY
     })?;
-    let sol_balance = lamports as f64 / 1_000_000_000.0;
 
-    // Display conversions are best effort: a rate-cache miss yields zero, unlike fee calculations.
-    let rates = state.rate_cache.get().await.unwrap_or_else(|e| {
-        warn!("[WALLET] rate cache unavailable, using zero rates: {e}");
-        std::collections::HashMap::new()
-    });
-
-    let usd_value = sol_balance * rates.get("usd").copied().unwrap_or(0.0);
-    let (currency_code, local_symbol) = country_currency(country);
-    let local_value = sol_balance * rates.get(currency_code).copied().unwrap_or(0.0);
-    let local_currency = currency_code.to_uppercase();
-
-    let token_accounts = fetch_token_balances(&client, &pubkey)
-        .await
-        .unwrap_or_default();
-
-    let mut usdc_bal = 0.0f64;
-    let mut eurc_bal = 0.0f64;
-    let mut brla_bal = 0.0f64;
-
-    for entry in &token_accounts {
-        let mint = &entry.account.data.parsed.info.mint;
-        let amount = entry
-            .account
-            .data
-            .parsed
-            .info
-            .token_amount
-            .ui_amount
-            .unwrap_or(0.0);
-        if mint == USDC_MINT {
-            usdc_bal += amount;
-        } else if mint == EURC_MINT {
-            eurc_bal += amount;
-        } else if mint == BRLA_MINT {
-            brla_bal += amount;
+    let standard = xfchess_client_solana::instructions::usdc_account(&owner).to_string();
+    let (mut usdc_units, mut spendable_units) = (0u64, 0);
+    for entry in &accounts {
+        let units = token_units(&serde_json::json!(entry.account.data)).unwrap_or(0);
+        usdc_units = usdc_units.saturating_add(units);
+        if entry.pubkey == standard {
+            spendable_units = units;
         }
     }
-
     Ok(Json(WalletBalanceResponse {
         pubkey,
-        sol_balance,
-        usd_value,
-        local_value,
-        local_currency,
-        local_symbol: local_symbol.to_string(),
-        stablecoins: StablecoinBalances {
-            usdc: usdc_bal,
-            eurc: eurc_bal,
-            brla: brla_bal,
-        },
+        usdc_units,
+        spendable_units,
     }))
+}
+
+/// The amount in a token account the RPC server sent already parsed.
+fn token_units(data: &serde_json::Value) -> Option<u64> {
+    data.pointer("/parsed/info/tokenAmount/amount")?
+        .as_str()?
+        .parse()
+        .ok()
 }
 
 pub fn wallet_routes() -> Router<crate::signing::AppState> {
     Router::new().route("/balance/{pubkey}", get(get_wallet_balance))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn reads_the_amount_the_rpc_server_sends() {
+        let data = serde_json::json!({"program": "spl-token", "space": 165, "parsed": {"info":
+            {"tokenAmount": {"amount": "5250000", "decimals": 6, "uiAmount": 5.25}}}});
+        assert_eq!(super::token_units(&data), Some(5_250_000));
+        assert_eq!(super::token_units(&serde_json::json!(["", "base64"])), None);
+    }
 }

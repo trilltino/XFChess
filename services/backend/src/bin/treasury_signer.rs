@@ -1,16 +1,18 @@
 use backend::signing::load_keypair_from_env_value;
-use backend::signing::solana::{make_rpc, sign_and_submit, withdraw_treasury_ix};
+use backend::signing::solana::{make_rpc, sign_and_submit, withdraw_treasury_usdc_ix};
 use solana_sdk::pubkey::Pubkey;
 use solana_sdk::signature::Signer;
 use std::io::{self, Write};
 use std::str::FromStr;
+use xfchess_client_solana::instructions::{create_usdc_account_ix, usdc_account};
+use xfchess_platform_api::money;
 
 const DEFAULT_PROGRAM_ID: &str = "6idpQeH5YzXUT4sg8mG8dzxdK7ytmxfEyWkzUcNJJv4N";
 const DEFAULT_RPC_URL: &str = "https://api.devnet.solana.com";
 
 fn usage() -> ! {
     eprintln!(
-        "usage: treasury_signer <destination-pubkey> <lamports> [reason]\n\n\
+        "usage: treasury_signer <destination-wallet> <USDC amount, e.g. 12.50> [reason]\n\n\
          Requires TREASURY_AUTHORITY_KEY (base58 secret key or a JSON keyfile \
          path) in the environment. Never run this on the same host/process as \
          signing-server — see this binary's module doc for why."
@@ -34,11 +36,11 @@ fn main() -> anyhow::Result<()> {
             std::process::exit(1);
         }
     };
-    let lamports: u64 = match args[1].parse() {
+    let units: u64 = match money::parse(&args[1]) {
         Ok(n) if n > 0 => n,
         _ => {
             eprintln!(
-                "[treasury_signer] lamports must be a positive integer, got '{}'",
+                "[treasury_signer] the amount must be USDC such as 12.50, got '{}'",
                 args[1]
             );
             std::process::exit(1);
@@ -69,10 +71,7 @@ fn main() -> anyhow::Result<()> {
     println!("=== Treasury Withdrawal ===");
     println!("  Authority:   {}", authority.pubkey());
     println!("  Destination: {destination}");
-    println!(
-        "  Amount:      {lamports} lamports ({:.9} SOL)",
-        lamports as f64 / 1_000_000_000.0
-    );
+    println!("  Amount:      {}", money::usdc(units));
     println!("  Reason:      {reason}");
     println!("  RPC:         {rpc_url}");
     println!("  Program:     {program_id}");
@@ -86,8 +85,16 @@ fn main() -> anyhow::Result<()> {
     }
 
     let rpc = make_rpc(&rpc_url)?;
-    let ix = withdraw_treasury_ix(&program_id, &authority.pubkey(), &destination, lamports);
-    match sign_and_submit(&rpc, &authority, &[ix]) {
+    let ixs = [
+        create_usdc_account_ix(authority.pubkey(), destination),
+        withdraw_treasury_usdc_ix(
+            &program_id,
+            &authority.pubkey(),
+            &usdc_account(&destination),
+            units,
+        ),
+    ];
+    match sign_and_submit(&rpc, &authority, &ixs) {
         Ok(sig) => {
             println!("\n[treasury_signer] SUCCESS — signature: {sig}");
         }

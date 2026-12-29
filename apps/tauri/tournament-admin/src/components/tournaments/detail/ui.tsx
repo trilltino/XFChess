@@ -1,6 +1,5 @@
 // Shared presentational pieces and formatters for the tournament detail screen.
 
-export const fmtSol = (lamports: number) => (lamports / 1e9).toFixed(4) + " SOL";
 export const fmtTs = (t: number) => new Date(t * 1000).toLocaleString();
 export const shorten = (k: string) => (k.length > 16 ? `${k.slice(0, 8)}…${k.slice(-4)}` : k);
 export const statusColor = (s: string) =>

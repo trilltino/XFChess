@@ -21,13 +21,12 @@ pub struct SolanaIntegrationState {
     pub session_keypair: Option<Keypair>,
     pub global_session_keypair: Option<Keypair>,
     pub global_session_active: bool,
-    pub global_session_setup_in_progress: bool,
     pub wallet_is_embedded: bool,
-    pub global_session_unavailable_reason: Option<String>,
     pub rpc_client: Option<RpcClient>,
-    pub balance: f64,
-    pub cached_usd_balance: Option<f64>,
-    pub sol_usd_rate: Option<f64>,
+    /// Everything the wallet holds, in USDC units.
+    pub usdc_units: u64,
+    /// The part a stake or entry fee can be paid from: the wallet's standard USDC account.
+    pub spendable_units: u64,
     pub handshake_completed: bool,
     pub pending_task: Option<tokio::task::JoinHandle<Result<u64, String>>>,
     pub opponent_pubkey: Option<Pubkey>,
@@ -62,7 +61,7 @@ impl std::fmt::Debug for SolanaIntegrationState {
                 &self.session_keypair.as_ref().map(|k| k.pubkey()),
             )
             .field("global_session_active", &self.global_session_active)
-            .field("balance", &self.balance)
+            .field("usdc_units", &self.usdc_units)
             .field("handshake_completed", &self.handshake_completed)
             .field("opponent_pubkey", &self.opponent_pubkey)
             .finish()
@@ -76,15 +75,12 @@ impl Default for SolanaIntegrationState {
             session_keypair: None,
             global_session_keypair: None,
             global_session_active: false,
-            global_session_setup_in_progress: false,
             // Conservative default: unknown wallets take the per-game signing
             // path until the bridge confirms an embedded wallet.
             wallet_is_embedded: false,
-            global_session_unavailable_reason: None,
             rpc_client: None,
-            balance: 0.0,
-            cached_usd_balance: None,
-            sol_usd_rate: None,
+            usdc_units: 0,
+            spendable_units: 0,
             handshake_completed: false,
             pending_task: None,
             opponent_pubkey: None,
@@ -126,10 +122,6 @@ impl SolanaIntegrationState {
             &game_id.to_le_bytes(),
             player.as_ref(),
         ])
-    }
-
-    pub fn get_global_session_pda(&self, player: &Pubkey) -> Pubkey {
-        self.derive_pda(&[b"global_session", player.as_ref()])
     }
 
     pub fn try_load_global_session(&mut self, wallet: &Pubkey) {

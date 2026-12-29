@@ -11,7 +11,6 @@ use solana_sdk::signature::Signer;
 use std::env;
 use std::str::FromStr;
 use tracing::{error, info, warn};
-use xfchess_client_compat::prelude::*;
 
 use crate::db::repository::DisputeRepository;
 use crate::infrastructure::auth_middleware::constant_time_eq;
@@ -62,6 +61,42 @@ pub(crate) fn admin_token_ok(state: &AppState, given: &str) -> bool {
     !expected.is_empty() && constant_time_eq(given, expected)
 }
 
+/// Sends `resolve_dispute` signed by `resolver`. Who the game's deposit goes back to is
+/// read from the game itself. Blocking.
+#[expect(clippy::too_many_arguments, reason = "one call, each value named")]
+fn decide_on_chain(
+    rpc_url: &str,
+    program_id: &Pubkey,
+    fee_payer: &solana_sdk::signature::Keypair,
+    resolver: &solana_sdk::signature::Keypair,
+    game_id: u64,
+    resolution: &str,
+    winner: Option<&Pubkey>,
+    [white, black]: [Pubkey; 2],
+) -> anyhow::Result<solana_sdk::signature::Signature> {
+    use crate::signing::solana;
+    let rpc = solana::make_rpc(rpc_url)?;
+    let game_pda =
+        Pubkey::find_program_address(&[solana::GAME_SEED, &game_id.to_le_bytes()], program_id).0;
+    let game = solana::game_account::parse(&rpc.get_account_data(&game_pda)?)
+        .ok_or_else(|| anyhow::anyhow!("could not decode game {game_id}"))?;
+    if game.staked_in_usdc {
+        let payees = solana::usdc_accounts::game_payees(program_id, &white, &black);
+        solana::usdc_accounts::ensure_usdc_accounts(&rpc, fee_payer, &payees)?;
+    }
+    let ix = solana::resolve_dispute_ix(
+        program_id,
+        game_id,
+        &white,
+        &black,
+        &resolver.pubkey(),
+        resolution,
+        winner,
+        game.usdc_deposit_to(),
+    );
+    Ok(solana::sign_and_submit(&rpc, resolver, &[ix])?)
+}
+
 /// An admin's decision on a held wager: pay it as played, to one player, or as a draw.
 /// The review key records it on chain; the settlement worker then pays it.
 async fn decide_wager(
@@ -110,20 +145,21 @@ async fn decide_wager(
             "The review key is not set on this server",
         )
     })?;
-    // The on-chain text is public, so it never says why.
-    let ix = crate::signing::solana::resolve_dispute_ix(
-        &state.program_id,
-        game_id,
-        &white,
-        &black,
-        &review.pubkey(),
-        "fair play review decided",
-        winner.as_ref(),
-    );
     let rpc_url = state.config.solana_rpc_url.clone();
+    let (program_id, fee_payer) = (state.program_id, state.feepayer.clone());
     let sig = tokio::task::spawn_blocking(move || {
-        let rpc = crate::signing::solana::make_rpc(&rpc_url).map_err(|e| e.to_string())?;
-        crate::signing::solana::sign_and_submit(&rpc, &review, &[ix]).map_err(|e| e.to_string())
+        decide_on_chain(
+            &rpc_url,
+            &program_id,
+            fee_payer.next(),
+            &review,
+            game_id,
+            // The on-chain text is public, so it never says why.
+            "fair play review decided",
+            winner.as_ref(),
+            [white, black],
+        )
+        .map_err(|e| format!("{e:#}"))
     })
     .await
     .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
@@ -325,33 +361,29 @@ pub async fn recover_stuck_delegation(
     let program_id = Pubkey::from_str(&state.config.program_id)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    let ix = crate::signing::solana::recover_stuck_delegation_ix(
-        &program_id,
-        req.game_id,
-        &white,
-        &black,
-        &authority.pubkey(),
-    );
-
-    let rpc = crate::signing::solana::rpc::make_async_rpc(&state.config.solana_rpc_url)
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    let blockhash = rpc.get_latest_blockhash().await.map_err(|e| {
-        error!("[dispute] recover_stuck_delegation blockhash fetch failed: {e}");
+    let rpc_url = state.config.solana_rpc_url.clone();
+    let (game_id, fee_payer) = (req.game_id, state.feepayer.clone());
+    let sig = tokio::task::spawn_blocking(move || {
+        let rpc = crate::signing::solana::make_rpc(&rpc_url)?;
+        crate::signing::solana::recover_stuck_delegation(
+            &rpc,
+            &authority,
+            fee_payer.next(),
+            &program_id,
+            game_id,
+            &white,
+            &black,
+        )
+    })
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .map_err(|e| {
+        error!(
+            "[dispute] recover_stuck_delegation on-chain call failed: {}",
+            crate::signing::solana::redact_urls_in(&format!("{e:#}"))
+        );
         StatusCode::BAD_GATEWAY
     })?;
-    let tx = solana_sdk::transaction::Transaction::new_signed_with_payer(
-        &[ix],
-        Some(&authority.pubkey()),
-        &[&authority],
-        blockhash,
-    );
-    let sig = rpc
-        .send_sdk_and_confirm_transaction(&tx)
-        .await
-        .map_err(|e| {
-            error!("[dispute] recover_stuck_delegation on-chain call failed: {e}");
-            StatusCode::INTERNAL_SERVER_ERROR
-        })?;
 
     info!(
         "[dispute] game {} stuck-delegation escrow recovered — tx {}",
@@ -373,31 +405,27 @@ async fn submit_resolve_dispute_tx(
     white_wallet: &str,
     black_wallet: &str,
 ) -> anyhow::Result<String> {
-    use solana_sdk::transaction::Transaction;
-
-    let rpc = crate::signing::solana::rpc::make_async_rpc(&state.config.solana_rpc_url)?;
     let program_id = Pubkey::from_str(&state.config.program_id)?;
-    let white = Pubkey::from_str(white_wallet)?;
-    let black = Pubkey::from_str(black_wallet)?;
-    let ix = crate::signing::solana::resolve_dispute_ix(
-        &program_id,
-        game_id,
-        &white,
-        &black,
-        &authority.pubkey(),
-        resolution,
-        winner.as_ref(),
-    );
-
-    let blockhash = rpc.get_latest_blockhash().await?;
-    let tx = Transaction::new_signed_with_payer(
-        &[ix],
-        Some(&authority.pubkey()),
-        &[authority],
-        blockhash,
-    );
-
-    let sig = rpc.send_sdk_and_confirm_transaction(&tx).await?;
+    let players = [
+        Pubkey::from_str(white_wallet)?,
+        Pubkey::from_str(black_wallet)?,
+    ];
+    let rpc_url = state.config.solana_rpc_url.clone();
+    let (authority, fee_payer) = (authority.insecure_clone(), state.feepayer.clone());
+    let resolution = resolution.to_string();
+    let sig = tokio::task::spawn_blocking(move || {
+        decide_on_chain(
+            &rpc_url,
+            &program_id,
+            fee_payer.next(),
+            &authority,
+            game_id,
+            &resolution,
+            winner.as_ref(),
+            players,
+        )
+    })
+    .await??;
     Ok(sig.to_string())
 }
 

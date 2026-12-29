@@ -1,4 +1,5 @@
 use crate::common::escrow;
+use crate::common::usdc::{self, GamePayout, GameSeeds};
 use crate::constants::*;
 use crate::errors::GameErrorCode;
 use crate::state::*;
@@ -31,12 +32,45 @@ pub struct ResolveDispute<'info> {
     pub config: Account<'info, ProgramConfig>,
 }
 
+/// Pays a player's bond back out of the game's escrow (USDC) or the record itself (a game
+/// from before USDC). Extra accounts for USDC: the recovery record, then `GamePayout`'s.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Shared by two instructions with different account structs"
+)]
+pub fn pay_bond<'info>(
+    game: &Game,
+    remaining_accounts: &'info [AccountInfo<'info>],
+    escrow_pda: &AccountInfo<'info>,
+    escrow_bump: u8,
+    dispute_record: &AccountInfo<'info>,
+    white: &AccountInfo<'info>,
+    black: &AccountInfo<'info>,
+    to_white: bool,
+    bond: u64,
+) -> Result<()> {
+    if !usdc::is_usdc_game(game)? {
+        let dest = if to_white { white } else { black };
+        return escrow::debit_program_pda(dispute_record, dest, bond);
+    }
+    let seeds = GameSeeds::new(game.game_id, escrow_bump);
+    let seeds = seeds.as_seeds();
+    let payout = GamePayout::new(
+        &remaining_accounts[1..],
+        escrow_pda.clone(),
+        &seeds,
+        game.white,
+        game.black,
+    )?;
+    payout.pay_player(if to_white { game.white } else { game.black }, bond)
+}
+
 /// A finished wager that was held or disputed: the decision becomes its result and the game
 /// is finished again, so `finalize_game` pays it with the usual fees and rating change. A
 /// player's bond comes back when the decision changed the result, and otherwise goes to the
 /// other player, never to us.
-fn decide_finished_game(
-    ctx: Context<ResolveDispute>,
+fn decide_finished_game<'info>(
+    ctx: Context<'info, ResolveDispute<'info>>,
     resolution: String,
     decided: GameResult,
 ) -> Result<()> {
@@ -45,7 +79,6 @@ fn decide_finished_game(
     let challenger = ctx.accounts.dispute.challenger;
     let bond = ctx.accounts.dispute.bond_amount;
     let game_white = ctx.accounts.game.white;
-    let game_black = ctx.accounts.game.black;
 
     {
         let dispute = &mut ctx.accounts.dispute;
@@ -61,25 +94,26 @@ fn decide_finished_game(
     }
 
     if bond > 0 {
+        // A bond only comes from a player's own dispute.
+        crate::game_ix::common::require_player(&ctx.accounts.game, challenger)?;
         let to_challenger = decided != original;
-        let dest = match (
-            to_challenger,
-            challenger == game_white,
-            challenger == game_black,
-        ) {
-            (true, true, _) | (false, false, true) => ctx.accounts.white_account.as_ref(),
-            (true, false, true) | (false, true, _) => ctx.accounts.black_account.as_ref(),
-            // A bond only comes from a player's own dispute.
-            _ => return Err(GameErrorCode::NotInGame.into()),
-        };
-        let dispute_info = ctx.accounts.dispute.to_account_info();
-        escrow::debit_program_pda(&dispute_info, dest, bond)?;
+        pay_bond(
+            &ctx.accounts.game,
+            ctx.remaining_accounts,
+            &ctx.accounts.escrow_pda,
+            ctx.bumps.escrow_pda,
+            &ctx.accounts.dispute.to_account_info(),
+            &ctx.accounts.white_account,
+            &ctx.accounts.black_account,
+            to_challenger == (challenger == game_white),
+            bond,
+        )?;
     }
     Ok(())
 }
 
-pub fn handler(
-    ctx: Context<ResolveDispute>,
+pub fn handler<'info>(
+    ctx: Context<'info, ResolveDispute<'info>>,
     game_id: u64,
     resolution: String,
     winner: Option<Pubkey>,
@@ -99,6 +133,11 @@ pub fn handler(
     if ctx.accounts.game.result != GameResult::None {
         return decide_finished_game(ctx, resolution, result);
     }
+    // Games in USDC can only be disputed once they have a result.
+    require!(
+        !usdc::is_usdc_game(&ctx.accounts.game)?,
+        GameErrorCode::InvalidGameStatus
+    );
     // A dispute from before the fair play wait charges a fee to the treasury, so only the
     // dispute key may decide it; the review key never moves money to us.
     require_keys_eq!(

@@ -188,145 +188,54 @@ fn bridge_http_client() -> Result<reqwest::blocking::Client, String> {
         .clone()
 }
 
-fn wallet_signable_blockhash(rpc: &RpcClient) -> Result<solana_sdk::hash::Hash, String> {
-    rpc.get_latest_blockhash_with_commitment(CommitmentConfig::finalized())
-        .map(|(hash, _last_valid_block_height)| hash)
-        .map_err(|e| format!("get_latest_blockhash: {}", e))
-}
-
-const COMPUTE_BUDGET_PROGRAM: Pubkey =
-    Pubkey::from_str_const("ComputeBudget111111111111111111111111111111");
-/// `ComputeBudgetInstruction::SetComputeUnitPrice`.
-const SET_COMPUTE_UNIT_PRICE: u8 = 3;
-/// About 0.000004 SOL on a two-instruction transaction.
-const PRIORITY_FEE_MICRO_LAMPORTS: u64 = 10_000;
-
-/// Phantom puts its own priority fee into a transaction that has no signature and no
-/// compute unit price, which changes the message, so the wallet page, this module and
-/// the server's co-signing all refuse it. It leaves a transaction that already sets a
-/// price alone, so every transaction the game builds for a wallet carries one.
-fn with_priority_fee(instructions: &[Instruction]) -> Vec<Instruction> {
-    let priced = instructions.iter().any(|ix| {
-        ix.program_id == COMPUTE_BUDGET_PROGRAM && ix.data.first() == Some(&SET_COMPUTE_UNIT_PRICE)
-    });
-    let mut all = Vec::with_capacity(instructions.len() + 1);
-    if !priced {
-        let mut data = vec![SET_COMPUTE_UNIT_PRICE];
-        data.extend_from_slice(&PRIORITY_FEE_MICRO_LAMPORTS.to_le_bytes());
-        all.push(Instruction {
-            program_id: COMPUTE_BUDGET_PROGRAM,
-            accounts: Vec::new(),
-            data,
-        });
-    }
-    all.extend_from_slice(instructions);
-    all
-}
-
-pub fn sign_only(
-    rpc_url: &str,
-    wallet_pubkey: Pubkey,
-    instructions: &[Instruction],
-    local_signers: &[&Keypair],
-    deferred_signers: &[Pubkey],
-    label: &str,
-) -> Result<Vec<u8>, String> {
-    use std::time::Instant;
-
-    let start = Instant::now();
-    let rpc = RpcClient::new_with_commitment(rpc_url.to_string(), CommitmentConfig::confirmed());
-    let step_start = Instant::now();
-    let blockhash = wallet_signable_blockhash(&rpc)?;
-    info!(
-        "[WALLET-SIGN] latest blockhash fetched for '{label}' in {:?}",
-        step_start.elapsed()
-    );
-
-    // Use legacy Transaction to match wallet UI
-    let mut tx =
-        Transaction::new_with_payer(&with_priority_fee(instructions), Some(&wallet_pubkey));
-
-    for keypair in local_signers {
-        tx.try_partial_sign(&[*keypair], blockhash)
-            .map_err(|e| format!("local_sign: {}", e))?;
-    }
-
-    tx.try_partial_sign(&[&NullSigner::new(&wallet_pubkey)], blockhash)
-        .map_err(|e| format!("partial_sign: {}", e))?;
-
-    let tx_bytes = bincode::serialize(&tx).map_err(|e| format!("serialize_tx: {}", e))?;
-    simulate_before_signing(&rpc, &VersionedTransaction::from(tx))?;
-    let step_start = Instant::now();
-    let signed = send_to_wallet_with_deferred_signers(&tx_bytes, label, deferred_signers)?;
-    info!(
-        "[WALLET-SIGN] wallet returned '{label}' in {:?} (total {:?})",
-        step_start.elapsed(),
-        start.elapsed()
-    );
-    Ok(signed)
-}
-
-pub fn sign_and_send(
-    rpc_url: &str,
-    wallet_pubkey: Pubkey,
-    instructions: &[Instruction],
-    local_signers: &[&Keypair],
-    label: &str,
-) -> Result<Signature, String> {
-    let rpc = RpcClient::new_with_commitment(rpc_url.to_string(), CommitmentConfig::confirmed());
-
-    let step_start = std::time::Instant::now();
-    let blockhash = wallet_signable_blockhash(&rpc)?;
-    info!(
-        "[WALLET-SIGN] latest blockhash fetched for '{label}' in {:?}",
-        step_start.elapsed()
-    );
-
-    let message = v0::Message::try_compile(
-        &wallet_pubkey,
-        &with_priority_fee(instructions),
-        &[],
-        blockhash,
-    )
-    .map_err(|e| format!("compile_message: {}", e))?;
-
-    // NullSigner produces a zero-signature placeholder for the wallet (fee-payer).
-    // Phantom replaces it with the real signature via the Tauri signing bridge.
-    let wallet_null = NullSigner::new(&wallet_pubkey);
-    let mut dyn_signers: Vec<&dyn Signer> = vec![&wallet_null as &dyn Signer];
-    for k in local_signers {
-        dyn_signers.push(*k as &dyn Signer);
-    }
-
-    let tx = VersionedTransaction::try_new(VersionedMessage::V0(message), dyn_signers.as_slice())
-        .map_err(|e| format!("build_tx: {}", e))?;
-
-    let tx_bytes = bincode::serialize(&tx).map_err(|e| format!("serialize_tx: {}", e))?;
-
-    simulate_before_signing(&rpc, &tx)?;
-
-    let step_start = std::time::Instant::now();
-    let signature = sign_then_submit(rpc_url, &tx_bytes, label)?;
-    info!(
-        "[WALLET-SIGN] '{label}' signed and submitted in {:?}",
-        step_start.elapsed()
-    );
-    Ok(signature)
+fn decode_b64(tx_b64: &str) -> Result<Vec<u8>, String> {
+    use base64::{engine::general_purpose, Engine as _};
+    general_purpose::STANDARD
+        .decode(tx_b64)
+        .map_err(|e| format!("decode_b64: {e}"))
 }
 
 pub fn sign_and_send_b64(rpc_url: &str, tx_b64: &str, label: &str) -> Result<Signature, String> {
-    use base64::{engine::general_purpose, Engine as _};
-
-    let tx_bytes = general_purpose::STANDARD
-        .decode(tx_b64)
-        .map_err(|e| format!("decode_b64: {}", e))?;
-
+    let tx_bytes = decode_b64(tx_b64)?;
     let tx: VersionedTransaction =
         bincode::deserialize(&tx_bytes).map_err(|e| format!("deserialize_tx: {e}"))?;
     let rpc = RpcClient::new_with_commitment(rpc_url.to_string(), CommitmentConfig::confirmed());
     simulate_before_signing(&rpc, &tx)?;
 
     sign_then_submit(rpc_url, &tx_bytes, label)
+}
+
+/// Like [`sign_and_send_b64`] for a transaction on the rollup: the wallet only signs and
+/// the game sends it, because a wallet app would send it to the base layer.
+pub fn sign_and_send_b64_to_rollup(
+    er_endpoint: &str,
+    tx_b64: &str,
+    label: &str,
+) -> Result<Signature, String> {
+    let tx_bytes = decode_b64(tx_b64)?;
+    let tx: VersionedTransaction =
+        bincode::deserialize(&tx_bytes).map_err(|e| format!("deserialize_tx: {e}"))?;
+    let rpc =
+        RpcClient::new_with_commitment(er_endpoint.to_string(), CommitmentConfig::confirmed());
+    simulate_before_signing(&rpc, &tx)?;
+    let signed = send_to_wallet_with_deferred_signers(&tx_bytes, label, &[])?;
+    submit_signed_to_rpc(er_endpoint, &signed)
+}
+
+/// Has the wallet sign a server-built transaction whose fee payer, `server_key`, signs
+/// after the player. Returns the signed bytes for the server.
+pub fn sign_for_server(
+    rpc_url: &str,
+    tx_b64: &str,
+    server_key: Pubkey,
+    label: &str,
+) -> Result<Vec<u8>, String> {
+    let tx_bytes = decode_b64(tx_b64)?;
+    let tx: VersionedTransaction =
+        bincode::deserialize(&tx_bytes).map_err(|e| format!("deserialize_tx: {e}"))?;
+    let rpc = RpcClient::new_with_commitment(rpc_url.to_string(), CommitmentConfig::confirmed());
+    simulate_before_signing(&rpc, &tx)?;
+    send_to_wallet_with_deferred_signers(&tx_bytes, label, &[server_key])
 }
 
 pub fn sign_message(message: &str, label: &str) -> Result<Vec<u8>, String> {
@@ -391,15 +300,15 @@ fn validate_signed_transaction(
     if signed.signatures.len() != required {
         return Err("Wallet returned the wrong number of signatures".into());
     }
-    for (index, (signature, key)) in signed
+    for (signature, key) in signed
         .signatures
         .iter()
         .zip(signed.message.static_account_keys())
-        .enumerate()
     {
-        // The wallet is always the fee payer. Only the explicitly named server
-        // session key may remain unsigned until /session/activate co-signs.
-        if index != 0 && *signature == Signature::default() && deferred_signers.contains(key) {
+        // Only the explicitly named server session key may remain unsigned until
+        // /session/activate co-signs, also when it pays the fee. The wallet is never
+        // named there, so its signature is always required.
+        if *signature == Signature::default() && deferred_signers.contains(key) {
             continue;
         }
         if !signature.verify(key.as_ref(), &message) {
@@ -752,26 +661,6 @@ mod tests {
     }
 
     #[test]
-    fn every_wallet_transaction_sets_a_compute_unit_price_once() {
-        let game = Instruction {
-            program_id: Pubkey::new_unique(),
-            accounts: Vec::new(),
-            data: vec![1, 2, 3],
-        };
-        let priced = with_priority_fee(std::slice::from_ref(&game));
-        assert_eq!(priced.len(), 2);
-        assert_eq!(priced[0].program_id, COMPUTE_BUDGET_PROGRAM);
-        assert_eq!(priced[0].data[0], SET_COMPUTE_UNIT_PRICE);
-        assert_eq!(
-            priced[0].data[1..],
-            PRIORITY_FEE_MICRO_LAMPORTS.to_le_bytes()
-        );
-        assert_eq!(priced[1], game);
-        // A transaction that already sets a price keeps the one it has.
-        assert_eq!(with_priority_fee(&priced), priced);
-    }
-
-    #[test]
     fn accepts_the_requested_message_with_all_signatures() -> Result<(), Box<dyn std::error::Error>>
     {
         let (original, signed) = transaction_pair()?;
@@ -816,13 +705,29 @@ mod tests {
         assert!(validate_signed_transaction(&before, &after, &[server]).is_ok());
         assert!(validate_signed_transaction(&before, &after, &[]).is_err());
         assert!(validate_signed_transaction(&before, &after, &[Pubkey::new_unique()]).is_err());
-        assert!(validate_signed_transaction(
-            &before,
-            &before,
-            &[server, signed.message.static_account_keys()[0]]
-        )
-        .is_err());
+        Ok(())
+    }
 
+    /// The server's key pays and signs last; the player's signature is still required.
+    #[test]
+    fn a_server_that_pays_may_sign_last_but_the_player_must_sign(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let (server, player) = (Keypair::new(), Keypair::new());
+        let instruction = Instruction {
+            program_id: Pubkey::new_unique(),
+            accounts: vec![solana_sdk::instruction::AccountMeta::new_readonly(
+                player.pubkey(),
+                true,
+            )],
+            data: vec![1],
+        };
+        let mut tx = Transaction::new_with_payer(&[instruction], Some(&server.pubkey()));
+        let built = bincode::serialize(&tx)?;
+        assert!(validate_signed_transaction(&built, &built, &[server.pubkey()]).is_err());
+        tx.try_partial_sign(&[&player], tx.message.recent_blockhash)?;
+        let signed = bincode::serialize(&tx)?;
+        assert!(validate_signed_transaction(&built, &signed, &[server.pubkey()]).is_ok());
+        assert!(validate_signed_transaction(&built, &signed, &[]).is_err());
         Ok(())
     }
 

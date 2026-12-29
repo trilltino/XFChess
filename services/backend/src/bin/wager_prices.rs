@@ -1,4 +1,4 @@
-//! Shows or sets the contract's dollar prices for wagered games: the smallest stake per
+//! Shows or sets the contract's USDC prices for wagered games: the smallest stake per
 //! player and the platform fee.
 //!
 //! Reading needs nothing. Setting needs `CONFIG_AUTHORITY_KEY` (a keyfile path or the key
@@ -9,31 +9,30 @@ use backend::signing::wager_prices;
 use solana_sdk::pubkey::Pubkey;
 use solana_sdk::signature::Signer;
 use std::str::FromStr;
+use xfchess_platform_api::money;
 
 const DEFAULT_PROGRAM_ID: &str = "6idpQeH5YzXUT4sg8mG8dzxdK7ytmxfEyWkzUcNJJv4N";
 const DEFAULT_RPC_URL: &str = "https://api.devnet.solana.com";
 /// Catches a slip such as typing cents for dollars.
-const MAX_USD: f64 = 100.0;
+const MAX_UNITS: u64 = 100 * money::UNITS_PER_USDC;
 
-fn cents(usd: &str) -> anyhow::Result<u32> {
-    let value: f64 = usd.trim_start_matches('$').parse()?;
+fn cents(usdc: &str) -> anyhow::Result<u32> {
+    let units = money::parse(usdc).map_err(|e| anyhow::anyhow!("{usdc}: {e}"))?;
     anyhow::ensure!(
-        (0.01..=MAX_USD).contains(&value),
-        "{usd} is not between $0.01 and ${MAX_USD}"
+        (money::UNITS_PER_CENT..=MAX_UNITS).contains(&units),
+        "{usdc} is not between 0.01 and {}",
+        money::usdc(MAX_UNITS)
     );
-    Ok((value * 100.0).round() as u32)
+    Ok(u32::try_from(units / money::UNITS_PER_CENT)?)
 }
 
 fn show(rpc: &solana_client::rpc_client::RpcClient, program_id: &Pubkey) -> anyhow::Result<()> {
     let prices = wager_prices::fetch(rpc, program_id)
-        .ok_or_else(|| anyhow::anyhow!("could not read the settings or the SOL price"))?;
-    let sol = |lamports: u64| lamports as f64 / 1e9;
+        .ok_or_else(|| anyhow::anyhow!("could not read the settings"))?;
     println!(
-        "minimum stake: ${:.2} ({:.6} SOL)\nplatform fee:  ${:.2} ({:.6} SOL)",
-        f64::from(prices.min_wager_usd_cents) / 100.0,
-        sol(prices.min_wager_lamports),
-        f64::from(prices.platform_fee_usd_cents) / 100.0,
-        sol(prices.platform_fee_lamports),
+        "minimum stake: {}\nplatform fee:  {}",
+        money::usdc(prices.min_wager_units),
+        money::usdc(prices.platform_fee_units),
     );
     Ok(())
 }
@@ -60,7 +59,7 @@ fn main() -> anyhow::Result<()> {
         }
         _ => anyhow::bail!(
             "usage: wager_prices                                  show the prices\n       \
-             wager_prices <min-stake-usd> <platform-fee-usd>   set them, e.g. 2.00 0.25\n\n\
+             wager_prices <min-stake-usdc> <platform-fee-usdc>   set them, e.g. 2.00 0.25\n\n\
              PROGRAM_ID and SOLANA_RPC_URL choose the program and cluster (devnet by default)."
         ),
     }

@@ -3,10 +3,9 @@ use super::*;
 #[derive(Debug, Default)]
 pub(super) struct FinalizationResult {
     pub(super) sig: String,
-    pub(super) winner_lamports: u64,
-    pub(super) country_fee: u64,
-    pub(super) operating_cost_lamports: u64,
-    pub(super) elo_fee: u64,
+    /// USDC units.
+    pub(super) payout_units: u64,
+    pub(super) platform_fee_units: u64,
     /// Set only from chain evidence, never from the HTTP response alone.
     pub(super) status: SettlementStatus,
 }
@@ -86,7 +85,6 @@ pub(super) struct PendingFinalization {
     pub(super) local_pk: Pubkey,
     pub(super) is_creator: bool,
     pub(super) frames_waited: u32,
-    pub(super) wager_lamports: u64,
 }
 
 pub(super) fn poll_game_end_flush(mut bridge: ResMut<RollupNetworkBridge>) {
@@ -120,7 +118,6 @@ pub(super) fn handle_game_end_undelegation(
     magicblock_resolver: Res<MagicBlockResolver>,
     solana_state: Option<Res<SolanaIntegrationState>>,
     rollup_manager: Res<EphemeralRollupManager>,
-    competitive: Option<Res<crate::multiplayer::solana::addon::CompetitiveMatchState>>,
     mut magicblock_events: MessageWriter<MagicBlockEvent>,
     mut bridge: ResMut<RollupNetworkBridge>,
 ) {
@@ -193,14 +190,12 @@ pub(super) fn handle_game_end_undelegation(
                 .as_ref()
                 .and_then(|s| s.wallet_pubkey)
                 .unwrap_or_default();
-            let wager = competitive.as_ref().map(|c| c.stake_amount).unwrap_or(0);
             bridge.pending_finalization = Some(PendingFinalization {
                 game_id,
                 winner: event.winner.clone(),
                 local_pk,
                 is_creator: rollup_manager.is_creator,
                 frames_waited: 0,
-                wager_lamports: wager,
             });
             continue;
         }
@@ -225,8 +220,6 @@ pub(super) fn handle_game_end_undelegation(
             continue;
         }
 
-        let wager = competitive.as_ref().map(|c| c.wager_lamports).unwrap_or(0);
-
         // Defer finalization at least one frame so batch-flush systems have run
         // before checking game_end_moves_flushing.
         let local_pk = if rollup_manager.is_creator {
@@ -240,7 +233,6 @@ pub(super) fn handle_game_end_undelegation(
             local_pk,
             is_creator: rollup_manager.is_creator,
             frames_waited: 0,
-            wager_lamports: wager,
         });
     }
 }
@@ -250,7 +242,6 @@ pub(super) fn spawn_finalization_task(
     winner: Option<String>,
     white_pk: Pubkey,
     black_pk: Pubkey,
-    wager_lamports: u64,
     result_tx: oneshot::Sender<FinalizationResult>,
     fallback_er_endpoint: String,
 ) {
@@ -322,25 +313,23 @@ pub(super) fn spawn_finalization_task(
         let b_str = black_pk.to_string();
         let win_ref = winner.as_deref();
 
-        match vps_client::vps_finalize_game(game_id, win_ref, &w_str, &b_str, wager_lamports) {
+        match vps_client::vps_finalize_game(game_id, win_ref, &w_str, &b_str) {
             Ok(result) => {
                 let status = verify_settlement_on_chain(&rpc, &game_pda, Some(&result.sig));
                 info!(
-                        "[FINALIZED] Game {} finalize returned payout {} lamports, sig {}, chain status {:?}",
-                        game_id, result.winner_lamports, result.sig, status
+                        "[FINALIZED] Game {} finalize returned payout {} USDC units, sig {}, chain status {:?}",
+                        game_id, result.payout_units, result.sig, status
                     );
-                if result.country_fee > 0 {
+                if result.platform_fee_units > 0 {
                     info!(
-                        "[TREASURY] Game {} platform fee: {} lamports paid to treasury_vault",
-                        game_id, result.country_fee
+                        "[TREASURY] Game {} platform fee: {} USDC units",
+                        game_id, result.platform_fee_units
                     );
                 }
                 let _ = result_tx.send(FinalizationResult {
                     sig: result.sig,
-                    winner_lamports: result.winner_lamports,
-                    country_fee: result.country_fee,
-                    operating_cost_lamports: result.operating_cost_lamports,
-                    elo_fee: result.elo_fee,
+                    payout_units: result.payout_units,
+                    platform_fee_units: result.platform_fee_units,
                     status,
                 });
             }
@@ -436,7 +425,6 @@ pub(super) fn retry_pending_finalization(
         pending.winner,
         white_pk,
         black_pk,
-        pending.wager_lamports,
         fin_tx,
         magicblock_resolver.er_endpoint().to_string(),
     );
@@ -467,14 +455,12 @@ pub(super) fn apply_finalization_result(
                 info.payout_confirmed = true;
                 info.settlement_pending_reason = None;
                 info.finalize_sig = (!result.sig.is_empty()).then_some(result.sig);
-                if result.winner_lamports > 0 {
-                    info.winning_prize = result.winner_lamports;
+                if result.payout_units > 0 {
+                    info.payout_units = result.payout_units;
                 }
-                // Overwrite the estimate even for zero: a confirmed draw or free game has no payout.
-                info.country_fee = result.country_fee;
-                info.elo_fee = result.elo_fee;
-                info.operating_cost = result.operating_cost_lamports;
-                info.fee_breakdown_confirmed = true;
+                if result.platform_fee_units > 0 {
+                    info.platform_fee_units = Some(result.platform_fee_units);
+                }
             }
         }
         Err(oneshot::error::TryRecvError::Empty) => {}
@@ -550,7 +536,6 @@ mod game_end_ordering_tests {
             ..Default::default()
         });
         app.insert_resource(CompetitiveMatchState {
-            wager_lamports: 1_000_000,
             ..Default::default()
         });
         app.insert_resource(OnlineNetworkState::default());

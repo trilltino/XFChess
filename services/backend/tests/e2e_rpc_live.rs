@@ -375,8 +375,6 @@ async fn admin_creates_tournament_and_game_client_can_see_it() -> anyhow::Result
     let create_body = serde_json::json!({
         "tournament_id": tournament_id,
         "name": "E2E Devnet Tournament",
-        "entry_fee_lamports": 10_000,
-        "platform_fee_lamports": 0,
         "max_players": 2,
         "format": "SingleElimination",
     });

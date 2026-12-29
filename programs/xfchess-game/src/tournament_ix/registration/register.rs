@@ -79,7 +79,12 @@ pub struct RegisterPlayer<'info> {
     pub token_program_2022: Option<Program<'info, Token2022>>,
 }
 
-pub fn handler(ctx: Context<RegisterPlayer>, tournament_id: u64) -> Result<()> {
+/// Extra accounts: the pass eligibility record if the event has passes, then for an entry
+/// fee those of `usdc::pay_in`.
+pub fn handler<'info>(
+    ctx: Context<'info, RegisterPlayer<'info>>,
+    tournament_id: u64,
+) -> Result<()> {
     let tournament = &mut ctx.accounts.tournament;
     require!(
         tournament.tournament_id == tournament_id,
@@ -205,14 +210,18 @@ pub fn handler(ctx: Context<RegisterPlayer>, tournament_id: u64) -> Result<()> {
         .ok_or(GameErrorCode::ArithmeticOverflow)?;
 
     if tournament.entry_fee > 0 {
-        anchor_lang::system_program::transfer(
-            CpiContext::new(
-                System::id(),
-                anchor_lang::system_program::Transfer {
-                    from: ctx.accounts.player.to_account_info(),
-                    to: ctx.accounts.escrow_pda.to_account_info(),
-                },
-            ),
+        require!(tournament.entry_fee_in_usdc, GameErrorCode::SolMoneyRetired);
+        // Last, because an event with passes puts the eligibility record first.
+        let start = ctx
+            .remaining_accounts
+            .len()
+            .checked_sub(4)
+            .ok_or(GameErrorCode::MissingTokenAccounts)?;
+        crate::common::usdc::pay_in(
+            &ctx.remaining_accounts[start..],
+            &ctx.accounts.escrow_pda.key(),
+            &ctx.accounts.player,
+            &[],
             tournament.entry_fee,
         )?;
     }

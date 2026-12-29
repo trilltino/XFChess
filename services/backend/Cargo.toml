@@ -132,13 +132,15 @@ tokio-util = { version = "0.7", features = ["rt"] }
 bytes = "1"
 async-stream = "0.3"
 
+# The transactions players sign, built here so the server only ever signs its own work.
+xfchess-client-solana = { path = "../../crates/xfchess-client-solana" }
+xfchess-platform-api = { path = "../../crates/xfchess-platform-api" }
+
 [features]
 coverage = []
 
 [dev-dependencies]
 cu_benchmark = { path = "../../tools/cu_benchmark" }
-# The live devnet test sends the transactions the client builds.
-xfchess-client-solana = { path = "../../crates/xfchess-client-solana" }
 # Layout tests decode accounts the program itself serialized.
 xfchess-game = { workspace = true }
 anchor-lang = { workspace = true }

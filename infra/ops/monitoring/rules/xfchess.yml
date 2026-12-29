@@ -49,6 +49,24 @@ groups:
       summary: Fee payer balance is critically low
       description: Fee payer has {{ $value }} lamports (< 0.01 SOL) — settlements/cranks
         will start failing. Top up now.
+  - alert: FeePayerRunningLow
+    expr: feepayer_balance_lamports < 500000000
+    for: 5m
+    labels:
+      severity: warning
+    annotations:
+      summary: The wallet that pays players' network costs is running low
+      description: It has {{ $value }} lamports (< 0.5 SOL). Top it up before players
+        are told to try again later.
+  - alert: PlayerNetworkCostsRefused
+    expr: increase(xfchess_sponsorship_budget_exhausted_total[10m]) > 0
+    for: 1m
+    labels:
+      severity: critical
+    annotations:
+      summary: Players cannot start games or enter events
+      description: The daily limit for sponsored transactions is used up, or every fee
+        payer is empty. Top up the fee payer or raise SPONSOR_DAILY.
   - alert: ERStaleDelegationHigh
     expr: xfchess_settlement_stale_delegated_gauge > 5
     for: 5m

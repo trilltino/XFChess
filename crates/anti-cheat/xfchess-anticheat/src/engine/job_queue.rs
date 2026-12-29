@@ -261,9 +261,9 @@ mod tests {
     #[tokio::test]
     async fn games_are_checked_in_order_of_need_and_never_queued_twice() -> anyhow::Result<()> {
         let queue = AnalysisQueue::idle(4, Arc::new(Silent));
-        let wager = |sol| GameContext::Pvp { wager_sol: sol };
-        queue.enqueue(game("free", wager(0.0))).await?;
-        queue.enqueue(game("small wager", wager(0.1))).await?;
+        let wager = |stake_units| GameContext::Pvp { stake_units };
+        queue.enqueue(game("free", wager(0))).await?;
+        queue.enqueue(game("small wager", wager(2_000_000))).await?;
         queue
             .enqueue(game(
                 "tournament",
@@ -273,12 +273,14 @@ mod tests {
                 },
             ))
             .await?;
-        queue.enqueue(game("large wager", wager(2.0))).await?;
+        queue
+            .enqueue(game("large wager", wager(100_000_000)))
+            .await?;
         // Already waiting: a retry sweep may offer it again; it keeps its place.
-        queue.enqueue(game("free", wager(0.0))).await?;
+        queue.enqueue(game("free", wager(0))).await?;
         assert_eq!(queue.depth(), 4);
         assert!(matches!(
-            queue.enqueue(game("one too many", wager(0.0))).await,
+            queue.enqueue(game("one too many", wager(0))).await,
             Err(crate::error::AcError::QueueFull)
         ));
 
@@ -289,10 +291,10 @@ mod tests {
         assert_eq!(order, ["tournament", "large wager", "small wager", "free"]);
 
         // Still being analysed until the worker says it finished.
-        queue.enqueue(game("free", wager(0.0))).await?;
+        queue.enqueue(game("free", wager(0))).await?;
         assert_eq!(queue.depth(), 0);
         queue.shared.finished("free");
-        queue.enqueue(game("free", wager(0.0))).await?;
+        queue.enqueue(game("free", wager(0))).await?;
         assert_eq!(queue.depth(), 1);
         Ok(())
     }

@@ -48,6 +48,14 @@ trim:
     if (Test-Path target/debug/incremental) { Remove-Item -Recurse -Force target/debug/incremental }
     cargo clean -p xfchess -p backend -p xfchess-tauri -p xfchess-game
 
+# Delete old build output if target/ is over 30 GB (keeps target/deploy). Try: just cap-target -DryRun
+cap-target *args:
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/cap_target.ps1 {{args}}
+
+# Run cap-target every day on this PC (undo: just cap-target -Uninstall)
+cap-target-daily:
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/cap_target.ps1 -Install
+
 # Stop all running XFChess processes (PID file first, then port owner, then name)
 kill:
     powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/dev/kill_stale_xfchess_dev.ps1"

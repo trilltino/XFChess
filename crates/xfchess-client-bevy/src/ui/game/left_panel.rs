@@ -157,14 +157,14 @@ fn render_chat_card(
         });
 }
 
-/// The program moves ratings only for games staked at `MIN_RATED_WAGER_LAMPORTS` or more;
+/// The program moves ratings only for games staked at `MIN_RATED_WAGER` or more;
 /// smaller stakes and tournament games (created with no stake) only update the record.
 #[cfg(feature = "solana")]
 fn competitive_game_moves_rating(params: &crate::ui::system_params::game_ui::GameUIParams) -> bool {
     params
         .competitive_match
         .as_ref()
-        .is_some_and(|m| m.wager_lamports >= xfchess_game::constants::MIN_RATED_WAGER_LAMPORTS)
+        .is_some_and(|m| m.wager_units >= xfchess_game::constants::MIN_RATED_WAGER)
 }
 
 /// Without the Solana feature there is no on-chain rating to move.

@@ -1,3 +1,4 @@
+use crate::signing::stake::{column, Stake};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
@@ -12,7 +13,9 @@ pub struct CompletedGame<'a> {
     pub winner: Option<&'a str>,
     pub final_fen: Option<&'a str>,
     pub finalize_sig: &'a str,
-    pub stake_amount: f64,
+    pub stake: Stake,
+    /// What the game paid us, in the stake's currency.
+    pub platform_fee: u64,
 }
 
 const PGN_ZSTD_PREFIX: &str = "zstd:";
@@ -76,6 +79,21 @@ pub struct GameRecord {
     pub archived_at: Option<i64>,
     pub pgn_text: Option<String>,
     pub created_at: i64,
+    /// "USDC", or "SOL" for a game from before USDC.
+    pub currency: String,
+    pub stake_units: i64,
+    pub fee_units: i64,
+}
+
+impl GameRecord {
+    pub fn stake(&self) -> Stake {
+        stored_stake(&self.currency, self.stake_units, self.stake_amount)
+    }
+}
+
+/// The stake in a `games` row, whose older column holds SOL.
+pub fn stored_stake(currency: &str, stake_units: i64, stake_sol: f64) -> Stake {
+    Stake::stored(currency, stake_units, (stake_sol.max(0.0) * 1e9) as i64)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -131,8 +149,8 @@ impl GameRepository {
     pub async fn upsert_game(&self, game_id: &str) -> Result<()> {
         let now = chrono::Utc::now().timestamp();
         sqlx::query(
-            r#"INSERT OR IGNORE INTO games (id, stake_amount, fee_lamports, start_time, status, created_at)
-               VALUES (?, 0.0, 0, ?, 'playing', ?)
+            r#"INSERT OR IGNORE INTO games (id, currency, start_time, status, created_at)
+               VALUES (?, 'USDC', ?, 'playing', ?)
             "#,
         )
         .bind(game_id)
@@ -153,21 +171,28 @@ impl GameRepository {
             winner,
             final_fen,
             finalize_sig,
-            stake_amount,
+            stake,
+            platform_fee,
         } = input;
+        let in_usdc = stake.currency() == crate::signing::stake::Currency::Usdc;
         let now = chrono::Utc::now().timestamp();
         sqlx::query(
             r#"INSERT INTO games
                (id, player_white, player_black, white_username, black_username,
-                stake_amount, fee_lamports, start_time, end_time,
+                stake_amount, fee_lamports, currency, stake_units, fee_units,
+                start_time, end_time,
                 winner, final_fen, finalize_sig, status, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, 'completed', ?)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'completed', ?)
                ON CONFLICT(id) DO UPDATE SET
                    player_white   = excluded.player_white,
                    player_black   = excluded.player_black,
                    white_username = excluded.white_username,
                    black_username = excluded.black_username,
                    stake_amount   = excluded.stake_amount,
+                   fee_lamports   = excluded.fee_lamports,
+                   currency       = excluded.currency,
+                   stake_units    = excluded.stake_units,
+                   fee_units      = excluded.fee_units,
                    end_time       = excluded.end_time,
                    winner         = excluded.winner,
                    final_fen      = excluded.final_fen,
@@ -180,7 +205,11 @@ impl GameRepository {
         .bind(player_black)
         .bind(white_username)
         .bind(black_username)
-        .bind(stake_amount)
+        .bind(stake.lamports() as f64 / 1e9)
+        .bind(if in_usdc { 0 } else { column(platform_fee) })
+        .bind(stake.currency().as_str())
+        .bind(column(stake.usdc_units()))
+        .bind(if in_usdc { column(platform_fee) } else { 0 })
         .bind(now) // start_time (only used when no prior row)
         .bind(now) // end_time
         .bind(winner)
@@ -242,7 +271,7 @@ impl GameRepository {
         game_id: &str,
         player_white: &str,
         player_black: &str,
-        stake_amount: f64,
+        stake_units: u64,
     ) -> Result<GameRecord> {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)?
@@ -250,15 +279,15 @@ impl GameRepository {
 
         let game = sqlx::query_as::<_, GameRecord>(
             r#"
-            INSERT INTO games (id, player_white, player_black, stake_amount, start_time, status)
-            VALUES (?, ?, ?, ?, ?, 'playing')
+            INSERT INTO games (id, player_white, player_black, currency, stake_units, start_time, status)
+            VALUES (?, ?, ?, 'USDC', ?, ?, 'playing')
             RETURNING *
             "#,
         )
         .bind(game_id)
         .bind(player_white)
         .bind(player_black)
-        .bind(stake_amount)
+        .bind(column(stake_units))
         .bind(now)
         .fetch_one(&self.pool)
         .await?;
@@ -396,8 +425,8 @@ impl GameRepository {
     pub async fn set_broadcast_delay(&self, game_id: &str, secs: i64) -> Result<()> {
         let now = chrono::Utc::now().timestamp();
         sqlx::query(
-            r#"INSERT INTO games (id, stake_amount, fee_lamports, start_time, status, created_at, broadcast_delay_secs)
-               VALUES (?, 0.0, 0, ?, 'playing', ?, ?)
+            r#"INSERT INTO games (id, currency, start_time, status, created_at, broadcast_delay_secs)
+               VALUES (?, 'USDC', ?, 'playing', ?, ?)
                ON CONFLICT(id) DO UPDATE SET broadcast_delay_secs = excluded.broadcast_delay_secs"#,
         )
         .bind(game_id)

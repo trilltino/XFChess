@@ -1,11 +1,10 @@
 import { useState, useEffect } from "react";
 import { apiClient } from "../services/api";
-import { lamportsToUsd, solInputToLamports, usdInputToLamports } from "../services/sol";
-import { useSolUsdRate } from "../hooks/useSolUsdRate";
+import { fmtUsdc, isUsdcAmount } from "../services/usdc";
 import { refundOutcome } from "../services/adminFlows";
 
-interface Payout { game_id: string; winner: string; amount_sol: number | null; tx_sig: string; settled_at: number; }
-interface FeeReport { total_fee_sol: number; total_fee_lamports: number; total_wagered_sol: number; game_count: number; period: string; }
+interface Payout { game_id: string; winner: string; amount_units: number | null; tx_sig: string; settled_at: number; }
+interface FeeReport { total_fee_units: number; total_stake_units: number; game_count: number; period: string; }
 
 export default function Treasury() {
   const [payouts, setPayouts] = useState<Payout[]>([]);
@@ -17,12 +16,11 @@ export default function Treasury() {
 
   // Manual refund form
   const [refundWallet, setRefundWallet] = useState("");
-  const [refundSol, setRefundSol] = useState("");
+  const [refundAmount, setRefundAmount] = useState("");
   const [refundReason, setRefundReason] = useState("");
   const [refundAdminToken, setRefundAdminToken] = useState("");
   const [refundMsg, setRefundMsg] = useState<string | null>(null);
   const [refundTx, setRefundTx] = useState<string | null>(null);
-  const solUsdRate = useSolUsdRate();
 
   useEffect(() => { loadData(); }, [period]);
 
@@ -39,18 +37,15 @@ export default function Treasury() {
   };
 
   const handleRefund = async () => {
-    const lam = solUsdRate != null
-      ? usdInputToLamports(refundSol, solUsdRate)
-      : solInputToLamports(refundSol);
-    if (refunding || !refundWallet.trim() || !Number.isSafeInteger(lam) || lam <= 0 || !refundReason.trim() || !refundAdminToken.trim()) return;
+    if (refunding || !refundWallet.trim() || !isUsdcAmount(refundAmount) || !refundReason.trim() || !refundAdminToken.trim()) return;
     setRefunding(true); setRefundMsg(null); setRefundTx(null);
     try {
-    const r = await apiClient.manualRefund(refundWallet, lam, refundReason, refundAdminToken);
+    const r = await apiClient.manualRefund(refundWallet, refundAmount.trim(), refundReason, refundAdminToken);
     if (r.ok) {
       const outcome = refundOutcome(r.data);
       setRefundMsg(outcome.message);
       setRefundTx(outcome.signature);
-      setRefundWallet(""); setRefundSol(""); setRefundReason(""); setRefundAdminToken("");
+      setRefundWallet(""); setRefundAmount(""); setRefundReason(""); setRefundAdminToken("");
     } else {
       setRefundMsg(`Error: ${r.error?.message}`);
     }
@@ -81,8 +76,8 @@ export default function Treasury() {
       {loadError && <p role="alert">{loadError}</p>}
       {feeReport && (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "1.25rem" }}>
-          <StatCard label="FEES COLLECTED" value={`${feeReport.total_fee_sol.toFixed(4)} SOL`} color="var(--accent)" />
-          <StatCard label="TOTAL WAGERED" value={`${feeReport.total_wagered_sol.toFixed(2)} SOL`} color="var(--primary)" />
+          <StatCard label="FEES COLLECTED" value={fmtUsdc(feeReport.total_fee_units)} color="var(--accent)" />
+          <StatCard label="STAKED PER PLAYER" value={fmtUsdc(feeReport.total_stake_units)} color="var(--primary)" />
           <StatCard label="GAMES WITH WAGER" value={feeReport.game_count} color="#3b82f6" />
         </div>
       )}
@@ -110,7 +105,7 @@ export default function Treasury() {
                   <tr key={i} style={{ borderBottom: "1px solid rgba(255,255,255,0.03)" }}>
                     <td style={{ padding: "0.75rem 1rem", fontFamily: "monospace", color: "var(--text-dim)" }}>{p.game_id}</td>
                     <td style={{ padding: "0.75rem 1rem", fontFamily: "monospace", color: "#fff" }}>{p.winner ? `${String(p.winner).slice(0, 10)}…` : "—"}</td>
-                    <td style={{ padding: "0.75rem 1rem", color: "#4ade80", fontWeight: "700" }}>{p.amount_sol == null ? "Unknown" : `${p.amount_sol.toFixed(4)} SOL`}</td>
+                    <td style={{ padding: "0.75rem 1rem", color: "#4ade80", fontWeight: "700" }}>{p.amount_units == null ? "Unknown" : fmtUsdc(p.amount_units)}</td>
                     <td style={{ padding: "0.75rem 1rem", fontFamily: "monospace", color: "var(--text-dim)", fontSize: "11px" }}>{p.tx_sig && p.tx_sig !== "—" ? `${p.tx_sig.slice(0, 16)}…` : "—"}</td>
                     <td style={{ padding: "0.75rem 1rem", color: "var(--text-dim)" }}>{p.settled_at ? new Date(p.settled_at * 1000).toLocaleString() : "—"}</td>
                   </tr>
@@ -129,28 +124,18 @@ export default function Treasury() {
         <div style={{ display: "flex", gap: "10px", marginBottom: "10px", flexWrap: "wrap" }}>
           <input value={refundWallet} onChange={e => setRefundWallet(e.target.value)} placeholder="Recipient wallet…"
             style={{ flex: 2, minWidth: "180px", background: "rgba(255,255,255,0.06)", border: "1px solid var(--border)", color: "#fff", borderRadius: "8px", padding: "8px 12px", fontSize: "12px" }} />
-          <input value={refundSol} onChange={e => setRefundSol(e.target.value)} type="number"
-            step={solUsdRate != null ? "0.01" : "0.0001"} min="0"
-            placeholder={solUsdRate != null ? "Amount (USD)…" : "Amount (SOL)…"}
+          <input value={refundAmount} onChange={e => setRefundAmount(e.target.value)} type="text" inputMode="decimal"
+            placeholder="Amount (USDC)…"
             style={{ flex: 1, minWidth: "120px", background: "rgba(255,255,255,0.06)", border: "1px solid var(--border)", color: "#fff", borderRadius: "8px", padding: "8px 12px", fontSize: "12px" }} />
           <input value={refundReason} onChange={e => setRefundReason(e.target.value)} placeholder="Reason…"
             style={{ flex: 2, minWidth: "160px", background: "rgba(255,255,255,0.06)", border: "1px solid var(--border)", color: "#fff", borderRadius: "8px", padding: "8px 12px", fontSize: "12px" }} />
           <input value={refundAdminToken} onChange={e => setRefundAdminToken(e.target.value)} type="password" placeholder="ADMIN_TOKEN (2nd factor)…"
             style={{ flex: 2, minWidth: "180px", background: "rgba(255,255,255,0.06)", border: "1px solid #f59e0b55", color: "#fff", borderRadius: "8px", padding: "8px 12px", fontSize: "12px" }} />
-          <button disabled={refunding || !refundWallet.trim() || !refundSol || !refundReason.trim() || !refundAdminToken.trim()} onClick={handleRefund} style={{ padding: "8px 20px", borderRadius: "8px", backgroundColor: "var(--primary)", color: "#000", border: "none", fontWeight: "700", fontSize: "12px", cursor: "pointer" }}>{refunding ? "SUBMITTING..." : "REQUEST REFUND"}</button>
+          <button disabled={refunding || !refundWallet.trim() || !isUsdcAmount(refundAmount) || !refundReason.trim() || !refundAdminToken.trim()} onClick={handleRefund} style={{ padding: "8px 20px", borderRadius: "8px", backgroundColor: "var(--primary)", color: "#000", border: "none", fontWeight: "700", fontSize: "12px", cursor: "pointer" }}>{refunding ? "SUBMITTING..." : "REQUEST REFUND"}</button>
         </div>
-        {refundSol && (() => {
-          const lam = solUsdRate != null
-            ? usdInputToLamports(refundSol, solUsdRate)
-            : solInputToLamports(refundSol);
-          const usd = lamportsToUsd(lam, solUsdRate);
-          return (
-            <div style={{ fontSize: "11px", color: "var(--text-dim)", marginBottom: "10px" }}>
-              {lam.toLocaleString()} lamports ({(lam / 1_000_000_000).toFixed(4)} SOL)
-              {usd != null ? ` · ≈ $${usd.toFixed(2)} USD` : ""}
-            </div>
-          );
-        })()}
+        {refundAmount && !isUsdcAmount(refundAmount) && (
+          <div style={{ fontSize: "11px", color: "var(--text-dim)", marginBottom: "10px" }}>Enter an amount in USDC with at most two decimals.</div>
+        )}
         {refundMsg && <div style={{ fontSize: "12px", color: refundMsg.startsWith("Error") ? "#f87171" : "#4ade80" }}>{refundMsg}</div>}
         {refundTx && (
           <div style={{ marginTop: "12px" }}>

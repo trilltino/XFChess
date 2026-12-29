@@ -1,3 +1,4 @@
+use crate::common::usdc;
 use crate::constants::*;
 use crate::errors::GameErrorCode;
 use crate::state::*;
@@ -57,7 +58,12 @@ pub struct StartTournament<'info> {
     pub system_program: Program<'info, System>,
 }
 
-pub fn handler(ctx: Context<StartTournament>, tournament_id: u64) -> Result<()> {
+/// Extra accounts for an entry fee: mint, token program, the event's entry fee account,
+/// the host's USDC account.
+pub fn handler<'info>(
+    ctx: Context<'info, StartTournament<'info>>,
+    tournament_id: u64,
+) -> Result<()> {
     let tournament = &mut ctx.accounts.tournament;
     require!(
         tournament.tournament_id == tournament_id,
@@ -147,7 +153,31 @@ pub fn handler(ctx: Context<StartTournament>, tournament_id: u64) -> Result<()> 
         .entry_fee
         .checked_mul(tournament.num_registered_players as u64)
         .ok_or(GameErrorCode::ArithmeticOverflow)?;
-    if fees_collected > 0 {
+    if tournament.entry_fee > 0 && tournament.entry_fee_in_usdc {
+        let [mint, token_program, escrow_usdc, host_usdc, ..] = ctx.remaining_accounts else {
+            return err!(GameErrorCode::MissingTokenAccounts);
+        };
+        let id = tournament_id.to_le_bytes();
+        let bump = [ctx.bumps.escrow_pda];
+        let seeds = [TOURNAMENT_ESCROW_SEED, &id, &bump];
+        let fees = usdc::Escrow::new(
+            mint,
+            escrow_usdc,
+            token_program,
+            ctx.accounts.escrow_pda.to_account_info(),
+            &seeds,
+        )?;
+        require!(
+            fees.balance()? >= fees_collected,
+            GameErrorCode::InsufficientFunds
+        );
+        fees.close(
+            host_usdc,
+            &tournament.host_treasury,
+            &ctx.accounts.authority,
+        )?;
+        tournament.platform_fee_pool = fees_collected;
+    } else if fees_collected > 0 {
         crate::common::escrow::debit_program_pda(
             &ctx.accounts.escrow_pda.to_account_info(),
             &ctx.accounts.host_treasury.to_account_info(),

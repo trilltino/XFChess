@@ -378,7 +378,7 @@ fn poll_casual_resume(
                     my_color,
                     replay: &inputs.plan.replay,
                     last_move_uci: inputs.plan.last_move_uci.clone(),
-                    wager_sol: 0.0,
+                    stake_units: 0,
                     base_time_seconds: u64::from(record.base_time_seconds),
                     increment_seconds: record.increment_seconds,
                     time_control: Some(control),

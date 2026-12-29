@@ -106,7 +106,7 @@ pub async fn remember(pool: &SqlitePool, game: &ActiveGame) -> Result<(), sqlx::
     let Some(joiner) = &game.joiner_node_id else {
         return Ok(());
     };
-    if room.stake_amount > 0.0 || room.game_type != "P2P" {
+    if room.stake_units > 0 || room.game_type != "P2P" {
         return Ok(());
     }
     // The joiner introduced itself with "JOIN_ACK:node|name|rating".
@@ -261,7 +261,7 @@ fn room_for(pair: &Pair, game_id: String) -> ActiveGame {
             game_id,
             host_node_id: pair.joiner_node_id.clone(),
             display_name: pair.joiner_name.clone(),
-            stake_amount: 0.0,
+            stake_units: 0,
             game_type: "P2P".to_string(),
             base_time_seconds: u32::try_from(pair.base_time_seconds).unwrap_or(0),
             increment_seconds: u16::try_from(pair.increment_seconds).unwrap_or(0),

@@ -1,28 +1,24 @@
-//! What a wagered game costs right now, read from the same two accounts the contract
-//! reads (its settings and Pyth's SOL/USD feed), so the server never shows a different
-//! minimum stake or fee from the one the contract applies.
+//! What a wagered game costs right now, read from the contract's own settings account, so
+//! the server never shows a different minimum stake or fee from the one it applies.
 
 use solana_sdk::pubkey::Pubkey;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+use xfchess_platform_api::money::{UNITS_PER_CENT, UNITS_PER_USDC};
 
-const SOL_USD_FEED: Pubkey = Pubkey::from_str_const("7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE");
-const PYTH_RECEIVER: Pubkey = Pubkey::from_str_const("rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ");
 /// The contract's own values while the settings account holds 0.
 const DEFAULT_MIN_WAGER_CENTS: u32 = 200;
 const DEFAULT_PLATFORM_FEE_CENTS: u32 = 25;
-/// What a finished game's pot repays: the MagicBlock session (3,000,000), the create,
-/// join, delegate and undelegate fees (20,000) and the settlement fee (10,000).
-pub const NETWORK_COST_LAMPORTS: u64 = 3_030_000;
+/// The contract's `MAX_WAGER_UNITS`.
+const MAX_WAGER_UNITS: u64 = 100 * UNITS_PER_USDC;
 const CACHE_FOR: Duration = Duration::from_secs(30);
 
+/// All in USDC units; the stake limits are per player, the fee is per game.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct WagerPrices {
-    pub min_wager_usd_cents: u32,
-    pub platform_fee_usd_cents: u32,
-    pub min_wager_lamports: u64,
-    pub platform_fee_lamports: u64,
-    pub network_cost_lamports: u64,
+    pub min_wager_units: u64,
+    pub max_wager_units: u64,
+    pub platform_fee_units: u64,
 }
 
 fn read<const N: usize>(data: &[u8], at: usize) -> Option<[u8; N]> {
@@ -31,7 +27,7 @@ fn read<const N: usize>(data: &[u8], at: usize) -> Option<[u8; N]> {
 
 /// The minimum stake and platform fee in US cents, from the settings account. They follow
 /// the fair play settings: see `WagerWait::parse` for the layout before them.
-pub fn cents(config: &[u8]) -> Option<(u32, u32)> {
+fn cents(config: &[u8]) -> Option<(u32, u32)> {
     const MIN_WAGER: usize = 8 + 6 * 32 + 8 * 8 + 1 + 32 + 8 + 8;
     let or_default = |value, default| if value == 0 { default } else { value };
     Some((
@@ -46,49 +42,27 @@ pub fn cents(config: &[u8]) -> Option<(u32, u32)> {
     ))
 }
 
-/// One SOL as (price, decimals), from a fully verified `PriceUpdateV2`.
-fn sol_price(feed: &[u8]) -> Option<(u64, u32)> {
-    if read::<1>(feed, 40)? != [1] {
-        return None;
-    }
-    let price = u64::try_from(i64::from_le_bytes(read(feed, 73)?)).ok()?;
-    let exponent = i32::from_le_bytes(read(feed, 89)?);
-    (price > 0 && exponent <= 0).then_some((price, exponent.unsigned_abs()))
-}
-
-fn lamports((price, decimals): (u64, u32), cents: u32) -> Option<u64> {
-    let numerator = u128::from(cents)
-        .checked_mul(1_000_000_000)?
-        .checked_mul(10u128.checked_pow(decimals)?)?;
-    u64::try_from(numerator.div_ceil(u128::from(price) * 100)).ok()
-}
-
-pub fn parse(config: &[u8], feed: &[u8]) -> Option<WagerPrices> {
-    let (min_wager_usd_cents, platform_fee_usd_cents) = cents(config)?;
-    let sol = sol_price(feed)?;
+fn parse(config: &[u8]) -> Option<WagerPrices> {
+    let (min_wager, platform_fee) = cents(config)?;
     Some(WagerPrices {
-        min_wager_usd_cents,
-        platform_fee_usd_cents,
-        min_wager_lamports: lamports(sol, min_wager_usd_cents)?,
-        platform_fee_lamports: lamports(sol, platform_fee_usd_cents)?,
-        network_cost_lamports: NETWORK_COST_LAMPORTS,
+        min_wager_units: u64::from(min_wager) * UNITS_PER_CENT,
+        max_wager_units: MAX_WAGER_UNITS,
+        platform_fee_units: u64::from(platform_fee) * UNITS_PER_CENT,
     })
 }
 
-/// Reads both accounts. Blocking.
+/// Reads the settings. Blocking.
 pub fn fetch(
     rpc: &solana_client::rpc_client::RpcClient,
     program_id: &Pubkey,
 ) -> Option<WagerPrices> {
-    let config = crate::signing::solana::config_pda(program_id);
-    let accounts = rpc.get_multiple_accounts(&[config, SOL_USD_FEED]).ok()?;
-    let [Some(config), Some(feed)] = accounts.as_slice() else {
-        return None;
-    };
-    if config.owner != *program_id || feed.owner != PYTH_RECEIVER {
+    let config = rpc
+        .get_account(&crate::signing::solana::config_pda(program_id))
+        .ok()?;
+    if config.owner != *program_id {
         return None;
     }
-    parse(&config.data, &feed.data)
+    parse(&config.data)
 }
 
 static CACHED: Mutex<Option<(Instant, WagerPrices)>> = Mutex::new(None);
@@ -122,27 +96,20 @@ pub async fn current(rpc_url: &str, program_id: &Pubkey) -> Option<WagerPrices> 
 mod tests {
     use super::*;
 
-    fn feed(price: i64) -> Vec<u8> {
-        let mut data = vec![0; 134];
-        data[40] = 1;
-        data[73..81].copy_from_slice(&price.to_le_bytes());
-        data[89..93].copy_from_slice(&(-8i32).to_le_bytes());
-        data
-    }
-
     #[test]
-    fn prices_match_the_contract() -> Result<(), &'static str> {
+    fn prices_match_the_contract() {
         let mut config = vec![0; 329];
-        // The contract's own test expects these two numbers at $61 per SOL.
-        let prices = parse(&config, &feed(6_100_000_000)).ok_or("defaults")?;
-        assert_eq!(prices.min_wager_lamports, 32_786_886);
-        assert_eq!(prices.platform_fee_lamports, 4_098_361);
-
+        let prices = |min, fee| {
+            Some(WagerPrices {
+                min_wager_units: min,
+                max_wager_units: 100_000_000,
+                platform_fee_units: fee,
+            })
+        };
+        assert_eq!(parse(&config), prices(2_000_000, 250_000));
         config[313..317].copy_from_slice(&500u32.to_le_bytes());
         config[317..321].copy_from_slice(&40u32.to_le_bytes());
-        assert_eq!(cents(&config), Some((500, 40)));
-        assert_eq!(parse(&config, &feed(0)), None);
-        assert_eq!(parse(&config[..310], &feed(6_100_000_000)), None);
-        Ok(())
+        assert_eq!(parse(&config), prices(5_000_000, 400_000));
+        assert_eq!(parse(&config[..310]), None);
     }
 }

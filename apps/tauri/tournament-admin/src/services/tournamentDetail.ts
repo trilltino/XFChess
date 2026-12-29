@@ -7,11 +7,11 @@ export interface TournamentDetail {
   name: string;
   status: string;
   max_players: number;
-  entry_fee_lamports: number;
-  platform_fee_lamports?: number;
+  /** USDC units; 0 is a free event, and an event from before USDC. */
+  entry_fee_units: number;
   players: string[];
   player_elos?: number[];
-  prize_pool?: number;
+  usdc_prize_units?: number;
   prize_shares: [number, number, number, number, number, number, number, number, number, number];
   winner?: string;
   second_place?: string;
@@ -79,6 +79,7 @@ export function normalizeTournamentDetail(raw: RawTournamentDetail): TournamentD
   return {
     ...raw,
     format,
+    entry_fee_units: raw.currency === "USDC" ? raw.entry_fee ?? 0 : 0,
     swiss_data: swissData,
     current_round: raw.current_round ?? swissData?.current_round,
     total_rounds: raw.total_rounds ?? swissData?.total_rounds,

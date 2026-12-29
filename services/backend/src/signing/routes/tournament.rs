@@ -5,15 +5,13 @@ use axum::{
     routing::{delete, get, post},
     Router,
 };
-use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine};
 use borsh::BorshDeserialize;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use solana_sdk::{
-    message::Message,
     pubkey::Pubkey,
     signature::{Signature, Signer},
-    transaction::{Transaction, VersionedTransaction},
+    transaction::VersionedTransaction,
 };
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
@@ -23,6 +21,7 @@ use tracing::{error, info, warn};
 use crate::db::repository::GameRepository;
 use crate::signing::auth::RequireWallet;
 use crate::signing::elimination::EliminationError;
+use crate::signing::solana::usdc_prize::DEVNET_USDC_MINT;
 use crate::signing::solana::{
     initialize_escrow_ix, initialize_shards_ix, initialize_tournament_ix, sign_and_submit,
 };
@@ -32,7 +31,8 @@ use crate::signing::storage::tournament::{
 };
 use crate::signing::storage::vault::VaultStore;
 use crate::signing::OrchestratorEvent;
-use crate::signing::{AppState, TournamentTrigger};
+use crate::signing::{sponsor, AppState, TournamentTrigger};
+use xfchess_platform_api::money;
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct CreateTournamentReq {
@@ -41,8 +41,10 @@ pub struct CreateTournamentReq {
     #[serde(default)]
     pub tournament_id: u64,
     pub name: String,
-    pub entry_fee_lamports: Option<u64>,
-    pub platform_fee_lamports: Option<u64>,
+    /// What each player pays, as a decimal USDC amount such as "5.00". Omitted, empty or
+    /// "0" is a free event.
+    #[serde(default)]
+    pub entry_fee: Option<String>,
     pub max_players: u16,
     #[serde(default = "default_format")]
     pub format: String,
@@ -58,10 +60,8 @@ pub struct CreateTournamentReq {
     pub kyc_required: bool,
     #[serde(default)]
     pub password: Option<String>,
-    /// Mint of a sponsored USDC prize. Omit, with the two fields below, for a SOL-only tournament.
-    #[serde(default)]
-    pub usdc_mint: Option<String>,
-    /// The wallet that will fund the USDC prize.
+    /// The wallet that will fund the USDC prize. Omit, with the amount below, for an event
+    /// without a prize.
     #[serde(default)]
     pub usdc_sponsor: Option<String>,
     /// The USDC prize as a decimal amount, such as "500".
@@ -76,38 +76,42 @@ pub struct CreateTournamentReq {
 /// A sponsored USDC prize, as the create request asks for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct UsdcPrizeRequest {
-    mint: Pubkey,
     sponsor: Pubkey,
     units: u64,
 }
 
-/// All three USDC fields together, or none of them.
+/// The sponsor and the amount together, or neither.
 fn usdc_prize_request(req: &CreateTournamentReq) -> Result<Option<UsdcPrizeRequest>, String> {
-    let present = |field: &Option<String>| field.as_deref().is_some_and(|v| !v.trim().is_empty());
-    match (
-        present(&req.usdc_mint),
-        present(&req.usdc_sponsor),
-        present(&req.usdc_prize),
-    ) {
-        (false, false, false) => Ok(None),
-        (true, true, true) => {
-            fn field(value: &Option<String>) -> &str {
-                value.as_deref().unwrap_or_default().trim()
-            }
-            let mint = Pubkey::from_str(field(&req.usdc_mint))
-                .map_err(|_| "The USDC mint is not a valid address".to_string())?;
-            let sponsor = Pubkey::from_str(field(&req.usdc_sponsor))
-                .map_err(|_| "The sponsor wallet is not a valid address".to_string())?;
-            let units =
-                crate::signing::solana::usdc_prize::parse_usdc_amount(field(&req.usdc_prize))?;
-            Ok(Some(UsdcPrizeRequest {
-                mint,
-                sponsor,
-                units,
-            }))
-        }
-        _ => Err("A USDC prize needs the mint, the sponsor wallet and the amount".to_string()),
+    fn field(value: &Option<String>) -> Option<&str> {
+        value.as_deref().map(str::trim).filter(|v| !v.is_empty())
     }
+    match (field(&req.usdc_sponsor), field(&req.usdc_prize)) {
+        (None, None) => Ok(None),
+        (Some(sponsor), Some(amount)) => Ok(Some(UsdcPrizeRequest {
+            sponsor: Pubkey::from_str(sponsor)
+                .map_err(|_| "The sponsor wallet is not a valid address".to_string())?,
+            units: crate::signing::solana::usdc_prize::parse_usdc_amount(amount)?,
+        })),
+        _ => Err("A prize needs both the sponsor wallet and the amount".to_string()),
+    }
+}
+
+/// The entry fee in USDC units; 0 is a free event. The program opens registration for a
+/// paid event only once its prize is funded, so one without a prize is refused here.
+fn entry_fee_units(
+    req: &CreateTournamentReq,
+    prize: Option<&UsdcPrizeRequest>,
+) -> Result<u64, String> {
+    let units = match req.entry_fee.as_deref().map(str::trim) {
+        None | Some("") => 0,
+        Some(amount) => {
+            money::parse(amount).map_err(|e| format!("The entry fee is not valid: {e}"))?
+        }
+    };
+    if units > 0 && prize.is_none() {
+        return Err("An event with an entry fee needs a prize".to_string());
+    }
+    Ok(units)
 }
 
 fn hash_join_password(password: &str) -> Option<String> {
@@ -167,15 +171,15 @@ pub struct SetMatchGameIdReq {
 pub struct TournamentSummary {
     pub tournament_id: u64,
     pub name: String,
-    pub entry_fee_lamports: u64,
-    pub prize_pool: u64,
+    /// In USDC units, as is the prize. `None` on an event from before USDC.
+    pub entry_fee_units: Option<u64>,
+    pub prize_units: u64,
     pub max_players: u16,
     pub registered: usize,
     pub status: String,
     pub is_private: bool,
     pub is_tournament: bool,
     pub source: &'static str,
-    pub usdc_mint: Option<String>,
     pub min_elo: u32,
     pub max_elo: u32,
     pub format: String,
@@ -246,22 +250,8 @@ async fn create_tournament(
     req.min_players = Some(min_players);
     let usdc_prize = usdc_prize_request(&req).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
 
-    // Convert the standard GBP entry fee using the live rate. Reject a cold cache
-    // with no real rate rather than creating a free tournament.
-    let platform_fee_lamports = match req.platform_fee_lamports {
-        Some(v) => v,
-        None => state.rate_cache.gbp_to_lamports(0.50).await.ok_or((
-            StatusCode::SERVICE_UNAVAILABLE,
-            "SOL/GBP rate is not available yet".to_string(),
-        ))?,
-    };
-    let entry_fee_lamports = match req.entry_fee_lamports {
-        Some(v) => v,
-        None => state.rate_cache.gbp_to_lamports(3.00).await.ok_or((
-            StatusCode::SERVICE_UNAVAILABLE,
-            "SOL/GBP rate is not available yet".to_string(),
-        ))?,
-    };
+    let entry_fee =
+        entry_fee_units(&req, usdc_prize.as_ref()).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
 
     // Default competitive prize shares based on tournament size
     let default_shares = if req.winner_takes_all {
@@ -315,14 +305,14 @@ async fn create_tournament(
         })?;
     if available_balance < required_working_capital {
         warn!(
-            "[tournament] refusing {}: {} lamports available, {} required",
-            req.tournament_id, available_balance, required_working_capital
+            available_balance,
+            required_working_capital,
+            "[tournament] refusing {}: the server wallet cannot cover its network costs",
+            req.tournament_id
         );
         return Err((
             StatusCode::PAYMENT_REQUIRED,
-            format!(
-                "VPS authority needs {required_working_capital} lamports but has {available_balance}"
-            ),
+            "The server wallet cannot cover the network costs; top it up and try again".to_string(),
         ));
     }
 
@@ -348,8 +338,8 @@ async fn create_tournament(
         crate::signing::solana::TournamentInit {
             tournament_id: req.tournament_id,
             name: &req.name,
-            entry_fee: entry_fee_lamports,
-            platform_fee: platform_fee_lamports,
+            entry_fee,
+            platform_fee: 0,
             max_players: req.max_players,
             tournament_type: match format {
                 TournamentFormat::Swiss { .. } => 1,
@@ -365,7 +355,7 @@ async fn create_tournament(
             prize_shares,
             winner_takes_all: req.winner_takes_all,
             host_treasury: &authority.pubkey(),
-            usdc_mint: usdc_prize.as_ref().map(|prize| &prize.mint),
+            usdc_mint: usdc_prize.is_some().then_some(&DEVNET_USDC_MINT),
         },
     );
     let name_sponsor_ix = usdc_prize.map(|prize| {
@@ -412,13 +402,12 @@ async fn create_tournament(
                 config.matches_request(
                     &expected_setup,
                     authority.pubkey(),
-                    entry_fee_lamports,
-                    platform_fee_lamports,
+                    entry_fee,
                     prize_shares,
                 )?;
                 let ledger =
                     crate::signing::solana::tournament_account::parse_prize_ledger(&account.data)?;
-                if ledger.usdc_prize_mint != usdc_prize.map(|prize| prize.mint) {
+                if ledger.usdc_prize_mint != usdc_prize.map(|_| DEVNET_USDC_MINT) {
                     return Err("Existing tournament has a different USDC prize mint".into());
                 }
             } else if kind == "TournamentPlayersShard"
@@ -429,9 +418,6 @@ async fn create_tournament(
             Ok(true)
         };
 
-        if let Some(prize) = usdc_prize {
-            check_usdc_prize_mint(&rpc, &prize.mint)?;
-        }
         if !account_exists(&tournament_pda, "Tournament")? {
             sign_and_submit(&rpc, &authority, &[ix1])
                 .map_err(|e| format!("initialize_tournament tx failed for {tournament_id}: {e}"))?;
@@ -459,6 +445,16 @@ async fn create_tournament(
         if !account_exists(&escrow_pda, "TournamentEscrow")? {
             sign_and_submit(&rpc, &authority, &[ix2])
                 .map_err(|e| format!("initialize_escrow tx failed for {tournament_id}: {e}"))?;
+        }
+
+        // Entry fees are paid into the escrow's own USDC account.
+        if entry_fee > 0 {
+            crate::signing::solana::usdc_accounts::ensure_usdc_accounts(
+                &rpc,
+                &authority,
+                &[escrow_pda],
+            )
+            .map_err(|e| format!("entry fee account for {tournament_id}: {e:#}"))?;
         }
 
         // Shard initialization is atomic; existence of shard 0 proves every required shard was created.
@@ -503,8 +499,7 @@ async fn create_tournament(
     let record = TournamentRecord::with_config(
         req.tournament_id,
         req.name.clone(),
-        entry_fee_lamports,
-        platform_fee_lamports,
+        entry_fee,
         req.max_players,
         prize_shares,
         format.clone(),
@@ -517,7 +512,7 @@ async fn create_tournament(
     let mut record = record;
     record.checked_games_needed = req.checked_games_needed;
     if let Some(prize) = usdc_prize {
-        record.usdc_mint = Some(prize.mint.to_string());
+        record.usdc_mint = Some(DEVNET_USDC_MINT.to_string());
         record.usdc_sponsor = Some(prize.sponsor.to_string());
         record.usdc_prize_units = prize.units;
     }
@@ -549,12 +544,12 @@ async fn create_tournament(
     })?;
 
     info!(
-        "[tournament] Created tournament {} '{}' ({} players, format: {:?}, entry: {} lamports, on-chain PDAs initialized)",
+        "[tournament] Created tournament {} '{}' ({} players, format: {:?}, entry: {}, on-chain PDAs initialized)",
         req.tournament_id,
         req.name,
         req.max_players,
         format.clone(),
-        entry_fee_lamports
+        money::usdc(entry_fee)
     );
 
     Ok(Json(serde_json::json!({
@@ -564,14 +559,12 @@ async fn create_tournament(
         "max_players": req.max_players,
         "format": format.clone(),
         "prize_shares": prize_shares,
-        "entry_fee_lamports": entry_fee_lamports,
-        "platform_fee_lamports": platform_fee_lamports,
+        "entry_fee_units": entry_fee,
         "is_private": is_private,
         "scheduled_at": req.scheduled_at,
         "kyc_required": req.kyc_required,
         "checked_games_needed": req.checked_games_needed,
         "usdc_prize": usdc_prize.map(|prize| serde_json::json!({
-            "mint": prize.mint.to_string(),
             "sponsor": prize.sponsor.to_string(),
             "amount": crate::signing::solana::usdc_prize::format_usdc_amount(prize.units),
             "funded": false,
@@ -606,7 +599,7 @@ pub struct UsdcPrizeSummary {
     pub fund_action: String,
 }
 
-/// Reads the prize's funded state from the chain; `None` for a SOL-only tournament.
+/// Reads the prize's funded state from the chain; `None` for an event without a prize.
 async fn usdc_prize_status(
     state: &AppState,
     tournament: &TournamentRecord,
@@ -638,31 +631,6 @@ async fn usdc_prize_status(
     }))
 }
 
-/// The prize mint must be a classic SPL token with USDC's six decimals, so the
-/// amounts shown to sponsors and winners mean what they say.
-fn check_usdc_prize_mint(
-    rpc: &solana_client::rpc_client::RpcClient,
-    mint: &Pubkey,
-) -> Result<(), String> {
-    use crate::signing::solana::usdc_prize::{TOKEN_PROGRAM_ID, USDC_DECIMALS};
-    let account = rpc
-        .get_account_with_commitment(
-            mint,
-            solana_commitment_config::CommitmentConfig::confirmed(),
-        )
-        .map_err(|e| format!("Could not read the USDC mint: {e}"))?
-        .value
-        .ok_or_else(|| format!("USDC mint {mint} does not exist on this cluster"))?;
-    // SPL Mint layout: mint_authority (36), supply (8), decimals (1), ...
-    if account.owner != TOKEN_PROGRAM_ID || account.data.len() != 82 {
-        return Err(format!("{mint} is not an SPL token mint"));
-    }
-    if account.data[44] != USDC_DECIMALS {
-        return Err(format!("{mint} does not have USDC's 6 decimals"));
-    }
-    Ok(())
-}
-
 async fn list_tournaments(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<TournamentSummary>>, StatusCode> {
@@ -678,16 +646,15 @@ async fn list_tournaments(
             checked_games_needed: t.checked_games_needed,
             tournament_id: t.tournament_id,
             format: format_label(&t.format()),
+            entry_fee_units: t.entry_fee_units(),
             name: t.name,
-            entry_fee_lamports: t.entry_fee_lamports,
-            prize_pool: t.prize_pool,
+            prize_units: t.usdc_prize_units,
             max_players: t.max_players,
             registered: t.players.len(),
             status: format!("{:?}", t.status),
             is_private: t.password_hash.is_some(),
             is_tournament: true,
             source: "on_chain",
-            usdc_mint: t.usdc_mint,
             min_elo: t.elo_min.unwrap_or(0),
             max_elo: t.elo_max.unwrap_or(u32::MAX),
             scheduled_at: t.scheduled_at,
@@ -712,16 +679,15 @@ async fn list_my_tournaments(
             checked_games_needed: t.checked_games_needed,
             tournament_id: t.tournament_id,
             format: format_label(&t.format()),
+            entry_fee_units: t.entry_fee_units(),
             name: t.name,
-            entry_fee_lamports: t.entry_fee_lamports,
-            prize_pool: t.prize_pool,
+            prize_units: t.usdc_prize_units,
             max_players: t.max_players,
             registered: t.players.len(),
             status: format!("{:?}", t.status),
             is_private: t.password_hash.is_some(),
             is_tournament: true,
             source: "on_chain",
-            usdc_mint: t.usdc_mint,
             min_elo: t.elo_min.unwrap_or(0),
             max_elo: t.elo_max.unwrap_or(u32::MAX),
             scheduled_at: t.scheduled_at,
@@ -1469,34 +1435,38 @@ async fn join_tournament(
     let player_pubkey = Pubkey::from_str(player).map_err(|_| StatusCode::BAD_REQUEST)?;
     let program_id = Pubkey::from_str(&state.config.program_id)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let instruction = crate::signing::solana::register_player_ix(
-        &program_id,
-        id,
-        elo,
-        &player_pubkey,
-        tournament.max_players,
-        &state.vps_authority.pubkey(),
-    );
-    let rpc = crate::signing::solana::make_rpc(&state.config.solana_rpc_url)
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    // Wallet signing requires a finalized blockhash visible on the selected cluster.
-    let blockhash = crate::signing::solana::wallet_signable_blockhash(&rpc)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let message = Message::new(&[instruction], Some(&player_pubkey));
-    let mut transaction = Transaction::new_unsigned(message);
-    transaction.message.recent_blockhash = blockhash;
-    let tx_bytes =
-        bincode::serialize(&transaction).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let transaction = {
+        let (event, host) = (tournament.clone(), state.vps_authority.pubkey());
+        sponsor::prepare(
+            &state,
+            player,
+            "tournament_join",
+            sponsor::Purpose::New,
+            move |rpc, _| {
+                crate::signing::blinks::core::register_instructions(
+                    rpc,
+                    &program_id,
+                    &event,
+                    &player_pubkey,
+                    &host,
+                )
+            },
+        )
+        .await
+    };
+    let transaction = match transaction {
+        Ok(transaction) => transaction,
+        Err((_, message)) => {
+            return Ok(Json(serde_json::json!({ "ok": false, "message": message })))
+        }
+    };
 
-    info!(
-        "[tournament] Built unsigned registration transaction for {} in tournament {}",
-        player, id
-    );
+    info!("[tournament] Built registration transaction for {player} in tournament {id}");
     Ok(Json(serde_json::json!({
         "ok": true,
         "registered": false,
         "requires_signature": true,
-        "transaction": BASE64_STANDARD.encode(tx_bytes),
+        "transaction": transaction,
         "player": player,
         "elo": elo,
     })))
@@ -1922,32 +1892,35 @@ async fn build_leave_transaction(
     let program_id = Pubkey::from_str(&state.config.program_id)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    // 1. Build the instruction (refund comes from the tournament escrow PDA;
-    //    the player is the only signer)
-    let instruction = crate::signing::solana::leave_tournament_ix(
-        &program_id,
-        id,
-        tournament.max_players,
-        &player_pubkey,
-    );
-
-    let rpc = crate::signing::solana::make_rpc(&state.config.solana_rpc_url)
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    // Finalized so the player's wallet can confirm this is a devnet
-    // transaction — see `solana::wallet_signable_blockhash`.
-    let blockhash = crate::signing::solana::wallet_signable_blockhash(&rpc).map_err(|e| {
-        error!("[tournament] Failed to get blockhash: {}", e);
-        StatusCode::INTERNAL_SERVER_ERROR
-    })?;
-
-    let message = Message::new(&[instruction], Some(&player_pubkey));
-    let mut transaction = Transaction::new_unsigned(message);
-    transaction.message.recent_blockhash = blockhash;
-
-    // 4. Serialize to base64
-    let tx_bytes =
-        bincode::serialize(&transaction).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let transaction_base64 = BASE64_STANDARD.encode(&tx_bytes);
+    let transaction_base64 = {
+        let (max_players, usdc_fee) = (tournament.max_players, tournament.has_usdc_entry_fee());
+        sponsor::prepare(
+            &state,
+            &req.player,
+            "tournament_leave",
+            sponsor::Purpose::UnderWay,
+            move |_, payer| {
+                let mut all = Vec::with_capacity(2);
+                if usdc_fee {
+                    // The refund goes to the player's standard account.
+                    all.push(xfchess_client_solana::instructions::create_usdc_account_ix(
+                        payer,
+                        player_pubkey,
+                    ));
+                }
+                all.push(crate::signing::solana::leave_tournament_ix(
+                    &program_id,
+                    id,
+                    max_players,
+                    &player_pubkey,
+                    usdc_fee,
+                ));
+                Ok(all)
+            },
+        )
+        .await
+        .map_err(|(status, _)| status)?
+    };
 
     info!(
         "[tournament] Built leave transaction for {} in tournament {}",
@@ -2090,8 +2063,6 @@ async fn leave_tournament(
     })))
 }
 
-// Prize funding is submitted by /admin/tournament/{id}/fund-prize.
-
 async fn build_cancel_transaction(
     Path(id): Path<u64>,
     State(state): State<AppState>,
@@ -2137,6 +2108,7 @@ struct OnChainTournamentPrefix {
     name: String,
     entry_fee: u64,
     platform_fee: u64,
+    #[expect(dead_code, reason = "decoded only to keep the on-chain field layout")]
     prize_pool: u64,
     max_players: u16,
     #[expect(dead_code, reason = "decoded only to keep the on-chain field layout")]
@@ -2176,7 +2148,6 @@ impl OnChainTournamentConfiguration {
         req: &CreateTournamentReq,
         authority: Pubkey,
         entry: u64,
-        platform: u64,
         shares: [u16; 10],
     ) -> Result<(), String> {
         let format = if req.format == "Swiss" {
@@ -2191,7 +2162,7 @@ impl OnChainTournamentConfiguration {
             || p.authority != authority.to_bytes()
             || p.name != req.name
             || p.entry_fee != entry
-            || p.platform_fee != platform
+            || p.platform_fee != 0
             || p.max_players != req.max_players
             || p.status != OnChainTournamentStatus::Registration
             || p.num_registered_players != 0
@@ -2321,14 +2292,16 @@ async fn registration_reconciliation(
     .map_err(|_| StatusCode::NOT_FOUND)?;
     let decoded = OnChainTournamentPrefix::deserialize(&mut &account.data[8..])
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let ledger = crate::signing::solana::tournament_account::parse_prize_ledger(&account.data)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let count_matches = local.players.len() as u16 == decoded.num_registered_players;
     let registrations = state.tournament_store.registration_transactions(id).await;
     Ok(Json(serde_json::json!({
         "tournament_id": id,
         "local_player_count": local.players.len(),
         "on_chain_player_count": decoded.num_registered_players,
-        "local_prize_pool_lamports": local.prize_pool,
-        "on_chain_prize_pool_lamports": decoded.prize_pool,
+        "prize_units": local.usdc_prize_units,
+        "prize_funded_units": ledger.usdc_prize_pool,
         "status": format!("{:?}", decoded.status.to_store_status()),
         "reconciliation_status": if count_matches { "in_sync" } else { "diverged" },
         "registrations": registrations,
@@ -2370,7 +2343,7 @@ async fn delete_tournament(
     }
 
     if tournament.status == TournamentStatus::Completed
-        && tournament.prize_pool > 0
+        && crate::signing::fair_play::has_prizes(&tournament)
         && !tournament.prizes_distributed
     {
         return Err(err_body(
@@ -2680,7 +2653,6 @@ async fn held_prize_events(State(state): State<AppState>) -> Json<serde_json::Va
         events.push(serde_json::json!({
             "tournament_id": t.tournament_id,
             "name": t.name,
-            "prize_pool": t.prize_pool,
             "usdc_prize_units": t.usdc_prize_units,
             "large": decision.large,
             "completed_at": t.completed_at,
@@ -3102,8 +3074,7 @@ mod tests {
         let req = CreateTournamentReq {
             tournament_id: 1,
             name: "Test Tournament".to_string(),
-            entry_fee_lamports: Some(1000000),
-            platform_fee_lamports: None,
+            entry_fee: Some("5.00".into()),
             max_players: 16,
             format: "SingleElimination".to_string(),
             swiss_rounds: None,
@@ -3115,7 +3086,6 @@ mod tests {
             scheduled_at: None,
             kyc_required: false,
             password: None,
-            usdc_mint: None,
             usdc_sponsor: None,
             usdc_prize: None,
             checked_games_needed: 0,
@@ -3165,15 +3135,14 @@ mod tests {
         let summary = TournamentSummary {
             tournament_id: 1,
             name: "Test Tournament".to_string(),
-            entry_fee_lamports: 1000000,
-            prize_pool: 16000000,
+            entry_fee_units: Some(5_000_000),
+            prize_units: 16_000_000,
             max_players: 16,
             registered: 8,
             status: "Active".to_string(),
             is_private: false,
             is_tournament: true,
             source: "on_chain",
-            usdc_mint: None,
             min_elo: 0,
             max_elo: u32::MAX,
             format: "swiss".to_string(),
@@ -3191,15 +3160,14 @@ mod tests {
         let summary = TournamentSummary {
             tournament_id: 1,
             name: "Test".to_string(),
-            entry_fee_lamports: 0,
-            prize_pool: 0,
+            entry_fee_units: Some(0),
+            prize_units: 0,
             max_players: 2,
             registered: 0,
             status: "Registration".to_string(),
             is_private: false,
             is_tournament: true,
             source: "on_chain",
-            usdc_mint: None,
             min_elo: 0,
             max_elo: u32::MAX,
             format: "swiss".to_string(),
@@ -3213,8 +3181,8 @@ mod tests {
         for field in [
             "tournament_id",
             "name",
-            "entry_fee_lamports",
-            "prize_pool",
+            "entry_fee_units",
+            "prize_units",
             "max_players",
             "registered",
             "status",
@@ -3256,8 +3224,7 @@ mod tests {
             let req = CreateTournamentReq {
                 tournament_id: 1,
                 name: "Test Tournament".to_string(),
-                entry_fee_lamports: Some(1000000),
-                platform_fee_lamports: None,
+                entry_fee: Some("5.00".into()),
                 max_players: count,
                 format: "SingleElimination".to_string(),
                 swiss_rounds: None,
@@ -3269,7 +3236,6 @@ mod tests {
                 scheduled_at: None,
                 kyc_required: false,
                 password: None,
-                usdc_mint: None,
                 usdc_sponsor: None,
                 usdc_prize: None,
                 checked_games_needed: 0,
@@ -3284,8 +3250,7 @@ mod tests {
         let req_large = CreateTournamentReq {
             tournament_id: 1,
             name: "Test Tournament".to_string(),
-            entry_fee_lamports: Some(1000000),
-            platform_fee_lamports: None,
+            entry_fee: Some("5.00".into()),
             max_players: 16,
             format: "SingleElimination".to_string(),
             swiss_rounds: None,
@@ -3297,7 +3262,6 @@ mod tests {
             scheduled_at: None,
             kyc_required: false,
             password: None,
-            usdc_mint: None,
             usdc_sponsor: None,
             usdc_prize: None,
             checked_games_needed: 0,
@@ -3325,8 +3289,7 @@ mod tests {
         let req_small = CreateTournamentReq {
             tournament_id: 1,
             name: "Test Tournament".to_string(),
-            entry_fee_lamports: Some(1000000),
-            platform_fee_lamports: None,
+            entry_fee: Some("5.00".into()),
             max_players: 8,
             format: "SingleElimination".to_string(),
             swiss_rounds: None,
@@ -3338,7 +3301,6 @@ mod tests {
             scheduled_at: None,
             kyc_required: false,
             password: None,
-            usdc_mint: None,
             usdc_sponsor: None,
             usdc_prize: None,
             checked_games_needed: 0,
@@ -3361,44 +3323,13 @@ mod tests {
     }
 
     #[test]
-    fn test_entry_fee_lamports_validation() {
-        // Test reasonable entry fee ranges
-        let valid_fees = vec![0u64, 1000000, 5000000, 10000000];
-        for fee in valid_fees {
-            let req = CreateTournamentReq {
-                tournament_id: 1,
-                name: "Test Tournament".to_string(),
-                entry_fee_lamports: Some(fee),
-                platform_fee_lamports: None,
-                max_players: 16,
-                format: "SingleElimination".to_string(),
-                swiss_rounds: None,
-                elo_min: None,
-                elo_max: None,
-                min_players: None,
-                prize_shares: None,
-                winner_takes_all: false,
-                scheduled_at: None,
-                kyc_required: false,
-                password: None,
-                usdc_mint: None,
-                usdc_sponsor: None,
-                usdc_prize: None,
-                checked_games_needed: 0,
-            };
-            assert_eq!(req.entry_fee_lamports, Some(fee));
-        }
-    }
-
-    #[test]
     fn test_tournament_id_validation() {
         let valid_ids = vec![0, 1, 100, u64::MAX];
         for id in valid_ids {
             let req = CreateTournamentReq {
                 tournament_id: id,
                 name: "Test Tournament".to_string(),
-                entry_fee_lamports: Some(1000000),
-                platform_fee_lamports: None,
+                entry_fee: Some("5.00".into()),
                 max_players: 16,
                 format: "SingleElimination".to_string(),
                 swiss_rounds: None,
@@ -3410,7 +3341,6 @@ mod tests {
                 scheduled_at: None,
                 kyc_required: false,
                 password: None,
-                usdc_mint: None,
                 usdc_sponsor: None,
                 usdc_prize: None,
                 checked_games_needed: 0,
@@ -3461,8 +3391,7 @@ mod tests {
         let mut record = TournamentRecord::with_config(
             1,
             "Test Tournament".to_string(),
-            1000000,
-            0,
+            1_000_000,
             16,
             [6000, 3000, 1000, 0, 0, 0, 0, 0, 0, 0],
             TournamentFormat::SingleElimination,

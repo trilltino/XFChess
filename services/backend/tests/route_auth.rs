@@ -64,9 +64,7 @@ fn table() -> Vec<(String, String, Class)> {
         ("GET", "/region", Public),
         ("GET", "/api/runtime-info", Public),
         ("GET", "/api/client/policy", Public),
-        ("GET", "/api/rates/all", Public),
         ("GET", "/api/rates/platform-fee", Public),
-        ("GET", "/api/rates/sol-gbp", Public),
         ("GET", "/api/tournaments", Public),
         ("GET", "/tournaments", Public),
         ("GET", "/api/tournaments/my", Public),
@@ -141,6 +139,7 @@ fn table() -> Vec<(String, String, Class)> {
         ("GET", "/game/{game_id}/seat", Wallet),
         ("POST", "/game/{game_id}/seat/claim", Wallet),
         ("POST", "/game/{game_id}/recover", Wallet),
+        ("POST", "/game/{game_id}/action", Wallet),
         ("POST", "/game/delegate", Wallet),
         ("POST", "/game/finalize", Wallet),
         ("POST", "/game/undelegate", Wallet),
@@ -676,7 +675,7 @@ async fn node_routes_reject_a_node_acting_for_another() -> anyhow::Result<()> {
             "/p2p/announce".to_string(),
             Some(json!({
                 "game_id": "g", "host_node_id": other_id, "display_name": "x",
-                "stake_amount": 0.0, "game_type": "P2P", "base_time_seconds": 300,
+                "stake_units": 0, "game_type": "P2P", "base_time_seconds": 300,
                 "increment_seconds": 0, "username": null, "elo": null,
                 "region": null, "password": null
             })),

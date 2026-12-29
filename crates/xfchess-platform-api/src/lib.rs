@@ -1,5 +1,7 @@
 //! Platform-neutral host capabilities and request contracts.
 
+pub mod money;
+
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 

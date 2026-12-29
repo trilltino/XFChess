@@ -87,7 +87,7 @@ pub(super) fn handle_tournament_match_assigned(
             &mut online_session,
             network_config.vps_base_url.clone(),
             game_id_str,
-            0.0,
+            0,
             &network_state,
         );
 
@@ -109,7 +109,7 @@ pub(super) fn handle_tournament_match_assigned(
         // Tournament games run through ER delegation even with a zero wager.
         solana_sync.requires_delegation = true;
         competitive.game_id = Some(game_id);
-        competitive.wager_lamports = 0;
+        competitive.wager_units = 0;
         competitive.active = true;
         rollup_manager.assign_game(game_id);
         rollup_manager.is_creator = is_white;
@@ -167,7 +167,7 @@ pub(super) fn announce_or_join_tournament_relay(
                 game_id.clone(),
                 &local_node_id,
                 &format!("Tournament {}", &wallet[..wallet.len().min(8)]),
-                0.0,
+                0,
                 "tournament_match",
                 0,
                 0,

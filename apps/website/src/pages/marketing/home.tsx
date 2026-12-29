@@ -32,10 +32,10 @@ const SHOWCASE: Showcase[] = [
         alt: '3D chess board at the start of a game',
     },
     {
-        title: 'Stake Your Rating',
-        text: 'Play casual games, or back your rating in 1v1s wagered with Solana devnet test SOL.',
+        title: 'Play for Devnet Test USDC',
+        text: 'Play casual games or challenge another player with devnet test USDC. It is free to use and has no cash value.',
         image: wagerLobby,
-        alt: 'Solana wager lobby with wager amount and time controls',
+        alt: 'Solana devnet test USDC lobby with amount and time controls',
     },
     {
         title: 'Sign In Your Way',

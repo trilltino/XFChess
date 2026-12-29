@@ -7,16 +7,16 @@
 //! in-memory database. Nothing is submitted for the tournament by the test itself
 //! except what a player's wallet or the admin panel would send.
 //!
-//! - XFCHESS_LIVE_FUNDER: a devnet keypair file holding at least 1 SOL.
+//! - XFCHESS_LIVE_FUNDER: a devnet keypair file holding at least 1 SOL and
+//!   60 test USDC (https://faucet.circle.com).
 //! - XFCHESS_LIVE_TOURNAMENT_AUTHORITY: the keypair file of the program's
 //!   `vps_authority`, the only key that may create tournaments.
 //! - STOCKFISH_PATH: an engine for the anti-cheat check that clears prizes.
 //! - XFCHESS_LIVE_REVIEW (optional): the review key's file, for the appeal event, in
 //!   which the review key removes a player from the prizes.
 //!
-//! The USDC scenarios mint their own six-decimal test token (devnet USDC comes only
-//! from Circle's web faucet), name a throwaway sponsor wallet, and have it fund the
-//! prize through the same Action the sponsor page uses.
+//! The money is Circle's test USDC, handed out by the funder. A throwaway sponsor
+//! funds every prize through the same Action the sponsor page uses.
 //!
 //! What is left in the throwaway wallets and what the authority did not spend goes
 //! back to the funder. Rent of the tournament accounts stays on devnet.
@@ -35,9 +35,6 @@ use backend::signing::solana::{
     tournament_account::{
         fetch_prize_ledger, TOURNAMENT_STATUS_CLOSED, TOURNAMENT_STATUS_COMPLETED,
     },
-    usdc_prize::{
-        associated_token_address, create_associated_token_account_idempotent_ix, TOKEN_PROGRAM_ID,
-    },
 };
 use backend::signing::storage::tournament::{TournamentRecord, TournamentStatus, TournamentStore};
 use backend::signing::{AppState, SigningConfig};
@@ -46,7 +43,6 @@ use live::players::{self, Action, Player, Turn};
 use live::{send_as_wallet, PROGRAM_ID};
 use serde_json::{json, Value};
 use solana_client::rpc_client::RpcClient;
-use solana_sdk::instruction::{AccountMeta, Instruction};
 use solana_sdk::{
     pubkey::Pubkey,
     signature::{Keypair, Signature, Signer},
@@ -60,94 +56,14 @@ use xfchess_client_solana::instructions as client;
 
 const AUTHORITY_FUNDS: u64 = 500_000_000;
 const PLAYER_FUNDS: u64 = 20_000_000;
-const ENTRY_FEE: u64 = 1_000_000;
-const PRIZE: u64 = 10_000_000;
-/// The sponsored prize: 500 test USDC, in base units.
-const USDC_PRIZE: u64 = 500_000_000;
+/// 2 USDC to enter, and a sponsored prize of 5 USDC on every event.
+const ENTRY_FEE: u64 = 2_000_000;
+const PRIZE: u64 = 5_000_000;
+/// Enough for the four events with an entry fee.
+const PLAYER_USDC: u64 = 4 * ENTRY_FEE;
+/// One prize per event.
+const SPONSOR_USDC: u64 = 5 * PRIZE;
 const SPONSOR_FUNDS: u64 = 10_000_000;
-
-/// A six-decimal test token standing in for USDC, and the sponsor holding it.
-struct TestUsdc {
-    mint: Pubkey,
-    sponsor: Keypair,
-}
-
-impl TestUsdc {
-    /// Creates the mint with `funder` as its authority and gives the sponsor
-    /// 1000 tokens and a little SOL for fees.
-    fn create(rpc: &RpcClient, funder: &Keypair) -> Result<Self> {
-        let mint = Keypair::new();
-        let sponsor = Keypair::new();
-        let rent = rpc.get_minimum_balance_for_rent_exemption(82)?;
-        let mut initialize = vec![20u8, 6];
-        initialize.extend_from_slice(funder.pubkey().as_ref());
-        initialize.push(0); // no freeze authority
-        let mut mint_to = vec![7u8];
-        mint_to.extend_from_slice(&(2 * USDC_PRIZE).to_le_bytes());
-        let instructions = [
-            solana_system_interface::instruction::create_account(
-                &funder.pubkey(),
-                &mint.pubkey(),
-                rent,
-                82,
-                &TOKEN_PROGRAM_ID,
-            ),
-            Instruction {
-                program_id: TOKEN_PROGRAM_ID,
-                accounts: vec![AccountMeta::new(mint.pubkey(), false)],
-                data: initialize,
-            },
-            create_associated_token_account_idempotent_ix(
-                &funder.pubkey(),
-                &sponsor.pubkey(),
-                &mint.pubkey(),
-            ),
-            Instruction {
-                program_id: TOKEN_PROGRAM_ID,
-                accounts: vec![
-                    AccountMeta::new(mint.pubkey(), false),
-                    AccountMeta::new(
-                        associated_token_address(&sponsor.pubkey(), &mint.pubkey()),
-                        false,
-                    ),
-                    AccountMeta::new_readonly(funder.pubkey(), true),
-                ],
-                data: mint_to,
-            },
-            solana_system_interface::instruction::transfer(
-                &funder.pubkey(),
-                &sponsor.pubkey(),
-                SPONSOR_FUNDS,
-            ),
-        ];
-        let blockhash = rpc.get_latest_blockhash()?;
-        let tx = Transaction::new_signed_with_payer(
-            &instructions,
-            Some(&funder.pubkey()),
-            &[funder, &mint],
-            blockhash,
-        );
-        solana::submit_signed_tx(rpc, &bincode::serialize(&tx)?)
-            .context("create the test USDC mint")?;
-        println!(
-            "test USDC mint {}, sponsor {}",
-            mint.pubkey(),
-            sponsor.pubkey()
-        );
-        Ok(Self {
-            mint: mint.pubkey(),
-            sponsor,
-        })
-    }
-
-    /// What `owner` holds of the test token; 0 without a token account.
-    fn balance(&self, rpc: &RpcClient, owner: &Pubkey) -> u64 {
-        rpc.get_token_account_balance(&associated_token_address(owner, &self.mint))
-            .ok()
-            .and_then(|amount| amount.amount.parse().ok())
-            .unwrap_or(0)
-    }
-}
 
 /// How a game goes. White always opens, so every game has moves on the rollup.
 #[derive(Clone, Copy, Debug)]
@@ -208,6 +124,8 @@ struct Live {
     program: Pubkey,
     funder: Keypair,
     players: Vec<Keypair>,
+    /// Funds every prize.
+    sponsor: Keypair,
 }
 
 /// The backend as `server::run` wires it, minus the listener and the P2P node.
@@ -280,22 +198,11 @@ impl Live {
         self.app.send(request).await
     }
 
-    /// Creates a tournament, four seats unless `extra` says otherwise, and locks its
-    /// prize, as the admin panel does.
-    async fn create(&self, name: &str, mut extra: Value) -> Result<u64> {
-        let body = extra.as_object_mut().context("extra must be an object")?;
-        body.insert("name".into(), json!(name));
-        body.entry("max_players").or_insert(json!(4));
-        body.insert("platform_fee_lamports".into(), json!(0));
-        let reply = self.admin("/admin/tournament/create", &extra).await?;
-        let id = reply["tournament_id"].as_u64().context("no id in reply")?;
-        println!("{name}: created tournament {id}");
-        self.admin(
-            &format!("/admin/tournament/{id}/fund-prize"),
-            &json!({ "amount_lamports": PRIZE }),
-        )
-        .await?;
-        println!("  prize locked");
+    /// Creates a tournament, four seats unless `extra` says otherwise, as the admin panel
+    /// does. Its sponsor then funds the prize; until that happens nobody can register.
+    async fn create(&self, name: &str, extra: Value) -> Result<u64> {
+        let id = self.create_unfunded(name, extra).await?;
+        self.fund_prize(id).await?;
         Ok(id)
     }
 
@@ -532,11 +439,17 @@ impl Live {
         }
     }
 
+    /// What every player holds in USDC.
     fn balances(&self) -> Result<Vec<(String, u64)>> {
         block_in_place(|| {
             self.players
                 .iter()
-                .map(|p| Ok((p.pubkey().to_string(), self.rpc.get_balance(&p.pubkey())?)))
+                .map(|p| {
+                    Ok((
+                        p.pubkey().to_string(),
+                        live::usdc_of(&self.rpc, &p.pubkey())?,
+                    ))
+                })
                 .collect()
         })
     }
@@ -557,7 +470,10 @@ impl Live {
         let ledger = block_in_place(|| fetch_prize_ledger(&self.rpc, &self.program, id))
             .map_err(|e| anyhow!(e))?;
         ensure!(
-            ledger.status == TOURNAMENT_STATUS_COMPLETED,
+            matches!(
+                ledger.status,
+                TOURNAMENT_STATUS_COMPLETED | TOURNAMENT_STATUS_CLOSED
+            ),
             "on-chain status {}",
             ledger.status
         );
@@ -582,7 +498,7 @@ impl Live {
             let expected = place.map_or(0, |p| PRIZE * shares[p] / 10_000);
             let got = after.saturating_sub(*before);
             println!(
-                "  {}: place {:?}, prize {got} lamports",
+                "  {}: place {:?}, prize {got} USDC units",
                 &wallet[..6],
                 place.map(|p| p + 1)
             );
@@ -594,26 +510,21 @@ impl Live {
         Ok(())
     }
 
-    /// Creates a free two-seat tournament with a sponsored USDC prize, as the admin
-    /// panel does, and checks registration stays closed until it is funded.
-    async fn create_usdc(&self, name: &str, usdc: &TestUsdc, mut extra: Value) -> Result<u64> {
+    /// Creates a tournament and checks registration stays closed until its prize is funded.
+    async fn create_unfunded(&self, name: &str, mut extra: Value) -> Result<u64> {
         let body = extra.as_object_mut().context("extra must be an object")?;
         body.insert("name".into(), json!(name));
-        body.insert("max_players".into(), json!(2));
-        body.insert("format".into(), json!("SingleElimination"));
-        body.insert("entry_fee_lamports".into(), json!(0));
-        body.insert("platform_fee_lamports".into(), json!(0));
-        body.insert("usdc_mint".into(), json!(usdc.mint.to_string()));
+        body.entry("max_players").or_insert(json!(4));
         body.insert(
             "usdc_sponsor".into(),
-            json!(usdc.sponsor.pubkey().to_string()),
+            json!(self.sponsor.pubkey().to_string()),
         );
-        body.insert("usdc_prize".into(), json!("500"));
+        body.insert("usdc_prize".into(), json!("5.00"));
         let reply = self.admin("/admin/tournament/create", &extra).await?;
         let id = reply["tournament_id"].as_u64().context("no id in reply")?;
         println!("{name}: created tournament {id}");
         ensure!(
-            reply["usdc_prize"]["amount"] == json!("500"),
+            reply["usdc_prize"]["amount"] == json!("5.00"),
             "create reply: {reply}"
         );
 
@@ -632,12 +543,12 @@ impl Live {
     }
 
     /// The sponsor funds the prize through the Action; anyone else is refused.
-    async fn fund_usdc(&self, id: u64, usdc: &TestUsdc) -> Result<()> {
+    async fn fund_prize(&self, id: u64) -> Result<()> {
         let action = format!("/api/actions/tournament/{id}/fund-prize");
         let (status, metadata) = self.app.get(&action).await?;
         ensure!(status == StatusCode::OK, "fund action: {status} {metadata}");
         ensure!(
-            metadata["label"] == json!("Fund 500 USDC"),
+            metadata["label"] == json!("Fund 5.00 USDC"),
             "fund action: {metadata}"
         );
 
@@ -651,8 +562,8 @@ impl Live {
             "a non-sponsor got a funding transaction ({status})"
         );
 
-        let sponsor = &usdc.sponsor;
-        let had = block_in_place(|| usdc.balance(&self.rpc, &sponsor.pubkey()));
+        let sponsor = &self.sponsor;
+        let had = block_in_place(|| live::usdc_of(&self.rpc, &sponsor.pubkey()))?;
         let (status, reply) = self
             .app
             .post_json(&action, &json!({ "account": sponsor.pubkey().to_string() }))
@@ -670,66 +581,29 @@ impl Live {
         let (_, view) = self.app.get(&format!("/api/tournament/{id}")).await?;
         ensure!(
             view["usdc_prize"]["funded"] == json!(true)
-                && view["usdc_prize"]["funded_amount"] == json!("500"),
+                && view["usdc_prize"]["funded_amount"] == json!("5.00"),
             "after funding: {}",
             view["usdc_prize"]
         );
-        let left = block_in_place(|| usdc.balance(&self.rpc, &sponsor.pubkey()));
-        ensure!(
-            left + USDC_PRIZE == had,
-            "sponsor balance went {had} -> {left}"
-        );
-        println!("  sponsor funded 500 USDC");
+        let left = block_in_place(|| live::usdc_of(&self.rpc, &sponsor.pubkey()))?;
+        ensure!(left + PRIZE == had, "sponsor balance went {had} -> {left}");
+        println!("  sponsor funded 5 USDC");
         Ok(())
     }
 
-    /// A cancelled USDC tournament sends the prize back to the sponsor, not the backend.
-    async fn usdc_cancelled(&self, usdc: &TestUsdc) -> Result<()> {
-        let id = self
-            .create_usdc("Live USDC cancelled", usdc, json!({}))
-            .await?;
-        self.fund_usdc(id, usdc).await?;
-        self.register(id, &self.players[0]).await?;
-        let before = block_in_place(|| usdc.balance(&self.rpc, &usdc.sponsor.pubkey()));
-        let end = Instant::now() + Duration::from_secs(120);
-        loop {
-            let reply = self
-                .admin(&format!("/admin/tournament/{id}/cancel"), &json!({}))
-                .await?;
-            match reply["status"].as_str() {
-                Some("resolved") => break,
-                Some("failed" | "needs_admin_review") => bail!("cancel: {reply}"),
-                _ if Instant::now() > end => bail!("cancel never resolved: {reply}"),
-                _ => tokio::time::sleep(Duration::from_secs(3)).await,
-            }
-        }
-        let after = block_in_place(|| usdc.balance(&self.rpc, &usdc.sponsor.pubkey()));
-        println!(
-            "  cancelled, {} USDC units back to the sponsor",
-            after.saturating_sub(before)
-        );
-        ensure!(
-            after == before + USDC_PRIZE,
-            "sponsor refund: balance went {before} -> {after}"
-        );
-        Ok(())
-    }
-
-    /// A two-player final with a SOL and a USDC prize split 60/30/10: both
-    /// players are paid automatically, and the unawarded 10% of the USDC goes
-    /// back to the sponsor once the tournament is closed.
-    async fn usdc_final(&self, usdc: &TestUsdc) -> Result<()> {
+    /// A two-player final with a prize split 60/30/10: both players are paid
+    /// automatically, and the unawarded 10% goes back to the sponsor once the
+    /// tournament is closed.
+    async fn two_player_final(&self) -> Result<()> {
         let shares = [6_000u16, 3_000, 1_000, 0, 0, 0, 0, 0, 0, 0];
         let id = self
-            .create_usdc("Live USDC final", usdc, json!({ "prize_shares": shares }))
+            .create(
+                "Live final",
+                json!({
+                    "format": "SingleElimination", "max_players": 2, "prize_shares": shares,
+                }),
+            )
             .await?;
-        self.admin(
-            &format!("/admin/tournament/{id}/fund-prize"),
-            &json!({ "amount_lamports": PRIZE }),
-        )
-        .await?;
-        println!("  SOL prize locked");
-        self.fund_usdc(id, usdc).await?;
         let pair = [&self.players[0], &self.players[1]];
         for player in pair {
             self.register(id, player).await?;
@@ -739,13 +613,13 @@ impl Live {
         })
         .await?;
         println!("  started");
-        let sol_before = self.balances()?;
-        let sponsor_before = block_in_place(|| usdc.balance(&self.rpc, &usdc.sponsor.pubkey()));
+        let before = self.balances()?;
+        let sponsor_before = block_in_place(|| live::usdc_of(&self.rpc, &self.sponsor.pubkey()))?;
         let games = self.play_out(id, lineup([Script::WhiteMates])).await?;
         ensure!(games == 1, "expected one final, played {games}");
         // Seven half-moves: cut too short to judge, so a person looks first.
         self.expect_held(id, "ended_early").await?;
-        self.bypasses_are_refused(id, Some(&usdc.mint))?;
+        self.bypasses_are_refused(id)?;
         self.approve(id).await?;
 
         self.wait_until(id, "the prizes", Duration::from_secs(420), |t| {
@@ -763,7 +637,7 @@ impl Live {
             ledger.unpaid_wallets().is_empty(),
             "the chain still owes a prize"
         );
-        let sol_after = self.balances()?;
+        let after = self.balances()?;
         for (place, share) in shares.iter().take(2).enumerate() {
             let wallet = ledger.places[place].context("a placed wallet is missing")?;
             let index = self
@@ -771,29 +645,20 @@ impl Live {
                 .iter()
                 .position(|p| p.pubkey() == wallet)
                 .context("a place went to an unknown wallet")?;
-            let usdc_got = block_in_place(|| usdc.balance(&self.rpc, &wallet));
-            let sol_got = sol_after[index].1.saturating_sub(sol_before[index].1);
-            println!(
-                "  place {}: {usdc_got} USDC units, {sol_got} lamports",
-                place + 1
-            );
+            let got = after[index].1.saturating_sub(before[index].1);
+            println!("  place {}: {got} USDC units", place + 1);
             ensure!(
-                usdc_got == USDC_PRIZE * u64::from(*share) / 10_000,
-                "place {} USDC: {usdc_got}",
-                place + 1
-            );
-            ensure!(
-                sol_got == PRIZE * u64::from(*share) / 10_000,
-                "place {} SOL: {sol_got}",
+                got == PRIZE * u64::from(*share) / 10_000,
+                "place {} received {got}",
                 place + 1
             );
         }
-        let sponsor_after = block_in_place(|| usdc.balance(&self.rpc, &usdc.sponsor.pubkey()));
+        let sponsor_after = block_in_place(|| live::usdc_of(&self.rpc, &self.sponsor.pubkey()))?;
         ensure!(
-            sponsor_after == sponsor_before + USDC_PRIZE / 10,
+            sponsor_after == sponsor_before + PRIZE / 10,
             "the unawarded 10% should go back: sponsor {sponsor_before} -> {sponsor_after}"
         );
-        println!("  unawarded 50 USDC back to the sponsor");
+        println!("  unawarded 0.50 USDC back to the sponsor");
         Ok(())
     }
 
@@ -853,7 +718,7 @@ impl Live {
 
     /// E1 to E3: while an event is held, nobody can take a prize straight from the
     /// program, neither the winner by claiming nor anyone by pushing the payout.
-    fn bypasses_are_refused(&self, id: u64, usdc_mint: Option<&Pubkey>) -> Result<()> {
+    fn bypasses_are_refused(&self, id: u64) -> Result<()> {
         let refused = |what: &str, result: Result<Signature>| -> Result<()> {
             match result {
                 Ok(sig) => bail!("{what} went through while held: {sig}"),
@@ -870,7 +735,12 @@ impl Live {
         block_in_place(|| -> Result<()> {
             let winners: Vec<Pubkey> = self.players.iter().map(Signer::pubkey).collect();
             for player in &self.players {
-                let claim = solana::claim_prize_ix(&self.program, id, &player.pubkey(), usdc_mint);
+                let claim = solana::claim_prize_ix(
+                    &self.program,
+                    id,
+                    &player.pubkey(),
+                    Some(&client::DEVNET_USDC_MINT),
+                );
                 refused("E1 claim", send_as_wallet(&self.rpc, player, &[], &[claim]))?;
             }
             let push = solana::distribute_tournament_prizes_ix(
@@ -880,22 +750,20 @@ impl Live {
                 &winners,
             );
             refused(
-                "E2 SOL payout",
+                "E2 payout",
                 send_as_wallet(&self.rpc, &self.funder, &[], &[push]),
             )?;
-            if let Some(mint) = usdc_mint {
-                let push = solana::usdc_prize::distribute_usdc_prizes_ix(
-                    &self.program,
-                    id,
-                    &self.funder.pubkey(),
-                    mint,
-                    &winners,
-                );
-                refused(
-                    "E3 USDC payout",
-                    send_as_wallet(&self.rpc, &self.funder, &[], &[push]),
-                )?;
-            }
+            let push = solana::usdc_prize::distribute_usdc_prizes_ix(
+                &self.program,
+                id,
+                &self.funder.pubkey(),
+                &client::DEVNET_USDC_MINT,
+                &winners,
+            );
+            refused(
+                "E3 USDC payout",
+                send_as_wallet(&self.rpc, &self.funder, &[], &[push]),
+            )?;
             Ok(())
         })?;
         println!("  claims and payouts straight to the program were refused");
@@ -963,7 +831,7 @@ impl Live {
         let id = self
             .create(
                 "Live cheat",
-                json!({ "format": "SingleElimination", "entry_fee_lamports": 0, "max_players": 2 }),
+                json!({ "format": "SingleElimination", "max_players": 2 }),
             )
             .await?;
         let (cheater, honest) = (&self.players[0], &self.players[1]);
@@ -1002,7 +870,7 @@ impl Live {
             "the honest player was flagged: {flagged}"
         );
         self.expect_held(id, "flagged").await?;
-        self.bypasses_are_refused(id, None)?;
+        self.bypasses_are_refused(id)?;
         self.approve(id).await?;
         let t = self
             .wait_until(id, "the prizes", Duration::from_secs(600), |t| {
@@ -1014,7 +882,7 @@ impl Live {
                 .iter()
                 .position(|p| p.as_ref() == Some(wallet));
             println!(
-                "  {}: place {:?}, received {} lamports",
+                "  {}: place {:?}, received {} USDC units",
                 &wallet[..6],
                 place.map(|p| p + 1),
                 after.saturating_sub(*before)
@@ -1029,7 +897,7 @@ impl Live {
         let id = self
             .create(
                 "Live bracket",
-                json!({ "format": "SingleElimination", "entry_fee_lamports": ENTRY_FEE }),
+                json!({ "format": "SingleElimination", "entry_fee": "2" }),
             )
             .await?;
         for player in &self.players {
@@ -1069,7 +937,6 @@ impl Live {
                 "Live Swiss",
                 json!({
                     "format": "Swiss", "swiss_rounds": 2, "min_players": 3,
-                    "entry_fee_lamports": 0,
                 }),
             )
             .await?;
@@ -1091,7 +958,7 @@ impl Live {
             .await?;
         ensure!(games == 2, "expected one game a round, played {games}");
         self.expect_held(id, "flagged").await?;
-        self.bypasses_are_refused(id, None)?;
+        self.bypasses_are_refused(id)?;
         self.admin(
             &format!("/admin/tournament/{id}/keep-holding"),
             &json!({ "note": "live test: looking at it" }),
@@ -1113,7 +980,6 @@ impl Live {
                 "Live appeal",
                 json!({
                     "format": "Swiss", "swiss_rounds": 2, "min_players": 3,
-                    "entry_fee_lamports": 0,
                 }),
             )
             .await?;
@@ -1247,13 +1113,13 @@ impl Live {
         let mut paid = 0;
         for ((who, before), (_, after)) in before.iter().zip(self.balances()?) {
             let got = after.saturating_sub(*before);
-            println!("  {}: received {got} lamports", &who[..6]);
+            println!("  {}: received {got} USDC units", &who[..6]);
             if *who == wallet {
                 ensure!(got == 0, "the removed player was paid {got}");
             }
             paid += got;
         }
-        // The two who are left share the whole prize, less a lamport of rounding each.
+        // The two who are left share the whole prize, less a unit of rounding each.
         ensure!(
             paid + 3 >= PRIZE && paid <= PRIZE,
             "paid {paid} of a {PRIZE} prize"
@@ -1285,7 +1151,7 @@ impl Live {
         let id = self
             .create(
                 "Live blink",
-                json!({ "format": "SingleElimination", "entry_fee_lamports": ENTRY_FEE }),
+                json!({ "format": "SingleElimination", "entry_fee": "2" }),
             )
             .await?;
         let (status, card) = self
@@ -1294,7 +1160,7 @@ impl Live {
             .await?;
         ensure!(status == StatusCode::OK, "join card: {status} {card}");
         ensure!(
-            card["label"] == json!("Pay 0.001 SOL and register"),
+            card["label"] == json!("Pay 2.00 USDC and register"),
             "join card: {card}"
         );
         let register = card["links"]["actions"][0]["href"]
@@ -1321,8 +1187,8 @@ impl Live {
         }
         let before = block_in_place(|| -> Result<Vec<u64>> {
             Ok(vec![
-                self.rpc.get_balance(&called_back.pubkey())?,
-                self.rpc.get_balance(&silent.pubkey())?,
+                live::usdc_of(&self.rpc, &called_back.pubkey())?,
+                live::usdc_of(&self.rpc, &silent.pubkey())?,
             ])
         })?;
 
@@ -1372,8 +1238,8 @@ impl Live {
         self.cancel(id).await?;
         let after = block_in_place(|| -> Result<Vec<u64>> {
             Ok(vec![
-                self.rpc.get_balance(&called_back.pubkey())?,
-                self.rpc.get_balance(&silent.pubkey())?,
+                live::usdc_of(&self.rpc, &called_back.pubkey())?,
+                live::usdc_of(&self.rpc, &silent.pubkey())?,
             ])
         })?;
         ensure!(
@@ -1384,33 +1250,41 @@ impl Live {
         Ok(())
     }
 
-    /// Cancelling gives a registered player the whole entry fee back.
+    /// Cancelling gives a registered player the whole entry fee back, and the sponsor the
+    /// prize.
     async fn cancelled(&self) -> Result<()> {
         let id = self
             .create(
                 "Live cancelled",
-                json!({ "format": "SingleElimination", "entry_fee_lamports": ENTRY_FEE }),
+                json!({ "format": "SingleElimination", "entry_fee": "2" }),
             )
             .await?;
         let player = &self.players[0];
         self.register(id, player).await?;
-        let before = block_in_place(|| self.rpc.get_balance(&player.pubkey()))?;
+        let sponsor = self.sponsor.pubkey();
+        let sponsor_had = block_in_place(|| live::usdc_of(&self.rpc, &sponsor))?;
+        let before = block_in_place(|| live::usdc_of(&self.rpc, &player.pubkey()))?;
         self.cancel(id).await?;
-        let after = block_in_place(|| self.rpc.get_balance(&player.pubkey()))?;
+        let after = block_in_place(|| live::usdc_of(&self.rpc, &player.pubkey()))?;
         println!(
-            "  cancelled, {} lamports refunded",
+            "  cancelled, {} USDC units refunded",
             after.saturating_sub(before)
         );
         ensure!(
             after == before + ENTRY_FEE,
             "refund: balance went {before} -> {after}"
         );
+        let sponsor_has = block_in_place(|| live::usdc_of(&self.rpc, &sponsor))?;
+        ensure!(
+            sponsor_has == sponsor_had + PRIZE,
+            "sponsor refund: balance went {sponsor_had} -> {sponsor_has}"
+        );
         Ok(())
     }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "live devnet: needs ~1 SOL and the tournament authority key; see the module doc"]
+#[ignore = "live devnet: needs ~1 SOL, 60 test USDC and the tournament authority key; see the module doc"]
 async fn bracket_swiss_and_cancelled_tournaments_run_to_the_payout() -> Result<()> {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(
@@ -1419,9 +1293,6 @@ async fn bracket_swiss_and_cancelled_tournaments_run_to_the_payout() -> Result<(
         .with_writer(backend::telemetry::logging::RedactingStdout)
         .try_init();
 
-    // The USDC scenario's 500-unit prize would make a large event, which waits 48 hours
-    // for player reports; the approval path is the same, so the test skips the wait.
-    std::env::set_var("PRIZE_AUTO_RELEASE_THRESHOLD_USDC_UNITS", "1000000000000");
     let authority = live::keypair_from("XFCHESS_LIVE_TOURNAMENT_AUTHORITY")?;
     let config = SigningConfig {
         solana_rpc_url: solana::rpc_url_or_devnet(),
@@ -1434,6 +1305,8 @@ async fn bracket_swiss_and_cancelled_tournaments_run_to_the_payout() -> Result<(
         ..common::test_config()
     };
     let rpc = solana::make_rpc(&config.solana_rpc_url)?;
+    // Entry fees go to the host, which is the authority; they are returned at the end.
+    let authority_usdc = block_in_place(|| live::usdc_of(&rpc, &authority.pubkey()))?;
     let authority_had = block_in_place(|| rpc.get_balance(&authority.pubkey()))?;
     let live = Live {
         app: start_backend(config.clone()).await?,
@@ -1442,6 +1315,7 @@ async fn bracket_swiss_and_cancelled_tournaments_run_to_the_payout() -> Result<(
         program: PROGRAM_ID.parse()?,
         funder: live::keypair_from("XFCHESS_LIVE_FUNDER")?,
         players: (0..4).map(|_| Keypair::new()).collect(),
+        sponsor: Keypair::new(),
     };
 
     let result = async {
@@ -1450,7 +1324,10 @@ async fn bracket_swiss_and_cancelled_tournaments_run_to_the_payout() -> Result<(
                 .players
                 .iter()
                 .map(|p| (p.pubkey(), PLAYER_FUNDS))
-                .chain([(authority.pubkey(), AUTHORITY_FUNDS)])
+                .chain([
+                    (authority.pubkey(), AUTHORITY_FUNDS),
+                    (live.sponsor.pubkey(), SPONSOR_FUNDS),
+                ])
                 .map(|(to, lamports)| {
                     solana_system_interface::instruction::transfer(
                         &live.funder.pubkey(),
@@ -1460,6 +1337,13 @@ async fn bracket_swiss_and_cancelled_tournaments_run_to_the_payout() -> Result<(
                 })
                 .collect();
             solana::sign_and_submit(&live.rpc, &live.funder, &fund).context("fund wallets")?;
+            let usdc: Vec<_> = live
+                .players
+                .iter()
+                .map(|p| (p.pubkey(), PLAYER_USDC))
+                .chain([(live.sponsor.pubkey(), SPONSOR_USDC)])
+                .collect();
+            live::give_usdc(&live.rpc, &live.funder, &usdc)?;
             let run = chrono::Utc::now().timestamp();
             for (i, player) in live.players.iter().enumerate() {
                 let profile = client::init_profile_ix(
@@ -1473,18 +1357,11 @@ async fn bracket_swiss_and_cancelled_tournaments_run_to_the_payout() -> Result<(
             }
             Ok(())
         })?;
-        // XFCHESS_LIVE_ONLY=bracket|swiss|appeal|cancelled|usdc|blink|cheat runs one of them.
+        // XFCHESS_LIVE_ONLY=bracket|swiss|appeal|cancelled|final|blink|cheat runs one of them.
         let only = std::env::var("XFCHESS_LIVE_ONLY").unwrap_or_default();
         let wanted = |name: &str| only.is_empty() || only == name;
-        if wanted("usdc") {
-            let usdc = block_in_place(|| TestUsdc::create(&live.rpc, &live.funder))?;
-            let outcome = async {
-                live.usdc_cancelled(&usdc).await.context("usdc cancelled")?;
-                live.usdc_final(&usdc).await.context("usdc final")
-            }
-            .await;
-            block_in_place(|| live::return_funds(&live.rpc, &usdc.sponsor, &live.funder.pubkey()));
-            outcome?;
+        if wanted("final") {
+            live.two_player_final().await.context("final")?;
         }
         if wanted("cancelled") {
             live.cancelled().await.context("cancelled")?;
@@ -1527,9 +1404,11 @@ async fn bracket_swiss_and_cancelled_tournaments_run_to_the_payout() -> Result<(
 
     block_in_place(|| {
         let to = live.funder.pubkey();
-        for player in &live.players {
-            live::return_funds(&live.rpc, player, &to);
+        for wallet in live.players.iter().chain([&live.sponsor]) {
+            live::return_usdc(&live.rpc, wallet, &live.funder, 0);
+            live::return_funds(&live.rpc, wallet, &to);
         }
+        live::return_usdc(&live.rpc, &authority, &live.funder, authority_usdc);
         if let Ok(now) = live.rpc.get_balance(&authority.pubkey()) {
             let left = now.saturating_sub(authority_had + 5_000);
             println!(

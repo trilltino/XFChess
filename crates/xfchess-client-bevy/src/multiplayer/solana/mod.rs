@@ -9,7 +9,6 @@ pub mod lobby;
 pub mod money_flow;
 pub mod submit;
 pub mod tournament;
-pub mod tournament_session;
 pub mod wager_rate;
 pub mod wager_recovery;
 pub mod wallet_signer;

@@ -17,8 +17,8 @@ pub mod tournament;
 
 // Re-exports preserving the flat `crate::multiplayer::network::vps::*` API.
 pub use client::{
-    auth_headers, client, client_fast, fetch_sol_usd_rate, logout, set_auth_token, set_node_key,
-    vps_base, vps_ws_base, wallet_bridge_port, SolUsdRateResponse,
+    auth_headers, client, client_fast, logout, set_auth_token, set_node_key, vps_base, vps_ws_base,
+    wallet_bridge_port,
 };
 pub use client_events::{emit_client_event, ClientEvent};
 pub use game::{
@@ -46,8 +46,9 @@ pub use p2p::{
 };
 pub use rematch::{rematch_request, RematchRequest, RematchStatus};
 pub use session::{
-    abandon_session, activate_session, create_session, fetch_wager_prices, session_status,
-    track_global_session_game, verify_global_session, SessionStatus, WagerPrices,
+    abandon_session, activate_session, create_session, fetch_wager_prices, fetch_wallet_balance,
+    session_status, track_global_session_game, verify_global_session, GameSetup, PreparedSetup,
+    SessionStatus, WagerPrices, WalletBalance,
 };
 pub use social::{
     fetch_region, get_contacts, get_node_presence, get_online, get_pending_requests, poll_social,

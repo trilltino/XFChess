@@ -250,13 +250,6 @@ pub fn wallet_bridge_port() -> u16 {
         .unwrap_or_else(nominal_wallet_bridge_port)
 }
 
-#[derive(Debug, Clone)]
-pub struct SolUsdRateResponse {
-    pub sol_per_usd: f64,
-    pub usd_per_sol: f64,
-    pub fetched_at: i64,
-}
-
 /// The oldest client version each platform may use for wagered play (`GET /api/client/policy`),
 /// keyed by platform id such as `android`.
 pub fn fetch_client_policy() -> Result<std::collections::BTreeMap<String, String>, String> {
@@ -276,41 +269,6 @@ pub fn fetch_client_policy() -> Result<std::collections::BTreeMap<String, String
     resp.json::<Policy>()
         .map(|policy| policy.min_versions)
         .map_err(|e| format!("client policy parse: {e}"))
-}
-
-pub fn fetch_sol_usd_rate() -> Result<SolUsdRateResponse, String> {
-    let resp = client()?
-        .get(format!("{}/api/rates/all", vps_base()))
-        .send()
-        .map_err(|e| format!("vps fetch_sol_usd_rate: {e}"))?;
-
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let body = resp.text().unwrap_or_default();
-        return Err(format!("vps fetch_sol_usd_rate: HTTP {status} - {body}"));
-    }
-
-    let json: serde_json::Value = resp
-        .json()
-        .map_err(|e| format!("vps fetch_sol_usd_rate parse: {e}"))?;
-
-    let usd_per_sol = json["rates"]["usd"]
-        .as_f64()
-        .ok_or("vps fetch_sol_usd_rate: missing rates.usd")?;
-    let sol_per_usd = json["sol_per_fiat"]["usd"]
-        .as_f64()
-        .unwrap_or(if usd_per_sol > 0.0 {
-            1.0 / usd_per_sol
-        } else {
-            0.0
-        });
-    let fetched_at = json["fetched_at"].as_i64().unwrap_or(0);
-
-    Ok(SolUsdRateResponse {
-        sol_per_usd,
-        usd_per_sol,
-        fetched_at,
-    })
 }
 
 #[cfg(test)]

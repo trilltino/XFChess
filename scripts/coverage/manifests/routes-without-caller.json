@@ -25,7 +25,6 @@
   "GET /api/tournament/{id}/schedule-status": "Public read-only data; no client of ours reads it yet.",
   "GET /api/tournament/{id}/standings": "Public read-only data; no client of ours reads it yet.",
   "GET /api/tournaments/my": "Public read-only data; no client of ours reads it yet.",
-  "GET /api/wallet/balance/{pubkey}": "Public read-only data; no client of ours reads it yet.",
   "GET /braid/{*res}": "Tournament updates over Braid; nothing subscribes yet, see crates/LIBRARIES.md.",
   "GET /dispute/{game_id}": "Public read-only data; no client of ours reads it yet.",
   "GET /game/{game_id}/chat": "Called through the Braid client, which builds the address itself.",

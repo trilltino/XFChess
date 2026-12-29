@@ -31,6 +31,8 @@ pub struct GameAccount {
     pub created_at: i64,
     pub updated_at: i64,
     pub wager_amount: u64,
+    /// The stake is in USDC units. `false`: a game from before USDC, staked in lamports.
+    pub staked_in_usdc: bool,
     pub country_fee: u64,
     pub base_time_seconds: u64,
     pub increment_seconds: u16,
@@ -40,6 +42,33 @@ pub struct GameAccount {
 }
 
 impl GameAccount {
+    /// Who gets the deposit of the game's USDC escrow back; `None` when it has none.
+    pub fn usdc_deposit_to(&self) -> Option<&Pubkey> {
+        self.staked_in_usdc.then_some(&self.fee_payer)
+    }
+
+    /// What each player staked.
+    pub fn stake(&self) -> crate::signing::stake::Stake {
+        use crate::signing::stake::Stake;
+        match (self.wager_amount, self.staked_in_usdc) {
+            (0, _) => Stake::NONE,
+            (units, true) => Stake::usdc(units),
+            (lamports, false) => Stake::sol(lamports),
+        }
+    }
+
+    /// What the winner gets, or each player after a draw: the pot less our fee.
+    pub fn payout_units(&self) -> u64 {
+        match self.result_tag {
+            RESULT_WINNER | RESULT_DRAW => crate::signing::stake::payout_units(
+                self.stake(),
+                self.country_fee,
+                self.result_tag == RESULT_WINNER,
+            ),
+            _ => 0,
+        }
+    }
+
     pub fn is_finished(&self) -> bool {
         self.status == STATUS_FINISHED
     }
@@ -150,12 +179,15 @@ pub fn parse(data: &[u8]) -> Option<GameAccount> {
     let updated_at = r.i64()?;
     let wager_amount = r.u64()?;
 
-    match r.u8()? {
-        // wager_token: Option<Pubkey>
-        0 => {}
-        1 => r.skip(32)?,
+    // wager_token: Option<Pubkey>. The program takes stakes in USDC only.
+    let staked_in_usdc = match r.u8()? {
+        0 => false,
+        1 => {
+            r.skip(32)?;
+            true
+        }
         _ => return None,
-    }
+    };
 
     r.skip(1)?; // game_type
     r.skip(1)?; // match_type
@@ -196,6 +228,7 @@ pub fn parse(data: &[u8]) -> Option<GameAccount> {
         created_at,
         updated_at,
         wager_amount,
+        staked_in_usdc,
         country_fee,
         base_time_seconds,
         increment_seconds,

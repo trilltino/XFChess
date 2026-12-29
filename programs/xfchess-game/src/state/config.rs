@@ -17,16 +17,16 @@ pub struct ProgramConfig {
     /// KYC / CACF verification authority.
     pub kyc_authority: Pubkey,
 
-    /// Maximum allowed wager in lamports (e.g. 10 SOL).
+    /// Largest stake per player in USDC units, never above `MAX_WAGER_AMOUNT`.
     pub max_wager_amount: u64,
     /// Not used: the smallest stake is `min_wager_usd_cents`. Kept for the account layout.
     pub min_wager_lamports: u64,
-    /// Maximum platform fee in lamports (e.g. 1 SOL).
-    pub max_platform_fee_lamports: u64,
+    /// Largest platform fee in USDC units, never above `MAX_PLATFORM_FEE_UNITS`.
+    pub max_platform_fee_units: u64,
     /// MagicBlock / Ephemeral Rollup session fee in lamports.
     pub er_session_fee_lamports: u64,
-    /// Bond required to initiate a game dispute in lamports.
-    pub dispute_bond_lamports: u64,
+    /// Not used: the bond is `DISPUTE_BOND_UNITS`. Kept for the account layout.
+    pub dispute_bond_units: u64,
     /// Time-to-live for open disputes before expiration in seconds.
     pub dispute_ttl_secs: i64,
     /// Maximum slot lag tolerated for crank time checks.
@@ -42,8 +42,8 @@ pub struct ProgramConfig {
     pub review_authority: Pubkey,
     /// How long a finished wager waits before anyone may settle it. 0: no wait.
     pub wager_settle_wait_secs: i64,
-    /// Stakes per player below this settle without the wait.
-    pub wager_wait_min_lamports: u64,
+    /// Stakes per player below this, in USDC units, settle without the wait.
+    pub wager_wait_min_units: u64,
     /// Smallest stake per player in US cents. 0 (never set): the default.
     pub min_wager_usd_cents: u32,
     /// Platform fee per wagered game in US cents. 0 (never set): the default.
@@ -84,7 +84,7 @@ impl ProgramConfig {
     pub fn wager_waits(&self, wager_amount: u64) -> bool {
         self.wager_settle_wait_secs > 0
             && wager_amount > 0
-            && wager_amount >= self.wager_wait_min_lamports
+            && wager_amount >= self.wager_wait_min_units
     }
 
     /// When the wait for a wager that finished at `finished_at` ends.

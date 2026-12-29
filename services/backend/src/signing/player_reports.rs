@@ -60,7 +60,15 @@ pub struct GameToCheck {
     pub player_white: String,
     pub player_black: String,
     pub winner: Option<String>,
+    pub currency: String,
+    pub stake_units: i64,
     pub stake_amount: f64,
+}
+
+impl GameToCheck {
+    pub fn stake(&self) -> crate::signing::stake::Stake {
+        crate::db::repository::stored_stake(&self.currency, self.stake_units, self.stake_amount)
+    }
 }
 
 /// Records `reporter`'s report on `game_id` and returns the reported wallet: the other
@@ -126,7 +134,8 @@ pub async fn games_to_check(
     reported: &str,
 ) -> Result<Vec<GameToCheck>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT g.id, g.player_white, g.player_black, g.winner, g.stake_amount
+        "SELECT g.id, g.player_white, g.player_black, g.winner, g.currency,
+                g.stake_units, g.stake_amount
          FROM games g
          WHERE (g.player_white = ?1 OR g.player_black = ?1)
            AND g.status = 'completed'

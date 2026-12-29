@@ -9,7 +9,6 @@ pub(in super::super) fn render_spectator_popup(
             crate::multiplayer::spectator::SpectateViaLinkEvent,
         >,
     >,
-    sol_usd_rate: Option<f64>,
 ) {
     crate::ui::modal::show(
         ctx,
@@ -68,11 +67,11 @@ pub(in super::super) fn render_spectator_popup(
                                         "tournament" | "tournament_match" => " Tournament",
                                         _ => " Free",
                                     };
-                                    let stake_str = if game.stake_amount > 0.0 {
-                                        match sol_usd_rate.map(|rate| game.stake_amount * rate) {
-                                            Some(usd) => format!("{} — ${:.2}", type_badge, usd),
-                                            None => format!("{} — {:.3} SOL", type_badge, game.stake_amount),
-                                        }
+                                    let stake_str = if game.stake_units > 0 {
+                                        format!(
+                                            "{type_badge} — {}",
+                                            xfchess_platform_api::money::usdc(game.stake_units)
+                                        )
                                     } else {
                                         type_badge.to_string()
                                     };
@@ -251,7 +250,7 @@ pub(in super::super) fn render_lobby_selection_popup(
                         [240.0, 48.0],
                         egui::Button::new(egui::RichText::new("Solana Wager P2P").size(16.0).strong())
                             .fill(if solana_available { egui::Color32::from_rgb(230, 57, 70) } else { egui::Color32::from_rgb(80, 80, 80) })
-                    ).on_hover_text(if solana_available { "Wager devnet test SOL; it has no cash value" } else { "Solana not available - feature disabled" });
+                    ).on_hover_text(if solana_available { "Stake test USDC; it has no cash value" } else { "Solana not available - feature disabled" });
 
                     if sol_btn.clicked() {
                         if let Some(state) = solana_state.as_ref() {

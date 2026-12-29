@@ -349,7 +349,7 @@ pub(super) fn apply_my_status(
     tournament.last_poll_error = None;
     tournament.my_state = Some(status.state);
     tournament.placing = status.placing;
-    tournament.prize_lamports = status.prize_lamports;
+    tournament.prize_units = status.prize_units;
 
     if let Some(ref last) = status.last_result {
         tournament.last_match_result = Some(if last.won {

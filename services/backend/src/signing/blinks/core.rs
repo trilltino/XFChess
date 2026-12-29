@@ -1,5 +1,7 @@
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
+use solana_client::rpc_client::RpcClient;
+use solana_sdk::instruction::Instruction;
 use solana_sdk::pubkey::Pubkey;
 use solana_sdk::signature::{Keypair, Signer};
 
@@ -8,13 +10,14 @@ use crate::signing::solana;
 use crate::signing::solana::tournament_account::{
     fetch_prize_ledger, PrizeLedger, TOURNAMENT_STATUS_COMPLETED, TOURNAMENT_STATUS_REGISTRATION,
 };
-use crate::signing::solana::usdc_prize::{
-    associated_token_address, create_associated_token_account_idempotent_ix, format_usdc_amount,
-    fund_usdc_prize_ix,
-};
+use crate::signing::solana::usdc_accounts::spendable;
+use crate::signing::solana::usdc_prize::fund_usdc_prize_ix;
 use crate::signing::solana::{claim_prize_ix, register_player_ix, start_tournament_ix};
 
 use crate::signing::storage::tournament::TournamentStore;
+
+use xfchess_client_solana::instructions::create_usdc_account_ix;
+use xfchess_platform_api::money;
 
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine};
 
@@ -195,20 +198,9 @@ pub struct ValidationResult {
 #[derive(Serialize)]
 pub struct BalanceResult {
     pub wallet: String,
-    pub balance_lamports: u64,
+    pub balance_units: u64,
     pub sufficient: bool,
-    pub required_lamports: u64,
-}
-
-/// A SOL amount for people: "0.05", "1", "0".
-pub fn format_sol(lamports: u64) -> String {
-    let whole = lamports / 1_000_000_000;
-    let fraction = lamports % 1_000_000_000;
-    if fraction == 0 {
-        return whole.to_string();
-    }
-    let digits = format!("{fraction:09}");
-    format!("{whole}.{}", digits.trim_end_matches('0'))
+    pub required_units: u64,
 }
 
 /// What a tournament's Join card says, from its stored record and, for a USDC
@@ -224,24 +216,15 @@ pub fn join_card(
         TournamentFormat::SingleElimination => "knockout".to_string(),
         TournamentFormat::Swiss { rounds } => format!("{rounds}-round Swiss"),
     };
-    let entry = match tournament.entry_fee_lamports {
-        0 => "Free entry".to_string(),
-        fee => format!("Entry {} SOL", format_sol(fee)),
+    let entry = match tournament.entry_fee_units() {
+        Some(0) => "Free entry".to_string(),
+        Some(fee) => format!("Entry {}", money::usdc(fee)),
+        None => "Paid entry".to_string(),
     };
-    let mut prizes = Vec::new();
-    if tournament.prize_pool > 0 {
-        prizes.push(format!("{} SOL", format_sol(tournament.prize_pool)));
-    }
-    if tournament.usdc_mint.is_some() && tournament.usdc_prize_units > 0 {
-        prizes.push(format!(
-            "{} USDC",
-            format_usdc_amount(tournament.usdc_prize_units)
-        ));
-    }
-    let prize = if prizes.is_empty() {
-        String::new()
+    let prize = if tournament.usdc_mint.is_some() && tournament.usdc_prize_units > 0 {
+        format!(" Prize {}.", money::usdc(tournament.usdc_prize_units))
     } else {
-        format!(" Prize {}.", prizes.join(" + "))
+        String::new()
     };
     let description = format!(
         "{}-player {format} chess tournament on XFChess. {entry}.{prize} {}/{} registered.",
@@ -257,6 +240,8 @@ pub fn join_card(
         Some("Tournament full")
     } else if tournament.password_hash.is_some() {
         Some("Invite only: join in the XFChess app")
+    } else if tournament.entry_fee_units().is_none() {
+        Some("Registration closed")
     } else if tournament.usdc_mint.is_some() && usdc_prize_funded == Some(false) {
         Some("Opens once the prize is funded")
     } else {
@@ -265,9 +250,9 @@ pub fn join_card(
     if let Some(reason) = closed {
         return ActionMetadata::unavailable(title, description, reason);
     }
-    let button = match tournament.entry_fee_lamports {
-        0 => "Register for free".to_string(),
-        fee => format!("Pay {} SOL and register", format_sol(fee)),
+    let button = match tournament.entry_fee_units() {
+        Some(fee) if fee > 0 => format!("Pay {} and register", money::usdc(fee)),
+        _ => "Register for free".to_string(),
     };
     ActionMetadata::offering(
         title,
@@ -277,76 +262,59 @@ pub fn join_card(
     )
 }
 
-/// The sign-up transaction for `wallet`: the program's own `register_player`, with
-/// the backend paying the network fee. Callers check the tournament is open first.
-pub async fn build_register_transaction(
-    tournament_id: u64,
-    wallet_pubkey: &Pubkey,
-    store: &TournamentStore,
+/// The program's own `register_player` for `wallet`. Refuses, before the wallet is asked
+/// to sign, an event that is not open for money or a wallet that cannot pay. Blocking.
+pub fn register_instructions(
+    rpc: &RpcClient,
     program_id: &Pubkey,
-    fee_payer: &Keypair,
+    tournament: &crate::signing::storage::tournament::TournamentRecord,
+    wallet: &Pubkey,
     host_treasury: &Pubkey,
-) -> Result<TransactionResponse> {
-    let tournament = store
-        .get(tournament_id)
-        .await
-        .ok_or_else(|| anyhow::anyhow!("Tournament {} not found", tournament_id))?;
-
-    // The program reads the rating from the player's profile; the argument is unused.
-    let instruction = register_player_ix(
-        program_id,
-        tournament_id,
-        0,
-        wallet_pubkey,
-        tournament.max_players,
-        host_treasury,
-    );
-
-    let rpc = solana::make_rpc(&solana::rpc_url_or_devnet())?;
+) -> Result<Vec<Instruction>> {
+    let id = tournament.tournament_id;
+    let fee = tournament.entry_fee_units().ok_or_else(|| {
+        anyhow::anyhow!("This tournament was made before entry fees were in USDC and is closed")
+    })?;
     // The program refuses registrations until a sponsored prize is funded.
     if tournament.usdc_mint.is_some() {
-        let ledger = fetch_prize_ledger(&rpc, program_id, tournament_id)
-            .map_err(|e| anyhow::anyhow!("Could not read tournament {tournament_id}: {e}"))?;
+        let ledger = fetch_prize_ledger(rpc, program_id, id)
+            .map_err(|e| anyhow::anyhow!("Could not read tournament {id}: {e}"))?;
         anyhow::ensure!(
             ledger.usdc_prize_funded,
             "Registration opens once the sponsor has funded the prize"
         );
     }
-    // Wallet signing requires a finalized blockhash visible on the selected cluster.
-    let blockhash = solana::wallet_signable_blockhash(&rpc)?;
-
-    use solana_sdk::{message::Message, transaction::Transaction};
-    let message = Message::new(&[instruction], Some(&fee_payer.pubkey()));
-    let mut transaction = Transaction::new_unsigned(message);
-    transaction.try_partial_sign(&[fee_payer], blockhash)?;
-
-    let transaction_bytes = bincode::serialize(&transaction)?;
-    let transaction_base64 = BASE64_STANDARD.encode(&transaction_bytes);
-
-    let entry = match tournament.entry_fee_lamports {
-        0 => "free entry".to_string(),
-        fee => format!("{} SOL entry fee", format_sol(fee)),
-    };
-    Ok(
-        TransactionResponse::new(transaction_base64, tournament.entry_fee_lamports)
-            .with_message(format!("Register for {} ({entry})", tournament.name))
-            .then_post(format!(
-                "/api/actions/tournament/{tournament_id}/register/confirm"
-            )),
-    )
+    if fee > 0 {
+        if let Some(missing) = money::shortfall(spendable(rpc, wallet)?, fee) {
+            anyhow::bail!(
+                "The entry fee is {}; this wallet needs {} more",
+                money::usdc(fee),
+                money::usdc(missing)
+            );
+        }
+    }
+    // The program reads the rating from the player's profile; the argument is unused.
+    Ok(vec![register_player_ix(
+        program_id,
+        id,
+        0,
+        wallet,
+        tournament.max_players,
+        host_treasury,
+        fee > 0,
+    )])
 }
 
-/// Builds the claim for a placed wallet's unpaid prize, read from the chain:
-/// its SOL share, plus its USDC share when the tournament has a funded USDC prize.
-/// The prize crank normally pays winners automatically; this is the fallback.
-pub async fn build_claim_prize_transaction(
+/// The claim for a placed wallet's unpaid prize, read from the chain. The prize crank
+/// normally pays winners automatically; this is the fallback. Blocking.
+pub fn claim_instructions(
+    rpc: &RpcClient,
+    program_id: &Pubkey,
     tournament_id: u64,
     claimant: &Pubkey,
-    program_id: &Pubkey,
-    fee_payer: &Keypair,
-) -> Result<TransactionResponse> {
-    let rpc = solana::make_rpc(&solana::rpc_url_or_devnet())?;
-    let ledger = fetch_prize_ledger(&rpc, program_id, tournament_id)
+    payer: Pubkey,
+) -> Result<Vec<Instruction>> {
+    let ledger = fetch_prize_ledger(rpc, program_id, tournament_id)
         .map_err(|e| anyhow::anyhow!("Could not read tournament {tournament_id}: {e}"))?;
     anyhow::ensure!(
         ledger.status == TOURNAMENT_STATUS_COMPLETED,
@@ -359,8 +327,10 @@ pub async fn build_claim_prize_transaction(
         .ok_or_else(|| {
             anyhow::anyhow!("Wallet {claimant} did not place in tournament {tournament_id}")
         })?;
-    let share = ledger.prize_shares[place];
-    anyhow::ensure!(share > 0, "Wallet {claimant} placed without a prize share");
+    anyhow::ensure!(
+        ledger.prize_shares[place] > 0,
+        "Wallet {claimant} placed without a prize share"
+    );
     anyhow::ensure!(
         ledger.prizes_claimed & (1u16 << place) == 0,
         "Wallet {claimant} has already been paid"
@@ -370,11 +340,8 @@ pub async fn build_claim_prize_transaction(
         .usdc_prize_mint
         .filter(|_| ledger.has_funded_usdc_prize());
     let mut instructions = Vec::with_capacity(2);
-    if let Some(mint) = usdc_mint {
-        // The winner pays for their own token account, if they do not have one yet.
-        instructions.push(create_associated_token_account_idempotent_ix(
-            claimant, claimant, &mint,
-        ));
+    if usdc_mint.is_some() {
+        instructions.push(create_usdc_account_ix(payer, *claimant));
     }
     instructions.push(claim_prize_ix(
         program_id,
@@ -382,21 +349,7 @@ pub async fn build_claim_prize_transaction(
         claimant,
         usdc_mint.as_ref(),
     ));
-
-    // Wallet signing requires a finalized blockhash visible on the selected cluster.
-    let blockhash = solana::wallet_signable_blockhash(&rpc)?;
-
-    use solana_sdk::{message::Message, transaction::Transaction};
-    let message = Message::new(&instructions, Some(&fee_payer.pubkey()));
-    let mut transaction = Transaction::new_unsigned(message);
-    transaction.try_partial_sign(&[fee_payer], blockhash)?;
-
-    let transaction_bytes = bincode::serialize(&transaction)?;
-    let transaction_base64 = BASE64_STANDARD.encode(&transaction_bytes);
-
-    let prize_lamports = (u128::from(ledger.prize_pool) * u128::from(share) / 10_000) as u64;
-    Ok(TransactionResponse::new(transaction_base64, prize_lamports)
-        .with_message(format!("Claim your prize from tournament {tournament_id}")))
+    Ok(instructions)
 }
 
 /// What a sponsor is asked to put up for a tournament's USDC prize.
@@ -439,53 +392,31 @@ pub fn usdc_prize_offer(
     })
 }
 
-/// Builds the sponsor's transfer of the planned USDC prize into the tournament's
-/// escrow. The sponsor signs and pays the network fee; the backend does not sign.
-pub async fn build_fund_usdc_prize_transaction(
+/// The sponsor's transfer of the planned USDC prize into the tournament's escrow. Blocking.
+pub fn fund_prize_instructions(
+    rpc: &RpcClient,
+    program_id: &Pubkey,
     tournament_id: u64,
     sponsor: &Pubkey,
     planned_amount: u64,
-    program_id: &Pubkey,
-) -> Result<TransactionResponse> {
-    let rpc = solana::make_rpc(&solana::rpc_url_or_devnet())?;
-    let ledger = fetch_prize_ledger(&rpc, program_id, tournament_id)
+) -> Result<Vec<Instruction>> {
+    let ledger = fetch_prize_ledger(rpc, program_id, tournament_id)
         .map_err(|e| anyhow::anyhow!("Could not read tournament {tournament_id}: {e}"))?;
     let offer = usdc_prize_offer(&ledger, planned_amount, sponsor)?;
-
-    let source = associated_token_address(sponsor, &offer.mint);
-    let balance = rpc
-        .get_token_account_balance(&source)
-        .map_err(|_| anyhow::anyhow!("Wallet {sponsor} has no USDC account"))?;
-    let held: u64 = balance.amount.parse().unwrap_or(0);
+    let held = spendable(rpc, sponsor)?;
     anyhow::ensure!(
         held >= offer.amount,
-        "Wallet {sponsor} holds {} USDC but the prize is {} USDC",
-        format_usdc_amount(held),
-        format_usdc_amount(offer.amount)
+        "Wallet {sponsor} holds {} but the prize is {}",
+        money::usdc(held),
+        money::usdc(offer.amount)
     );
-
-    let instruction = fund_usdc_prize_ix(
+    Ok(vec![fund_usdc_prize_ix(
         program_id,
         tournament_id,
         sponsor,
         &offer.mint,
         offer.amount,
-    );
-    let blockhash = solana::wallet_signable_blockhash(&rpc)?;
-
-    use solana_sdk::{message::Message, transaction::Transaction};
-    let mut message = Message::new(&[instruction], Some(sponsor));
-    message.recent_blockhash = blockhash;
-    let transaction = Transaction::new_unsigned(message);
-    let transaction_bytes = bincode::serialize(&transaction)?;
-    Ok(
-        TransactionResponse::new(BASE64_STANDARD.encode(&transaction_bytes), 5000).with_message(
-            format!(
-                "Fund the {} USDC prize of tournament {tournament_id}",
-                format_usdc_amount(offer.amount)
-            ),
-        ),
-    )
+    )])
 }
 
 pub async fn build_start_tournament_transactions(
@@ -515,6 +446,7 @@ pub async fn build_start_tournament_transactions(
         tournament.max_players,
         &authority.pubkey(),
         host_treasury,
+        tournament.has_usdc_entry_fee(),
     );
     let match_batches = started.elimination().map_or_else(Vec::new, |bracket| {
         initialize_match_batches(program_id, &authority.pubkey(), tournament_id, bracket)
@@ -546,18 +478,18 @@ pub async fn check_wallet_balance(
     // pin an async worker for the client's full 30 s timeout.
     let wallet = *wallet_pubkey;
     let balance = tokio::task::spawn_blocking(move || {
-        solana::make_rpc(&solana::rpc_url_or_devnet())?.get_balance(&wallet)
+        spendable(&solana::make_rpc(&solana::rpc_url_or_devnet())?, &wallet)
     })
     .await??;
 
-    let required = tournament.entry_fee_lamports + 5000;
+    let required = tournament.entry_fee_units().unwrap_or(0);
     let sufficient = balance >= required;
 
     Ok(BalanceResult {
         wallet: wallet_pubkey.to_string(),
-        balance_lamports: balance,
+        balance_units: balance,
         sufficient,
-        required_lamports: required,
+        required_units: required,
     })
 }
 
@@ -670,14 +602,6 @@ mod tests {
     }
 
     #[test]
-    fn sol_amounts_read_naturally() {
-        assert_eq!(format_sol(0), "0");
-        assert_eq!(format_sol(1_000_000_000), "1");
-        assert_eq!(format_sol(50_000_000), "0.05");
-        assert_eq!(format_sol(1_234_500_000), "1.2345");
-    }
-
-    #[test]
     fn the_cluster_comes_from_the_setting_then_the_rpc_url() {
         assert_eq!(cluster_id(Some("mainnet-beta"), ""), SOLANA_MAINNET_ID);
         assert_eq!(
@@ -715,10 +639,10 @@ mod tests {
 
     #[test]
     fn a_paid_event_names_its_fee() -> anyhow::Result<()> {
-        let card = serde_json::to_value(join_card(&open_event(50_000_000), None))?;
+        let card = serde_json::to_value(join_card(&open_event(5_000_000), None))?;
         assert_eq!(
             card["links"]["actions"][0]["label"],
-            "Pay 0.05 SOL and register"
+            "Pay 5.00 USDC and register"
         );
         Ok(())
     }
@@ -753,7 +677,7 @@ mod tests {
         assert!(card.get("disabled").is_none());
         assert!(card["description"]
             .as_str()
-            .is_some_and(|d| d.contains("Prize 500 USDC")));
+            .is_some_and(|d| d.contains("Prize 500.00 USDC")));
         Ok(())
     }
 

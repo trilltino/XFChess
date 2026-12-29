@@ -19,7 +19,8 @@ pub struct GameMeta {
     pub player_black: String,
     pub white_elo: u32,
     pub black_elo: u32,
-    pub stake_amount: f64,
+    /// The stake per player in USDC units (millionths).
+    pub stake_units: u64,
     pub tournament_id: Option<u64>,
     pub tournament_round: Option<u32>,
     pub winner: Option<String>,
@@ -39,7 +40,7 @@ pub fn build_game_record(rows: &[MoveRow], meta: &GameMeta) -> AcResult<GameReco
             round: meta.tournament_round.unwrap_or(1),
         },
         None => GameContext::Pvp {
-            wager_sol: meta.stake_amount,
+            stake_units: meta.stake_units,
         },
     };
 
@@ -151,7 +152,7 @@ mod tests {
             player_black: "BLACK_PUBKEY".into(),
             white_elo: 1500,
             black_elo: 1400,
-            stake_amount: 0.1,
+            stake_units: 5_000_000,
             tournament_id: None,
             tournament_round: None,
             winner: Some("white".into()),

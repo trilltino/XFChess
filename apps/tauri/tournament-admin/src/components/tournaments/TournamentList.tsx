@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { apiClient, type TournamentSummary } from "../../services/api";
-import { lamportsToUsd } from "../../services/sol";
-import { useSolUsdRate } from "../../hooks/useSolUsdRate";
+import { fmtUsdc } from "../../services/usdc";
 import { startPolling } from "../../services/poll";
 import { cancellationState, type OperationStatus } from "../../services/adminFlows";
 
@@ -21,7 +20,6 @@ export default function TournamentList({ onTournamentSelect }: TournamentListPro
   const [cancellingId, setCancellingId] = useState<number | null>(null);
   const [cancellations, setCancellations] = useState<Record<number, OperationStatus | undefined>>({});
   const [deletingId, setDeletingId] = useState<number | null>(null);
-  const solUsdRate = useSolUsdRate();
 
   const mounted = useRef(false);
   const loadingList = useRef(false);
@@ -92,20 +90,8 @@ export default function TournamentList({ onTournamentSelect }: TournamentListPro
     return matchesFilter && matchesSearch;
   });
 
-  const formatPrizePool = (lamports: number) => {
-    const usd = lamportsToUsd(lamports, solUsdRate);
-    if (usd != null) return "$" + usd.toFixed(2);
-    const sol = lamports / 1_000_000_000;
-    return sol.toFixed(4) + " SOL";
-  };
-
-  const formatEntryFee = (lamports: number) => {
-    if (lamports === 0) return "FREE";
-    const usd = lamportsToUsd(lamports, solUsdRate);
-    if (usd != null) return "$" + usd.toFixed(2);
-    const sol = lamports / 1_000_000_000;
-    return sol.toFixed(4) + " SOL";
-  };
+  const formatEntryFee = (units?: number | null) =>
+    units == null ? "—" : units === 0 ? "FREE" : fmtUsdc(units);
 
   const handleCancel = async (e: React.MouseEvent, tournament: TournamentSummary) => {
     e.stopPropagation();
@@ -361,19 +347,13 @@ export default function TournamentList({ onTournamentSelect }: TournamentListPro
 
               <div style={{ display: "flex", gap: "1rem", marginBottom: "1.5rem" }}>
                 <div style={{ flex: 1 }}>
-                  <div style={{ fontSize: "10px", color: "var(--text-dim)", marginBottom: "4px" }}>PRIZE POOL</div>
-                  <div style={{ fontSize: "14px", fontWeight: "700", color: "var(--accent)" }}>{formatPrizePool(tournament.prize_pool)}</div>
+                  <div style={{ fontSize: "10px", color: "var(--text-dim)", marginBottom: "4px" }}>PRIZE</div>
+                  <div style={{ fontSize: "14px", fontWeight: "700", color: "var(--accent)" }}>{tournament.prize_units > 0 ? fmtUsdc(tournament.prize_units) : "NONE"}</div>
                 </div>
                 <div style={{ flex: 1 }}>
                   <div style={{ fontSize: "10px", color: "var(--text-dim)", marginBottom: "4px" }}>ENTRY FEE</div>
-                  <div style={{ fontSize: "14px", fontWeight: "700", color: "#fff" }}>{formatEntryFee(tournament.entry_fee_lamports)}</div>
+                  <div style={{ fontSize: "14px", fontWeight: "700", color: "#fff" }}>{formatEntryFee(tournament.entry_fee_units)}</div>
                 </div>
-                {(tournament.platform_fee_lamports ?? 0) > 0 && (
-                  <div style={{ flex: 1 }}>
-                    <div style={{ fontSize: "10px", color: "var(--text-dim)", marginBottom: "4px" }}>PLATFORM FEE</div>
-                    <div style={{ fontSize: "14px", fontWeight: "700", color: "var(--text-dim)" }}>{formatEntryFee(tournament.platform_fee_lamports!)}</div>
-                  </div>
-                )}
               </div>
 
               <div style={{ width: "100%", height: "4px", backgroundColor: "rgba(0,0,0,0.2)", borderRadius: "8px", marginBottom: "8px", overflow: "hidden" }}>

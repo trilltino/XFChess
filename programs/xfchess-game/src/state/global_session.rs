@@ -18,8 +18,9 @@ impl GlobalSessionDelegation {
     pub const SEED: &'static [u8] = b"global_session";
     pub const DEFAULT_DURATION: i64 = 30 * 24 * 60 * 60;
     pub const DEFAULT_GAMES: u16 = 200;
-    pub const DEFAULT_SPENDING_LIMIT: u64 = 5_000_000_000;
-    pub const DEFAULT_MAX_WAGER: u64 = 1_000_000_000;
+    /// 500 USDC, in USDC units.
+    pub const DEFAULT_SPENDING_LIMIT: u64 = 500_000_000;
+    pub const DEFAULT_MAX_WAGER: u64 = crate::constants::MAX_WAGER_AMOUNT;
 
     pub fn is_valid(&self, now: i64) -> bool {
         self.enabled && now < self.expires_at && self.games_remaining > 0

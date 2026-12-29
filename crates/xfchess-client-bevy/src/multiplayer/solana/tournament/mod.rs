@@ -32,8 +32,9 @@ pub enum TournamentFormat {
 pub struct TournamentSummary {
     pub tournament_id: u64,
     pub name: String,
-    pub entry_fee_lamports: u64,
-    pub prize_pool: u64,
+    /// USDC units.
+    pub entry_fee_units: u64,
+    pub prize_units: u64,
     pub player_count: u16,
     pub max_players: u16,
     pub status: TournamentStatus,
@@ -115,7 +116,7 @@ pub struct TournamentClientState {
     >,
     pub my_state: Option<crate::multiplayer::network::vps::PlayerState>,
     pub placing: Option<u8>,
-    pub prize_lamports: Option<u64>,
+    pub prize_units: Option<u64>,
 
     pub dismissed_ids: std::collections::HashSet<u64>,
 }
@@ -160,7 +161,7 @@ impl Default for TournamentClientState {
             status_rx: None,
             my_state: None,
             placing: None,
-            prize_lamports: None,
+            prize_units: None,
         }
     }
 }

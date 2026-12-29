@@ -15,7 +15,7 @@ pub struct CreateGameCore<'info> {
     )]
     pub game: Account<'info, Game>,
     #[account(mut, seeds = [WAGER_ESCROW_SEED, &game_id.to_le_bytes()], bump)]
-    /// CHECK: Canonical escrow PDA receives the player-signed native SOL transfer; no account data is read.
+    /// CHECK: Canonical escrow PDA; it owns the USDC account that receives the stake.
     pub escrow_pda: UncheckedAccount<'info>,
     #[account(mut)]
     pub player: Signer<'info>,
@@ -24,8 +24,9 @@ pub struct CreateGameCore<'info> {
     pub system_program: Program<'info, System>,
 }
 
-pub fn handler(
-    ctx: Context<CreateGameCore>,
+/// A wagered game's extra accounts: settings, then those of `usdc::pay_in`.
+pub fn handler<'info>(
+    ctx: Context<'info, CreateGameCore<'info>>,
     game_id: u64,
     wager_amount: u64,
     match_type: MatchType,
@@ -35,8 +36,7 @@ pub fn handler(
 ) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
     // The fee in the arguments is ignored: a client could send 0.
-    let platform_fee =
-        crate::pricing::check_stake_and_fee(wager_amount, ctx.remaining_accounts, now)?;
+    let platform_fee = crate::pricing::check_stake_and_fee(wager_amount, ctx.remaining_accounts)?;
 
     init_game_fields(
         &mut ctx.accounts.game,
@@ -62,14 +62,11 @@ pub fn handler(
     )?;
 
     if wager_amount > 0 {
-        anchor_lang::system_program::transfer(
-            CpiContext::new(
-                System::id(),
-                anchor_lang::system_program::Transfer {
-                    from: ctx.accounts.player.to_account_info(),
-                    to: ctx.accounts.escrow_pda.to_account_info(),
-                },
-            ),
+        crate::common::usdc::pay_in(
+            &ctx.remaining_accounts[1..],
+            ctx.accounts.escrow_pda.key,
+            &ctx.accounts.player,
+            &[],
             wager_amount,
         )?;
     }

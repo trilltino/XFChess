@@ -29,7 +29,7 @@ pub enum ChessVariant {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Reflect)]
 pub struct GamePreferences {
-    pub stake_amount: f64,
+    pub stake_units: u64,
     pub time_control: TimeControl,
     pub variant: ChessVariant,
 }
@@ -62,7 +62,7 @@ pub struct MultiplayerGameState {
 pub struct GameSession {
     pub session_id: String,
     pub opponent: PeerInfo,
-    pub stake_amount: f64,
+    pub stake_units: u64,
     pub confirmed: bool,
     pub started: bool,
     pub game_state: Option<MultiplayerGameState>,

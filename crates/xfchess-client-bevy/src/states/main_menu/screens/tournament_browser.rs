@@ -3,6 +3,7 @@
 //! codes, and the player's own progress once registered.
 
 use super::*;
+use xfchess_platform_api::money::usdc;
 
 #[cfg(feature = "solana")]
 use crate::multiplayer::network::vps::{PlayerState, TournamentSummary};
@@ -310,10 +311,10 @@ fn render_my_progress(ui: &mut egui::Ui, tc: &mut TournamentClientState) {
                         .color(egui::Color32::WHITE),
                 );
             }
-            if let Some(lamports) = tc.prize_lamports.filter(|l| *l > 0) {
+            if let Some(units) = tc.prize_units.filter(|units| *units > 0) {
                 ui.add_space(4.0);
                 ui.label(
-                    egui::RichText::new(format!("Prize: {:.4} SOL", lamports as f64 / 1e9))
+                    egui::RichText::new(format!("Prize: {}", usdc(units)))
                         .size(14.0)
                         .color(egui::Color32::GOLD)
                         .strong(),
@@ -336,7 +337,7 @@ fn render_my_progress(ui: &mut egui::Ui, tc: &mut TournamentClientState) {
         tc.active_tournament_id = None;
         tc.my_state = None;
         tc.placing = None;
-        tc.prize_lamports = None;
+        tc.prize_units = None;
         tc.last_match_result = None;
         tc.waiting_for_next_match = false;
         tc.active_game_id = None;
@@ -445,20 +446,20 @@ fn render_card_summary(ui: &mut egui::Ui, t: &TournamentSummary) {
             );
         });
         ui.horizontal(|ui| {
-            let entry = if t.entry_fee_lamports == 0 {
-                "Free".to_string()
-            } else {
-                format!("{:.3} SOL entry", t.entry_fee_lamports as f64 / 1e9)
+            let entry = match t.entry_fee_units {
+                Some(0) => "Free".to_string(),
+                Some(units) => format!("{} entry", usdc(units)),
+                None => "Not open to this version".to_string(),
             };
             ui.label(
                 egui::RichText::new(entry)
                     .size(crate::ui::responsive::small(11.0))
                     .color(egui::Color32::from_rgb(150, 200, 150)),
             );
-            if t.prize_pool > 0 {
+            if t.prize_units > 0 {
                 ui.add_space(8.0);
                 ui.label(
-                    egui::RichText::new(format!("Prize: {}", prize_text(t)))
+                    egui::RichText::new(format!("Prize: {}", usdc(t.prize_units)))
                         .size(crate::ui::responsive::small(11.0))
                         .color(egui::Color32::GOLD),
                 );
@@ -475,16 +476,6 @@ fn render_card_summary(ui: &mut egui::Ui, t: &TournamentSummary) {
                 .color(egui::Color32::from_gray(160)),
         );
     });
-}
-
-/// The prize pool in its currency (USDC tournaments carry a mint).
-#[cfg(feature = "solana")]
-fn prize_text(t: &TournamentSummary) -> String {
-    if t.usdc_mint.is_some() {
-        format!("{:.2} USDC", t.prize_pool as f64 / 1_000_000.0)
-    } else {
-        format!("{:.3} SOL", t.prize_pool as f64 / 1e9)
-    }
 }
 
 /// Join, expand/collapse, and (for cancelled tournaments) remove from the list.
@@ -630,16 +621,16 @@ fn render_card_details(
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 16.0;
-        if t.prize_pool > 0 {
+        if t.prize_units > 0 {
             ui.label(
-                egui::RichText::new(format!("Prize pool: {}", prize_text(t)))
+                egui::RichText::new(format!("Prize pool: {}", usdc(t.prize_units)))
                     .size(crate::ui::responsive::small(11.0))
                     .color(egui::Color32::GOLD),
             );
         }
         let kind = if !t.is_tournament {
-            if t.entry_fee_lamports > 0 {
-                "Wagered 1v1"
+            if t.entry_fee_units.is_some_and(|units| units > 0) {
+                "USDC 1v1"
             } else {
                 "Casual 1v1"
             }
@@ -948,18 +939,23 @@ fn render_register_button(
 ) {
     ui.add_space(6.0);
     let my_elo = ctx.solana_state.as_ref().map(|s| s.cached_elo).unwrap_or(0);
-    let balance = ctx.solana_state.as_ref().map(|s| s.balance).unwrap_or(0.0);
-    let entry_sol = t.entry_fee_lamports as f64 / 1e9;
+    let (balance, spendable) = ctx
+        .solana_state
+        .as_ref()
+        .map_or((0, 0), |s| (s.usdc_units, s.spendable_units));
+    let entry = t.entry_fee_units.unwrap_or(0);
+    let missing = xfchess_platform_api::money::shortfall(spendable, entry);
     let my_elo_u32 = my_elo as u32;
     let elo_ok = (t.min_elo == 0 || my_elo_u32 >= t.min_elo)
         && (t.max_elo == 0 || my_elo_u32 <= t.max_elo || my_elo == 0);
-    let can_afford = t.entry_fee_lamports == 0 || balance >= entry_sol + 0.01;
+    let can_afford = missing.is_none();
     let has_wallet = wallet.is_some();
-    let can_register = has_wallet && elo_ok && can_afford && !is_password_prompt;
+    let can_register =
+        has_wallet && t.entry_fee_units.is_some() && elo_ok && can_afford && !is_password_prompt;
     let tooltip = if !has_wallet {
         Some("Connect wallet to register")
     } else if !can_afford {
-        Some("Insufficient balance")
+        Some("Not enough USDC")
     } else if !elo_ok {
         Some("ELO does not meet requirements")
     } else {
@@ -992,16 +988,24 @@ fn render_register_button(
                 join_clicked(tc, t, wallet);
             }
         }
-        if t.entry_fee_lamports > 0 && has_wallet {
+        if entry > 0 && has_wallet {
             let bal_col = if can_afford {
                 egui::Color32::from_gray(130)
             } else {
                 egui::Color32::from_rgb(220, 80, 80)
             };
             ui.label(
-                egui::RichText::new(format!("Cost: {:.3} SOL  (bal: {:.3})", entry_sol, balance))
-                    .size(crate::ui::responsive::small(10.0))
-                    .color(bal_col),
+                egui::RichText::new(match missing {
+                    Some(missing) => format!(
+                        "Cost: {}  (you have {}, {} missing)",
+                        usdc(entry),
+                        usdc(balance),
+                        usdc(missing)
+                    ),
+                    None => format!("Cost: {}  (you have {})", usdc(entry), usdc(balance)),
+                })
+                .size(crate::ui::responsive::small(10.0))
+                .color(bal_col),
             );
         }
     });

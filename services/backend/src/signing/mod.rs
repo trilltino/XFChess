@@ -22,6 +22,8 @@ pub mod privy;
 pub mod routes;
 pub mod social;
 pub mod solana;
+pub mod sponsor;
+pub mod stake;
 pub mod storage;
 pub mod swiss;
 pub mod tournament_operations;
@@ -78,7 +80,6 @@ pub struct AppState {
     pub swiss_service: Arc<SwissService>,
     pub elimination_service: EliminationService,
     pub usdc_mint_pubkey: Pubkey,
-    pub rate_cache: crate::signing::routes::rates::RateCache,
     pub tournament_trigger: Option<tokio::sync::mpsc::Sender<TournamentTrigger>>,
     pub orchestrator_tx: Option<tokio::sync::mpsc::Sender<OrchestratorEvent>>,
     pub braid_hub: Arc<ResourceHub>,
@@ -100,6 +101,7 @@ pub struct AppState {
     pub presence: Arc<PresenceStore>,
 
     pub siws_nonces: Arc<Mutex<HashMap<String, (String, u64)>>>,
+    pub prepared_setups: Arc<sponsor::PreparedSetups>,
 }
 
 // Compile-time check: AppState must be Clone + Send + Sync + 'static for axum::serve
@@ -142,7 +144,7 @@ impl AppState {
         pool: sqlx::SqlitePool,
         vault_pool: sqlx::SqlitePool,
         tournament_store: Arc<TournamentStore>,
-        enable_background_tasks: bool,
+        _enable_background_tasks: bool,
     ) -> anyhow::Result<Self> {
         // Initialize the encryption vault before the store so persisted session keys
         // are encrypted at rest.
@@ -224,11 +226,6 @@ impl AppState {
 
         let usdc_mint_pubkey = Pubkey::from_str(&config.usdc_mint_pubkey)?;
 
-        // Refresh fee exchange rates in the background so payment requests do not wait on external feeds.
-        let rate_cache = routes::rates::RateCache::default();
-        if enable_background_tasks {
-            rate_cache.spawn_background_refresh();
-        }
         let metrics = Arc::new(crate::telemetry::metrics::Metrics::new());
 
         let solana_rpc_url = config.solana_rpc_url.clone();
@@ -264,7 +261,6 @@ impl AppState {
             swiss_service,
             elimination_service,
             usdc_mint_pubkey,
-            rate_cache,
             tournament_trigger: None,
             orchestrator_tx: None,
             braid_hub,
@@ -280,6 +276,7 @@ impl AppState {
             friends,
             presence,
             siws_nonces: Arc::new(Mutex::new(HashMap::new())),
+            prepared_setups: Arc::default(),
             shutdown: crate::infrastructure::shutdown::Shutdown::default(),
         })
     }

@@ -17,10 +17,7 @@ pub fn spawn_register_tournament(
         );
         // Refused before the wallet is asked to pay, never after.
         let result = check_entry(tournament_id, &wallet)
-            .and_then(|()| {
-                register_tournament(tournament_id, wallet_pubkey, &rpc_url)
-                    .map_err(|e| format!("on-chain register_player failed: {e}"))
-            })
+            .and_then(|()| register_tournament(tournament_id, wallet_pubkey, &rpc_url))
             .and_then(|signature| {
                 crate::multiplayer::network::vps::confirm_join_with_retry(
                     tournament_id,
@@ -38,9 +35,6 @@ pub fn spawn_register_tournament(
 
 #[derive(Deserialize)]
 pub(super) struct RegistrationInfo {
-    pub(super) program_id: String,
-    pub(super) max_players: u16,
-    pub(super) host_treasury: String,
     /// Whether the wallet asked about may enter; sent when the request names one.
     #[serde(default)]
     pub(super) entry: Option<EntryCheck>,
@@ -105,48 +99,60 @@ pub(super) fn fetch_registration_info(
         .map_err(|e| format!("parse registration-info: {e}"))
 }
 
+/// Enters the tournament: the server builds the transaction and pays its network cost.
 pub fn register_tournament(
     tournament_id: u64,
     wallet_pubkey: Pubkey,
     rpc_url: &str,
 ) -> Result<String, String> {
-    use crate::multiplayer::network::vps::vps_base;
-    use crate::multiplayer::solana::tournament_session::build_register_player_ix;
-    use crate::multiplayer::solana::wallet_signer::sign_and_send;
-    use std::str::FromStr;
-
-    let info = fetch_registration_info(&vps_base(), tournament_id, None)?;
-    let program_id =
-        Pubkey::from_str(&info.program_id).map_err(|e| format!("bad program_id: {e}"))?;
-    let host_treasury =
-        Pubkey::from_str(&info.host_treasury).map_err(|e| format!("bad host_treasury: {e}"))?;
+    use crate::multiplayer::network::vps;
 
     // Use the same ELO as the off-chain roster join.
     const DEFAULT_ELO: u32 = 1200;
 
-    let ix = build_register_player_ix(
-        &program_id,
-        tournament_id,
-        info.max_players,
-        &wallet_pubkey,
-        &host_treasury,
-        DEFAULT_ELO,
-    );
-
-    let sig = sign_and_send(
+    let resp = vps::client()?
+        .post(format!(
+            "{}/api/tournament/{tournament_id}/join",
+            vps::vps_base()
+        ))
+        .json(&serde_json::json!({
+            "player": wallet_pubkey.to_string(),
+            "elo": DEFAULT_ELO,
+        }))
+        .send()
+        .map_err(|e| format!("Could not reach the server: {e}"))?;
+    let status = resp.status();
+    if !status.is_success() {
+        return Err(match status.as_u16() {
+            409 => "The tournament is full, or you are already in it.".to_string(),
+            403 => "Your rating is outside this tournament's limits.".to_string(),
+            _ => format!("Registration failed: HTTP {status}"),
+        });
+    }
+    let answer: serde_json::Value = resp
+        .json()
+        .map_err(|e| format!("Invalid answer from the server: {e}"))?;
+    let transaction = join_transaction(&answer)?;
+    let sig = crate::multiplayer::solana::wallet_signer::sign_and_send_b64(
         rpc_url,
-        wallet_pubkey,
-        &[ix],
-        &[],
+        transaction,
         "Registering for tournament",
-    )
-    .map_err(|e| format!("register_player tx: {e}"))?;
-
-    info!(
-        "[TOURNAMENT] register_player confirmed for tournament {} ({})",
-        tournament_id, sig
-    );
+    )?;
+    info!("[TOURNAMENT] registration confirmed for tournament {tournament_id} ({sig})");
     Ok(sig.to_string())
+}
+
+/// The transaction to sign, or the server's reason for refusing.
+fn join_transaction(answer: &serde_json::Value) -> Result<&str, String> {
+    if answer["ok"].as_bool() != Some(true) {
+        return Err(answer["message"]
+            .as_str()
+            .unwrap_or("You cannot enter this tournament")
+            .to_string());
+    }
+    answer["transaction"]
+        .as_str()
+        .ok_or_else(|| "The server sent no transaction to sign".to_string())
 }
 
 #[cfg(test)]
@@ -166,5 +172,17 @@ mod entry_tests {
         };
         assert_eq!(entry_refusal(Some(&allowed)), None);
         assert_eq!(entry_refusal(None), None);
+    }
+
+    #[test]
+    fn a_refused_entry_shows_the_servers_reason() {
+        let refused = serde_json::json!({ "ok": false, "message": "You need 5.00 USDC more" });
+        assert_eq!(
+            join_transaction(&refused),
+            Err("You need 5.00 USDC more".to_string())
+        );
+        let built = serde_json::json!({ "ok": true, "transaction": "AQAB" });
+        assert_eq!(join_transaction(&built), Ok("AQAB"));
+        assert!(join_transaction(&serde_json::json!({ "ok": true })).is_err());
     }
 }

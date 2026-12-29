@@ -94,10 +94,10 @@ pub fn handler(
         usdc_mint == ctx.accounts.usdc_mint.as_ref().map(|mint| mint.key()),
         GameErrorCode::InvalidMint
     );
-    #[cfg(feature = "mainnet")]
     if let Some(mint) = usdc_mint {
-        require_keys_eq!(mint, MAINNET_USDC_MINT, GameErrorCode::UnsupportedPrizeMint);
+        require_keys_eq!(mint, USDC_MINT, GameErrorCode::UnsupportedPrizeMint);
     }
+    crate::pricing::require_whole_cents(entry_fee)?;
 
     let final_prize_shares = if winner_takes_all {
         crate::state::tournament::get_default_prize_shares(max_players, true)
@@ -121,6 +121,7 @@ pub fn handler(
     t.authority = ctx.accounts.authority.key();
     t.name = name;
     t.entry_fee = entry_fee;
+    t.entry_fee_in_usdc = true;
     t.platform_fee = platform_fee;
     t.prize_pool = 0;
     t.max_players = max_players;

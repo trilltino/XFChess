@@ -6,6 +6,7 @@
 //! time, which the settlement worker ends.
 
 use crate::signing::fair_play::GameCheck;
+use crate::signing::stake::{column, Stake};
 use solana_sdk::pubkey::Pubkey;
 use solana_sdk::signature::Keypair;
 use sqlx::SqlitePool;
@@ -17,7 +18,8 @@ use std::time::{Duration, Instant};
 pub struct WagerWait {
     pub review: Option<Pubkey>,
     pub wait_secs: i64,
-    pub min_lamports: u64,
+    /// Stakes below this do not wait, in USDC units.
+    pub min_units: u64,
 }
 
 impl WagerWait {
@@ -25,7 +27,7 @@ impl WagerWait {
     pub const NONE: WagerWait = WagerWait {
         review: None,
         wait_secs: 0,
-        min_lamports: 0,
+        min_units: 0,
     };
 
     /// Reads the settings account. Its layout: 8-byte discriminator, six keys, eight
@@ -39,13 +41,14 @@ impl WagerWait {
         Some(WagerWait {
             review: (review != Pubkey::default()).then_some(review),
             wait_secs: wait,
-            min_lamports: min,
+            min_units: min,
         })
     }
 
     /// Whether a finished wager with this stake per player waits, as the program decides it.
-    pub fn waits(&self, wager_lamports: u64) -> bool {
-        self.wait_secs > 0 && wager_lamports > 0 && wager_lamports >= self.min_lamports
+    /// The amount as the game account holds it: the program compares it as it stands.
+    pub fn waits(&self, wager: u64) -> bool {
+        self.wait_secs > 0 && wager > 0 && wager >= self.min_units
     }
 
     pub fn ends(&self, finished_at: i64) -> i64 {
@@ -72,7 +75,7 @@ pub enum WagerStep {
 #[allow(clippy::too_many_arguments)]
 pub fn wager_step(
     wait: &WagerWait,
-    wager_lamports: u64,
+    wager: u64,
     finished_at: i64,
     now: i64,
     check: &GameCheck,
@@ -80,7 +83,7 @@ pub fn wager_step(
     decided: bool,
     have_review_key: bool,
 ) -> WagerStep {
-    if !wait.waits(wager_lamports) || now >= wait.ends(finished_at) {
+    if !wait.waits(wager) || now >= wait.ends(finished_at) {
         return WagerStep::Pay;
     }
     if !have_review_key {
@@ -142,7 +145,9 @@ pub struct HeldWager {
     pub white: String,
     pub black: String,
     pub winner: Option<String>,
-    pub wager_lamports: i64,
+    /// "USDC", or "SOL" for a wager from before USDC, whose `stake_units` is zero.
+    pub currency: String,
+    pub stake_units: i64,
     pub reason: String,
     pub held_at: i64,
     pub hold_sig: Option<String>,
@@ -156,7 +161,7 @@ pub struct NewHold<'a> {
     pub white: &'a str,
     pub black: &'a str,
     pub winner: Option<&'a str>,
-    pub wager_lamports: u64,
+    pub stake: Stake,
     pub reason: &'a str,
     pub sig: &'a str,
 }
@@ -167,20 +172,23 @@ pub async fn record_hold(pool: &SqlitePool, hold: NewHold<'_>) -> Result<(), sql
         white,
         black,
         winner,
-        wager_lamports,
+        stake,
         reason,
         sig,
     } = hold;
     sqlx::query(
         "INSERT OR IGNORE INTO wager_holds
-             (game_id, white, black, winner, wager_lamports, reason, held_at, hold_sig)
-         VALUES (?, ?, ?, ?, ?, ?, strftime('%s','now'), ?)",
+             (game_id, white, black, winner, wager_lamports, currency, stake_units, reason,
+              held_at, hold_sig)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, strftime('%s','now'), ?)",
     )
     .bind(game_id.to_string())
     .bind(white)
     .bind(black)
     .bind(winner)
-    .bind(i64::try_from(wager_lamports).unwrap_or(i64::MAX))
+    .bind(column(stake.lamports()))
+    .bind(stake.currency().as_str())
+    .bind(column(stake.usdc_units()))
     .bind(reason)
     .bind(sig)
     .execute(pool)
@@ -211,7 +219,7 @@ pub async fn record_decision(
 
 pub async fn get(pool: &SqlitePool, game_id: u64) -> Result<Option<HeldWager>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT game_id, white, black, winner, wager_lamports, reason, held_at, hold_sig,
+        "SELECT game_id, white, black, winner, currency, stake_units, reason, held_at, hold_sig,
                 decision, decided_at
          FROM wager_holds WHERE game_id = ?",
     )
@@ -229,7 +237,7 @@ pub async fn decided(pool: &SqlitePool, game_id: u64) -> Result<bool, sqlx::Erro
 
 pub async fn undecided(pool: &SqlitePool) -> Result<Vec<HeldWager>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT game_id, white, black, winner, wager_lamports, reason, held_at, hold_sig,
+        "SELECT game_id, white, black, winner, currency, stake_units, reason, held_at, hold_sig,
                 decision, decided_at
          FROM wager_holds WHERE decided_at IS NULL ORDER BY held_at ASC",
     )
@@ -263,7 +271,7 @@ mod tests {
     const WAIT: WagerWait = WagerWait {
         review: None,
         wait_secs: 86_400,
-        min_lamports: 0,
+        min_units: 0,
     };
 
     fn step(check: GameCheck, now: i64) -> WagerStep {
@@ -364,7 +372,7 @@ mod tests {
     #[test]
     fn stakes_under_the_threshold_do_not_wait() {
         let wait = WagerWait {
-            min_lamports: 5_000_000,
+            min_units: 5_000_000,
             ..WAIT
         };
         assert_eq!(
@@ -395,7 +403,7 @@ mod tests {
             Some(WagerWait {
                 review: Some(review),
                 wait_secs: 86_400,
-                min_lamports: 7
+                min_units: 7
             })
         );
     }

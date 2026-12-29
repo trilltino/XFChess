@@ -20,7 +20,7 @@ async fn start_game(
     game_id: &str,
     host: &Keypair,
     joiner: &Keypair,
-    stake: f64,
+    stake: u64,
 ) -> anyhow::Result<()> {
     let host_id = host.pubkey().to_string();
     let joiner_id = joiner.pubkey().to_string();
@@ -30,7 +30,7 @@ async fn start_game(
             "/p2p/announce",
             json!({
                 "game_id": game_id, "host_node_id": host_id, "display_name": "Ada",
-                "stake_amount": stake, "game_type": "P2P", "base_time_seconds": 300,
+                "stake_units": stake, "game_type": "P2P", "base_time_seconds": 300,
                 "increment_seconds": 2, "username": null, "elo": null,
                 "region": null, "password": null
             }),
@@ -70,7 +70,7 @@ const CANCEL: &str = "/p2p/rematch/cancel";
 async fn both_asking_starts_one_game_with_the_sides_swapped() -> anyhow::Result<()> {
     let (app, _dir) = app_on_file().await?;
     let (host, joiner) = (Keypair::new(), Keypair::new());
-    start_game(&app, "g1", &host, &joiner, 0.0).await?;
+    start_game(&app, "g1", &host, &joiner, 0).await?;
 
     assert_eq!(call(&app, &host, STATUS, "g1").await?.1["state"], "none");
     assert_eq!(call(&app, &host, ASK, "g1").await?.1["state"], "waiting");
@@ -117,7 +117,7 @@ async fn asking_at_the_same_moment_always_gives_exactly_one_game() -> anyhow::Re
     let (host, joiner) = (Keypair::new(), Keypair::new());
     for round in 0..50 {
         let id = format!("g{round}");
-        start_game(&app, &id, &host, &joiner, 0.0).await?;
+        start_game(&app, &id, &host, &joiner, 0).await?;
         let (a, b) = tokio::join!(call(&app, &host, ASK, &id), call(&app, &joiner, ASK, &id));
         assert_eq!((a?.0, b?.0), (StatusCode::OK, StatusCode::OK));
         let (_, a) = call(&app, &host, STATUS, &id).await?;
@@ -137,7 +137,7 @@ async fn asking_at_the_same_moment_always_gives_exactly_one_game() -> anyhow::Re
 async fn a_wish_taken_back_or_a_player_gone_starts_nothing() -> anyhow::Result<()> {
     let (app, _dir) = app_on_file().await?;
     let (host, joiner) = (Keypair::new(), Keypair::new());
-    start_game(&app, "g1", &host, &joiner, 0.0).await?;
+    start_game(&app, "g1", &host, &joiner, 0).await?;
     call(&app, &host, ASK, "g1").await?;
     assert_eq!(call(&app, &host, CANCEL, "g1").await?.1["state"], "none");
     assert_eq!(call(&app, &joiner, ASK, "g1").await?.1["state"], "waiting");
@@ -160,8 +160,8 @@ async fn a_wish_taken_back_or_a_player_gone_starts_nothing() -> anyhow::Result<(
 async fn only_the_two_players_of_a_recent_free_game_can_ask() -> anyhow::Result<()> {
     let (app, _dir) = app_on_file().await?;
     let (host, joiner, stranger) = (Keypair::new(), Keypair::new(), Keypair::new());
-    start_game(&app, "free", &host, &joiner, 0.0).await?;
-    start_game(&app, "staked", &host, &joiner, 0.5).await?;
+    start_game(&app, "free", &host, &joiner, 0).await?;
+    start_game(&app, "staked", &host, &joiner, 5_000_000).await?;
     for path in [ASK, STATUS, CANCEL] {
         assert_eq!(
             call(&app, &stranger, path, "free").await?.0,

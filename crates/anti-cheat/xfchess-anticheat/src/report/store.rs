@@ -247,7 +247,7 @@ mod tests {
         let pool = schema().await?;
         let report = |id: &str| AcReport {
             game_id: id.into(),
-            context: GameContext::Pvp { wager_sol: 0.0 },
+            context: GameContext::Pvp { stake_units: 0 },
             result: GameResult::Draw,
             white: side("white"),
             black: side("black"),
@@ -302,7 +302,7 @@ mod tests {
             .await?;
         let mut report = AcReport {
             game_id: "42".into(),
-            context: GameContext::Pvp { wager_sol: 0.0 },
+            context: GameContext::Pvp { stake_units: 0 },
             result: GameResult::Draw,
             white: side("white"),
             black: side("black"),

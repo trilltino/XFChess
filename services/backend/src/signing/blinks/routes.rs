@@ -23,18 +23,20 @@ use crate::signing::routes::tournament::{
 use crate::signing::solana::tournament_account::{
     fetch_prize_ledger, fetch_registered_players, RegisteredPlayer,
 };
-use crate::signing::solana::usdc_prize::format_usdc_amount;
 use crate::signing::storage::tournament::TournamentStatus;
 use crate::signing::{
     blinks::core::{
-        build_claim_prize_transaction, build_fund_usdc_prize_transaction,
-        build_register_transaction, build_start_tournament_transactions, check_wallet_balance,
-        format_sol, join_card, validate_registration, ActionMetadata, BalanceResult,
-        RegisterTransactionRequest, TransactionResponse, ValidationResult,
+        build_start_tournament_transactions, check_wallet_balance, claim_instructions,
+        fund_prize_instructions, join_card, register_instructions, validate_registration,
+        ActionMetadata, BalanceResult, RegisterTransactionRequest, TransactionResponse,
+        ValidationResult,
     },
+    routes::rpc_proxy::ClientIp,
+    sponsor::{self, Purpose},
     AppState, TournamentTrigger,
 };
 use serde::Deserialize;
+use xfchess_platform_api::money;
 
 pub fn blinks_routes() -> Router<AppState> {
     Router::new()
@@ -94,6 +96,18 @@ impl From<AdmissionRefusal> for ActionFailure {
     }
 }
 
+impl From<sponsor::Refusal> for ActionFailure {
+    fn from((status, message): sponsor::Refusal) -> Self {
+        fail(status, message)
+    }
+}
+
+/// Nobody signs in to use a Blink, so its free transactions count against the caller's
+/// address: otherwise anyone could use up another wallet's.
+fn counted(ip: &ClientIp) -> String {
+    format!("ip:{}", ip.0)
+}
+
 fn wallet(account: &str) -> Result<Pubkey, ActionFailure> {
     Pubkey::from_str(account).map_err(|_| fail(StatusCode::BAD_REQUEST, "Invalid wallet address"))
 }
@@ -146,6 +160,7 @@ async fn get_tournament_action(
 async fn register_transaction(
     Path(id): Path<u64>,
     State(state): State<AppState>,
+    ip: ClientIp,
     Json(req): Json<RegisterTransactionRequest>,
 ) -> Result<Json<TransactionResponse>, ActionFailure> {
     let player = wallet(&req.account)?;
@@ -192,19 +207,26 @@ async fn register_transaction(
         ));
     }
 
-    let tx_response = build_register_transaction(
-        id,
-        &player,
-        &state.tournament_store,
-        &state.program_id,
-        state.feepayer.next(),
-        &state.vps_authority.pubkey(),
+    let entry = match tournament.entry_fee_units() {
+        Some(fee) if fee > 0 => format!("{} entry fee", money::usdc(fee)),
+        _ => "free entry".to_string(),
+    };
+    let (message, fee) = (
+        format!("Register for {} ({entry})", tournament.name),
+        tournament.entry_fee_units().unwrap_or(0),
+    );
+    let (program_id, host) = (state.program_id, state.vps_authority.pubkey());
+    let transaction = sponsor::prepare(
+        &state,
+        &counted(&ip),
+        "blink_register",
+        Purpose::New,
+        move |rpc, _| register_instructions(rpc, &program_id, &tournament, &player, &host),
     )
-    .await
-    .map_err(|e| {
-        warn!("[blinks] registration refused for tournament {id} wallet {player}: {e}");
-        fail(StatusCode::CONFLICT, e.to_string())
-    })?;
+    .await?;
+    let tx_response = TransactionResponse::new(transaction, fee)
+        .with_message(message)
+        .then_post(format!("/api/actions/tournament/{id}/register/confirm"));
 
     info!("[blinks] Built registration transaction for tournament {id} wallet {player}");
     Ok(Json(tx_response))
@@ -422,18 +444,11 @@ async fn get_claim_prize_action(
     State(state): State<AppState>,
 ) -> Result<Json<ActionMetadata>, ActionFailure> {
     let tournament = stored_tournament(&state, id).await?;
-    let mut prizes = vec![format!("{} SOL", format_sol(tournament.prize_pool))];
-    if tournament.usdc_mint.is_some() && tournament.usdc_prize_units > 0 {
-        prizes.push(format!(
-            "{} USDC",
-            format_usdc_amount(tournament.usdc_prize_units)
-        ));
-    }
     let title = format!("Claim your prize: {}", tournament.name);
     let description = format!(
         "Prize pool {}. Winners are paid automatically when the tournament ends; if your \
          share has not arrived, claim it here with the wallet you played with.",
-        prizes.join(" + ")
+        money::usdc(tournament.usdc_prize_units)
     );
     if tournament.status != TournamentStatus::Completed {
         return Ok(Json(ActionMetadata::unavailable(
@@ -453,16 +468,21 @@ async fn get_claim_prize_action(
 async fn claim_prize_transaction(
     Path(id): Path<u64>,
     State(state): State<AppState>,
+    ip: ClientIp,
     Json(req): Json<RegisterTransactionRequest>,
 ) -> Result<Json<TransactionResponse>, ActionFailure> {
     let claimant = wallet(&req.account)?;
-    let tx_response =
-        build_claim_prize_transaction(id, &claimant, &state.program_id, state.feepayer.next())
-            .await
-            .map_err(|e| {
-                warn!("[blinks] claim_prize refused for tournament {id} wallet {claimant}: {e}");
-                fail(StatusCode::CONFLICT, e.to_string())
-            })?;
+    let program_id = state.program_id;
+    let transaction = sponsor::prepare(
+        &state,
+        &counted(&ip),
+        "blink_claim",
+        Purpose::UnderWay,
+        move |rpc, payer| claim_instructions(rpc, &program_id, id, &claimant, payer),
+    )
+    .await?;
+    let tx_response = TransactionResponse::new(transaction, 0)
+        .with_message(format!("Claim your prize from tournament {id}"));
 
     info!("[blinks] Built claim_prize transaction for tournament {id} wallet {claimant}");
     Ok(Json(tx_response))
@@ -481,10 +501,10 @@ async fn get_fund_prize_action(
             "This tournament has no sponsored prize",
         ));
     }
-    let amount = format_usdc_amount(tournament.usdc_prize_units);
+    let amount = money::usdc(tournament.usdc_prize_units);
     let title = format!("Fund the prize: {}", tournament.name);
     let description = format!(
-        "Put up the {amount} USDC prize for this tournament. It is held by the tournament \
+        "Put up the {amount} prize for this tournament. It is held by the tournament \
          until the winners are paid; if the tournament is cancelled it comes back to you."
     );
     if usdc_prize_funded(&state, id).await == Some(true) {
@@ -497,7 +517,7 @@ async fn get_fund_prize_action(
     Ok(Json(ActionMetadata::offering(
         title,
         description,
-        format!("Fund {amount} USDC"),
+        format!("Fund {amount}"),
         format!("/api/actions/tournament/{id}/fund-prize"),
     )))
 }
@@ -505,22 +525,25 @@ async fn get_fund_prize_action(
 async fn fund_prize_transaction(
     Path(id): Path<u64>,
     State(state): State<AppState>,
+    ip: ClientIp,
     Json(req): Json<RegisterTransactionRequest>,
 ) -> Result<Json<TransactionResponse>, ActionFailure> {
     let sponsor = wallet(&req.account)?;
     let tournament = stored_tournament(&state, id).await?;
 
-    let tx_response = build_fund_usdc_prize_transaction(
-        id,
-        &sponsor,
-        tournament.usdc_prize_units,
-        &state.program_id,
+    let (program_id, planned) = (state.program_id, tournament.usdc_prize_units);
+    let transaction = sponsor::prepare(
+        &state,
+        &counted(&ip),
+        "blink_fund_prize",
+        Purpose::New,
+        move |rpc, _| fund_prize_instructions(rpc, &program_id, id, &sponsor, planned),
     )
-    .await
-    .map_err(|e| {
-        warn!("[blinks] fund_prize refused for tournament {id} wallet {sponsor}: {e}");
-        fail(StatusCode::CONFLICT, e.to_string())
-    })?;
+    .await?;
+    let tx_response = TransactionResponse::new(transaction, 0).with_message(format!(
+        "Fund the {} prize of tournament {id}",
+        money::usdc(planned)
+    ));
 
     info!("[blinks] Built fund_usdc_prize transaction for tournament {id} wallet {sponsor}");
     Ok(Json(tx_response))

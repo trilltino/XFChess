@@ -59,6 +59,11 @@ path = "tests/er_move_tests.rs"
 name = "er_delegation_tests"
 path = "tests/er_delegation_tests.rs"
 
+# Every way a USDC stake, bond, deposit or entry fee can end.
+[[test]]
+name = "usdc_money_tests"
+path = "tests/usdc_money_tests.rs"
+
 [[test]]
 name = "treasury_tests"
 path = "tests/treasury_tests.rs"

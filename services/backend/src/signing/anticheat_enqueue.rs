@@ -1,4 +1,5 @@
 use crate::signing::fair_play_cases::{self, FinishedResult};
+use crate::signing::stake::Stake;
 use crate::signing::AppState;
 use crate::telemetry::worker_metrics;
 use std::sync::atomic::Ordering;
@@ -12,7 +13,7 @@ pub struct FinalizedGame {
     pub white: String,
     pub black: String,
     pub winner: Option<String>,
-    pub wager_lamports: u64,
+    pub stake: Stake,
     pub tournament_id: Option<u64>,
     pub base_time_seconds: u32,
     pub increment_seconds: u32,
@@ -61,7 +62,7 @@ pub async fn enqueue_game_analysis(state: &AppState, game: FinalizedGame) {
         winner: game.winner.clone(),
         plies: u32::try_from(raw_moves.len()).unwrap_or(u32::MAX),
         opening: raw_moves.iter().take(10).map(|m| m.1.clone()).collect(),
-        wager_lamports: game.wager_lamports,
+        stake: game.stake,
         tournament_id: game.tournament_id,
         white_elo,
         black_elo,
@@ -108,7 +109,7 @@ pub async fn enqueue_game_analysis(state: &AppState, game: FinalizedGame) {
         player_black: game.black.clone(),
         white_elo,
         black_elo,
-        stake_amount: game.wager_lamports as f64 / 1e9,
+        stake_units: game.stake.raw(),
         tournament_id,
         tournament_round,
         winner: game.winner.clone(),
@@ -133,7 +134,7 @@ pub async fn enqueue_game_analysis(state: &AppState, game: FinalizedGame) {
     // always do, and so do the free games of a player still short of the checked games
     // that open bigger wagers and qualified events. Those wait behind every money game.
     let stakes = game.full_check
-        || game.wager_lamports > 0
+        || game.stake.is_staked()
         || tournament_id.is_some()
         || building_history(&pool, &game.white).await
         || building_history(&pool, &game.black).await;
@@ -252,16 +253,25 @@ async fn sweep_once(state: &AppState, max_attempts: i64) {
             continue;
         };
         // Rebuild the job from the completed game record.
-        type GameRow = (Option<String>, Option<String>, Option<String>, f64);
+        type GameRow = (
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            String,
+            i64,
+            f64,
+        );
         let game_row: Option<GameRow> = sqlx::query_as(
-            "SELECT player_white, player_black, winner, stake_amount FROM games WHERE id = ?",
+            "SELECT player_white, player_black, winner, currency, stake_units, stake_amount
+             FROM games WHERE id = ?",
         )
         .bind(&game_id_str)
         .fetch_optional(&pool)
         .await
         .unwrap_or_default();
 
-        let Some((Some(white), Some(black), winner, stake_sol)) = game_row else {
+        let Some((Some(white), Some(black), winner, currency, stake_units, stake_sol)) = game_row
+        else {
             // Nothing to rebuild from — count the attempt so the row ages out.
             sqlx::query(
                 "UPDATE anticheat_queue SET attempts = attempts + 1,
@@ -282,7 +292,7 @@ async fn sweep_once(state: &AppState, max_attempts: i64) {
                 white,
                 black,
                 winner,
-                wager_lamports: (stake_sol * 1e9) as u64,
+                stake: crate::db::repository::stored_stake(&currency, stake_units, stake_sol),
                 tournament_id: None,
                 base_time_seconds: 0,
                 increment_seconds: 0,

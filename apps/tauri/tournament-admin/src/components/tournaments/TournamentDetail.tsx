@@ -48,7 +48,6 @@ export default function TournamentDetail({ tournamentId, onBack, onOpenTournamen
 
       <LifecyclePanel
         tournament={tournament}
-        onChainPrizeLamports={data.reconciliation?.on_chain_prize_pool_lamports}
         onChanged={reload}
       />
 
@@ -70,7 +69,7 @@ export default function TournamentDetail({ tournamentId, onBack, onOpenTournamen
       )}
 
       {tab === "overview" && (
-        <OverviewTab tournament={tournament} escrowSol={data.escrowSol} reconciliation={data.reconciliation}
+        <OverviewTab tournament={tournament} entryFeesUnits={data.entryFeesUnits} reconciliation={data.reconciliation}
           auditEntries={data.auditEntries} operations={data.operations} transactions={data.transactions}
           onAnalyze={setAnalyzeSignature} />
       )}

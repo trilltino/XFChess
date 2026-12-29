@@ -140,20 +140,11 @@ pub(super) fn render_selected(ctx: &egui::Context, cx: &mut MainMenuUIContext) {
                         .as_ref()
                         .map(|v| v.cached_games.clone())
                         .unwrap_or_default();
-                    #[cfg(feature = "solana")]
-                    let rate = cx
-                        .sol_usd_wager_rate
-                        .as_ref()
-                        .and_then(|r| r.snapshot())
-                        .map(|s| s.usd_per_sol);
-                    #[cfg(not(feature = "solana"))]
-                    let rate = None;
                     render_spectator_popup(
                         ctx,
                         &mut cx.competitive_menu,
                         &games,
                         &mut cx.spectate_events,
-                        rate,
                     );
                 }
             }

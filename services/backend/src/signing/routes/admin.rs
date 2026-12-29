@@ -119,7 +119,8 @@ struct FlagGameReq {
 #[derive(Deserialize)]
 struct RefundReq {
     wallet: String,
-    lamports: u64,
+    /// A decimal USDC amount, such as "12.50".
+    amount: String,
     reason: String,
     #[serde(default)]
     admin_token: String,
@@ -388,10 +389,6 @@ pub fn admin_routes() -> Router<AppState> {
         .route(
             "/admin/tournament/{id}/transactions",
             get(tournament_transactions),
-        )
-        .route(
-            "/admin/tournament/{id}/fund-prize",
-            post(fund_tournament_prize),
         )
         .route(
             "/admin/tournament/predict-cost",
@@ -1288,7 +1285,8 @@ async fn get_player_elo_history(
             json!({
                 "game_id": g.id,
                 "result": result,
-                "stake_amount": g.stake_amount,
+                "currency": g.currency,
+                "stake_units": g.stake_units,
                 "ended_at": g.end_time,
             })
         })
@@ -1378,12 +1376,20 @@ async fn get_wallet_balances(
     let (vps_bal, vps_sol) = get_bal(&vps_pk)?;
     let (kyc_bal, kyc_sol) = get_bal(&kyc_pk)?;
     let (treasury_bal, treasury_sol) = get_bal(&treasury_pk)?;
+    let vault = solana_sdk::pubkey::Pubkey::find_program_address(
+        &[crate::signing::solana::TREASURY_VAULT_SEED],
+        &state.program_id,
+    )
+    .0;
+    let fees_units = crate::signing::solana::usdc_accounts::spendable(&rpc, &vault)
+        .map_err(|_| StatusCode::BAD_GATEWAY)?;
 
     Ok(Json(json!({
         "feepayer":   { "pubkey": fp_pk.to_string(),       "balance_lamports": fp_bal,       "balance_sol": fp_sol },
         "vps_signer": { "pubkey": vps_pk.to_string(),      "balance_lamports": vps_bal,      "balance_sol": vps_sol },
         "kyc_signer": { "pubkey": kyc_pk.to_string(),      "balance_lamports": kyc_bal,      "balance_sol": kyc_sol },
         "treasury":   { "pubkey": treasury_pk.to_string(), "balance_lamports": treasury_bal, "balance_sol": treasury_sol },
+        "fees": { "pubkey": vault.to_string(), "usdc_units": fees_units },
     })))
 }
 
@@ -1515,12 +1521,16 @@ async fn treasury_refund(
         );
     }
 
-    if req.lamports == 0 {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": "amount_must_be_positive" })),
-        );
-    }
+    let units = match xfchess_platform_api::money::parse(&req.amount) {
+        Ok(units) if units > 0 => units,
+        _ => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "amount_must_be_positive" })),
+            )
+        }
+    };
+    let amount = xfchess_platform_api::money::amount(units);
     if Pubkey::from_str(&req.wallet).is_err() {
         return (
             StatusCode::BAD_REQUEST,
@@ -1533,14 +1543,14 @@ async fn treasury_refund(
         "treasury_refund_requested",
         &req.wallet,
         &format!(
-            "{} lamports reason={} — awaiting manual execution via treasury_signer",
-            req.lamports, req.reason
+            "{amount} USDC reason={} — awaiting manual execution via treasury_signer",
+            req.reason
         ),
     )
     .await;
     info!(
-        "[admin] treasury_refund requested: {} lamports -> {} ({}); operator must run treasury_signer",
-        req.lamports, req.wallet, req.reason
+        "[admin] treasury_refund requested: {amount} USDC -> {} ({}); operator must run treasury_signer",
+        req.wallet, req.reason
     );
 
     // Return structured arguments without RPC credentials. The isolated signer host
@@ -1551,11 +1561,11 @@ async fn treasury_refund(
             "ok": true,
             "status": "awaiting_manual_execution",
             "wallet": req.wallet,
-            "lamports": req.lamports,
+            "amount_units": units,
             "reason": req.reason,
             "run_on_isolated_host": {
                 "binary": "treasury_signer",
-                "args": [req.wallet, req.lamports.to_string(), req.reason],
+                "args": [req.wallet, amount, req.reason],
                 "env_required": ["TREASURY_AUTHORITY_KEY", "SOLANA_RPC_URL"],
                 "program_id": state.program_id.to_string(),
                 "rpc_cluster": crate::signing::solana::redact_url(&state.config.solana_rpc_url),
@@ -1576,102 +1586,16 @@ async fn tournament_escrow_balance(
     let seeds = &[b"t_escrow", &id.to_le_bytes()[..]];
     let (escrow_pda, _bump) = solana_sdk::pubkey::Pubkey::find_program_address(seeds, &program_id);
     let rpc = state.solana_rpc.clone();
-    let balance = tokio::task::spawn_blocking(move || rpc.get_balance(&escrow_pda))
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    let units = tokio::task::spawn_blocking(move || {
+        crate::signing::solana::usdc_accounts::spendable(&rpc, &escrow_pda)
+    })
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .map_err(|_| StatusCode::BAD_GATEWAY)?;
     Ok(Json(json!({
         "tournament_id": id,
         "escrow_pda": escrow_pda.to_string(),
-        "balance_lamports": balance,
-        "balance_sol": balance as f64 / 1e9,
-    })))
-}
-
-#[derive(Deserialize)]
-struct FundPrizeRequest {
-    amount_lamports: u64,
-}
-
-async fn fund_tournament_prize(
-    Path(id): Path<u64>,
-    State(state): State<AppState>,
-    Json(req): Json<FundPrizeRequest>,
-) -> Result<Json<serde_json::Value>, StatusCode> {
-    use crate::signing::solana::{fund_sol_prize_ix, make_rpc, sign_and_submit};
-    use solana_sdk::signature::Signer;
-
-    if req.amount_lamports == 0 {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-
-    let program_id = state.program_id;
-    let rpc_url = state.config.solana_rpc_url.clone();
-    let authority = state.vps_authority.clone();
-    let amount = req.amount_lamports;
-
-    let submit_started = std::time::Instant::now();
-    state.metrics.record_transaction_submitted("solana");
-    let sig = tokio::task::spawn_blocking(move || {
-        let rpc = make_rpc(&rpc_url)?;
-        let ix = fund_sol_prize_ix(&program_id, id, &authority.pubkey(), amount);
-        sign_and_submit(&rpc, &authority, &[ix])
-    })
-    .await
-    .map_err(|_| {
-        state
-            .metrics
-            .record_transaction_failed("solana", "TaskJoinError");
-        StatusCode::INTERNAL_SERVER_ERROR
-    })?
-    .map_err(|e| {
-        let category = crate::signing::solana::classify_error_str(&e.to_string()).to_string();
-        state.metrics.record_transaction_failed("solana", &category);
-        tracing::error!("[admin] fund_sol_prize failed for tournament {}: {}", id, e);
-        StatusCode::INTERNAL_SERVER_ERROR
-    })?;
-    state
-        .metrics
-        .record_transaction_confirmed("solana", submit_started.elapsed().as_millis() as f64);
-
-    state
-        .tournament_store
-        .record_transaction(crate::signing::storage::tournament::TournamentTransaction {
-            tournament_id: id,
-            signature: sig.to_string(),
-            operation: "fund_prize".to_string(),
-            status: "confirmed".to_string(),
-            retry_count: 0,
-            last_error: None,
-            next_retry_at: None,
-            created_at: chrono::Utc::now().timestamp(),
-        })
-        .await;
-
-    // Mirror the cumulative, confirmed on-chain prize funding into the store.
-    state
-        .tournament_store
-        .update(id, |t| {
-            t.prize_pool = t.prize_pool.saturating_add(amount);
-        })
-        .await;
-
-    add_audit(
-        Some(state.store.pool()),
-        "fund_prize",
-        &format!("tournament:{}", id),
-        &format!("{} lamports", amount),
-    )
-    .await;
-    info!(
-        "[admin] Guaranteed prize of {} lamports locked for tournament {} ({})",
-        amount, id, sig
-    );
-    Ok(Json(json!({
-        "ok": true,
-        "tournament_id": id,
-        "amount_lamports": amount,
-        "signature": sig.to_string(),
+        "entry_fees_units": units,
     })))
 }
 
@@ -1780,10 +1704,7 @@ async fn metrics_summary(
         "guards": {
             "auth_unconfigured_relay_rejected_total": n(&AUTH_UNCONFIGURED_RELAY_REJECTED_TOTAL),
             "session_create_throttled_total": n(&SESSION_CREATE_THROTTLED_TOTAL),
-            "sponsorship_budget_exhausted_total": n(&SPONSORSHIP_BUDGET_EXHAUSTED_TOTAL),
-            "rates_fetch_failed_total": n(&RATES_FETCH_FAILED_TOTAL),
-            "rates_sanity_rejected_total": n(&RATES_SANITY_REJECTED_TOTAL),
-            "rates_source_divergence_total": n(&RATES_SOURCE_DIVERGENCE_TOTAL)
+            "sponsorship_budget_exhausted_total": n(&SPONSORSHIP_BUDGET_EXHAUSTED_TOTAL)
         }
     })))
 }

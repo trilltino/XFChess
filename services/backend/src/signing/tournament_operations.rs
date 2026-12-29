@@ -277,6 +277,14 @@ impl CancellationService {
                 .usdc_prize_mint
                 .filter(|_| ledger.usdc_prize_funded)
                 .map(|mint| (mint, ledger.usdc_refund_recipient()));
+            // Entry fees in USDC go back to each player's account, which may need creating.
+            let usdc_entry_fee = ledger.has_usdc_entry_fee();
+            if usdc_entry_fee {
+                let mut owners = players.clone();
+                owners.push(service.host_treasury);
+                crate::signing::solana::usdc_accounts::ensure_usdc_accounts(
+                    &rpc, service.authority.as_ref(), &owners)?;
+            }
             let mut ixs = Vec::with_capacity(2);
             if let Some((mint, sponsor)) = refund {
                 ixs.push(create_associated_token_account_idempotent_ix(
@@ -284,7 +292,7 @@ impl CancellationService {
             }
             ixs.push(cancel_tournament_ix(&service.program_id, tournament_id, record.max_players,
                 &service.authority.pubkey(), &service.host_treasury, &players,
-                refund.as_ref().map(|(mint, sponsor)| (mint, sponsor))));
+                refund.as_ref().map(|(mint, sponsor)| (mint, sponsor)), usdc_entry_fee));
             let tx = Transaction::new_signed_with_payer(&ixs, Some(&service.authority.pubkey()),
                 &[service.authority.as_ref()], rpc.get_latest_blockhash()?);
             ensure!(bincode::serialized_size(&tx)? <= 1232, "Cancellation exceeds legacy transaction capacity; batch refund support is required");

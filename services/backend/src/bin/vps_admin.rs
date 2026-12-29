@@ -6,6 +6,7 @@ use std::env;
 use std::io::{self, Write};
 
 use std::sync::OnceLock;
+use xfchess_platform_api::money;
 
 static SERVICE_URL: OnceLock<String> = OnceLock::new();
 
@@ -89,7 +90,9 @@ fn client() -> anyhow::Result<reqwest::blocking::Client> {
 struct TournamentSummary {
     tournament_id: u64,
     name: String,
-    entry_fee_lamports: u64,
+    entry_fee_units: Option<u64>,
+    #[serde(default)]
+    prize_units: u64,
     max_players: u16,
     registered: usize,
     status: String,
@@ -101,10 +104,13 @@ struct TournamentDetail {
     name: String,
     status: String,
     max_players: u16,
-    entry_fee_lamports: u64,
+    entry_fee: u64,
+    currency: Option<String>,
+    #[serde(default)]
+    usdc_prize_units: u64,
     players: Vec<String>,
     player_elos: Vec<u32>,
-    prize_shares: [u16; 4],
+    prize_shares: Vec<u16>,
     winner: Option<String>,
     second_place: Option<String>,
     third_place: Option<String>,
@@ -126,9 +132,7 @@ struct MatchDetail {
 struct CreateTournamentReq {
     tournament_id: u64,
     name: String,
-    entry_fee_lamports: u64,
     max_players: u16,
-    prize_shares: Option<[u16; 4]>,
 }
 
 #[derive(Debug, Serialize)]
@@ -142,6 +146,15 @@ struct RecordResultReq {
 struct SetMatchGameIdReq {
     match_index: usize,
     game_id: u64,
+}
+
+/// What an event costs to enter. `None`: an old event, from before fees were in USDC.
+fn fee_text(currency: Option<&str>, entry_fee: u64) -> String {
+    match (currency, entry_fee) {
+        (_, 0) => "FREE".to_string(),
+        (Some("USDC"), units) => money::usdc(units),
+        _ => "old event".to_string(),
+    }
 }
 
 fn print_header() -> anyhow::Result<()> {
@@ -170,7 +183,6 @@ fn print_menu() -> anyhow::Result<()> {
     println!("├─────────────────────────────────────────────────────────────────┤");
     println!("│  7. Cancel tournament (refund all)                              │");
     println!("│  8. Calculate prize payout                                      │");
-    println!("│  9. Fund guaranteed prize pool (before registration opens)      │");
     println!("│                                                                 │");
     println!("│  0. Exit                                                        │");
     println!("└─────────────────────────────────────────────────────────────────┘");
@@ -252,18 +264,13 @@ fn list_tournaments() -> anyhow::Result<()> {
                 println!("├────────────┼─────────────────────────┼──────────┼─────────────┼───────────────┼────────────────┤");
 
                 for t in tournaments {
-                    let fee_display = if t.entry_fee_lamports == 0 {
-                        "FREE".to_string()
-                    } else {
-                        format!("{:>6.3} SOL", t.entry_fee_lamports as f64 / 1_000_000_000.0)
-                    };
-                    let prize_display = if t.entry_fee_lamports == 0 {
-                        "N/A".to_string()
-                    } else {
-                        format!(
-                            "{:>8.3} SOL",
-                            (t.registered as u64 * t.entry_fee_lamports) as f64 / 1_000_000_000.0
-                        )
+                    let fee_display = fee_text(
+                        t.entry_fee_units.map(|_| "USDC"),
+                        t.entry_fee_units.unwrap_or(1),
+                    );
+                    let prize_display = match t.prize_units {
+                        0 => "None".to_string(),
+                        units => money::usdc(units),
                     };
                     println!(
                         "│ {:<10} │ {:<23} │ {:<8} │ {:>3}/{:<3}     │ {:<13} │ {:<14} │",
@@ -287,18 +294,12 @@ fn list_tournaments() -> anyhow::Result<()> {
 }
 
 fn create_tournament() -> anyhow::Result<()> {
-    println!("\n[CREATE] Create New Tournament\n");
+    println!(
+        "\n[CREATE] Create a free tournament. Use the admin panel for paid events and prizes.\n"
+    );
 
     let tournament_id = read_u64("Tournament ID (unique number)")?;
     let name = read_string("Tournament name")?;
-
-    println!("\nEntry fee options:");
-    println!("  0          = FREE tournament (practice, no prizes)");
-    println!("  10000000   = 0.01 SOL (example: ~2 GBP at 200 GBP/SOL)");
-    println!("  100000000  = 0.1 SOL");
-    println!("  500000000  = 0.5 SOL");
-    let entry_fee_lamports = read_u64("Entry fee (lamports, 1 SOL = 1_000_000_000)")?;
-    let is_free = entry_fee_lamports == 0;
 
     println!("\nPlayer count options: 2, 4, 8, 16, 32, 64, 128");
     let max_players = loop {
@@ -309,34 +310,10 @@ fn create_tournament() -> anyhow::Result<()> {
         println!("  Invalid choice. Must be 2, 4, 8, 16, 32, 64, or 128.");
     };
 
-    let prize_shares: [u16; 4] = if is_free {
-        println!("\n[FREE] No prize distribution for free tournaments.");
-        [0, 0, 0, 0]
-    } else if max_players >= 16 {
-        println!(
-            "\nDefault prize distribution for {} players: 50%/30%/15%/5%",
-            max_players
-        );
-        if confirm("Use custom prize shares?")? {
-            let first = read_u16("1st place (basis points, 10000 = 100%)")?;
-            let second = read_u16("2nd place (basis points)")?;
-            let third = read_u16("3rd place (basis points)")?;
-            let fourth = read_u16("4th place (basis points)")?;
-            [first, second, third, fourth]
-        } else {
-            [5000, 3000, 1500, 500]
-        }
-    } else {
-        println!("\n8-player tournament: Winner-take-all (100%)");
-        [10000, 0, 0, 0]
-    };
-
     let req = CreateTournamentReq {
         tournament_id,
         name: name.clone(),
-        entry_fee_lamports,
         max_players,
-        prize_shares: Some(prize_shares),
     };
 
     println!("\n[SENDING] Creating tournament...");
@@ -349,21 +326,6 @@ fn create_tournament() -> anyhow::Result<()> {
             println!("  [OK] Tournament '{}' created successfully!", name);
             println!("     ID: {}", tournament_id);
             println!("     Players: {}", max_players);
-            if is_free {
-                println!("     Entry Fee: FREE (Practice Tournament)");
-            } else {
-                println!(
-                    "     Entry Fee: {:.6} SOL",
-                    entry_fee_lamports as f64 / 1_000_000_000.0
-                );
-                println!(
-                    "     Prize Pool: {:.3} SOL ({} x {:.6} SOL)",
-                    (max_players as f64 * entry_fee_lamports as f64) / 1_000_000_000.0,
-                    max_players,
-                    entry_fee_lamports as f64 / 1_000_000_000.0
-                );
-            }
-            println!("     Prize Shares: {:?}", prize_shares);
         }
         Ok(resp) => {
             let status = resp.status();
@@ -386,8 +348,7 @@ fn view_tournament() -> anyhow::Result<()> {
     {
         Ok(resp) if resp.status().is_success() => match resp.json::<TournamentDetail>() {
             Ok(t) => {
-                let actual_prize_pool = t.entry_fee_lamports * t.players.len() as u64;
-                let is_free = t.entry_fee_lamports == 0;
+                let share = |place: usize| t.prize_shares.get(place).copied().unwrap_or(0);
 
                 println!("┌─────────────────────────────────────────────────────────────────┐");
                 println!(
@@ -403,28 +364,18 @@ fn view_tournament() -> anyhow::Result<()> {
                     t.max_players
                 );
 
-                if is_free {
-                    println!("│ Entry Fee:  FREE (Practice Tournament){:>25}│", "");
-                    println!("│ Prize Pool: N/A (No prizes){:>37}│", "");
-                } else {
-                    let fee_sol = t.entry_fee_lamports as f64 / 1_000_000_000.0;
-                    let pool_sol = actual_prize_pool as f64 / 1_000_000_000.0;
-                    println!("│ Entry Fee:  {:>10.6} SOL per player{:>25}│", fee_sol, "");
-                    println!(
-                        "│ Prize Pool: {:>10.3} SOL ({} players x {:.6} SOL){:>10}│",
-                        pool_sol,
-                        t.players.len(),
-                        fee_sol,
-                        ""
-                    );
-                }
+                println!(
+                    "│ Entry Fee:  {:<52}│",
+                    fee_text(t.currency.as_deref(), t.entry_fee)
+                );
+                println!("│ Prize:      {:<52}│", money::usdc(t.usdc_prize_units));
 
                 println!(
                     "│ Prize Dist: {:>4}/{:>4}/{:>4}/{:>4} % (1st/2nd/3rd/4th){:>13}│",
-                    t.prize_shares[0] / 100,
-                    t.prize_shares[1] / 100,
-                    t.prize_shares[2] / 100,
-                    t.prize_shares[3] / 100,
+                    share(0) / 100,
+                    share(1) / 100,
+                    share(2) / 100,
+                    share(3) / 100,
                     ""
                 );
 
@@ -625,15 +576,14 @@ fn calculate_prizes() -> anyhow::Result<()> {
     {
         Ok(resp) if resp.status().is_success() => match resp.json::<TournamentDetail>() {
             Ok(t) => {
-                let is_free = t.entry_fee_lamports == 0;
-                let actual_prize_pool = t.entry_fee_lamports * t.players.len() as u64;
-                let pool_sol = actual_prize_pool as f64 / 1_000_000_000.0;
+                let pool = t.usdc_prize_units;
+                let share = |place: usize| t.prize_shares.get(place).copied().unwrap_or(0);
 
                 println!("┌─────────────────────────────────────────────────────────────────┐");
                 println!("│ PRIZE BREAKDOWN                                                │");
                 println!("├─────────────────────────────────────────────────────────────────┤");
 
-                if is_free {
+                if pool == 0 {
                     println!("│ This is a FREE practice tournament.                             │");
                     println!("│ No monetary prizes - play for fun and bragging rights!        │");
                     println!("├─────────────────────────────────────────────────────────────────┤");
@@ -671,29 +621,25 @@ fn calculate_prizes() -> anyhow::Result<()> {
                     return Ok(());
                 }
 
-                println!(
-                    "│ Total Prize Pool: {:>10.3} SOL                                 │",
-                    pool_sol
-                );
+                println!("│ Total Prize Pool: {:<46}│", money::usdc(pool));
                 println!("│ Distribution:     {:>4}.{:>02}% / {:>4}.{:>02}% / {:>4}.{:>02}% / {:>4}.{:>02}%          │",
-                        t.prize_shares[0] / 100, t.prize_shares[0] % 100,
-                        t.prize_shares[1] / 100, t.prize_shares[1] % 100,
-                        t.prize_shares[2] / 100, t.prize_shares[2] % 100,
-                        t.prize_shares[3] / 100, t.prize_shares[3] % 100,
+                        share(0) / 100, share(0) % 100,
+                        share(1) / 100, share(1) % 100,
+                        share(2) / 100, share(2) % 100,
+                        share(3) / 100, share(3) % 100,
                     );
                 println!("├─────────────────────────────────────────────────────────────────┤");
 
                 let prizes = [
-                    ("1st Place", t.prize_shares[0], t.winner.as_ref()),
-                    ("2nd Place", t.prize_shares[1], t.second_place.as_ref()),
-                    ("3rd Place", t.prize_shares[2], t.third_place.as_ref()),
-                    ("4th Place", t.prize_shares[3], t.fourth_place.as_ref()),
+                    ("1st Place", share(0), t.winner.as_ref()),
+                    ("2nd Place", share(1), t.second_place.as_ref()),
+                    ("3rd Place", share(2), t.third_place.as_ref()),
+                    ("4th Place", share(3), t.fourth_place.as_ref()),
                 ];
 
                 for (place, share, winner) in prizes {
                     if share > 0 {
-                        let amount = (actual_prize_pool as u128 * share as u128 / 10000) as f64
-                            / 1_000_000_000.0;
+                        let amount = money::usdc((pool as u128 * share as u128 / 10000) as u64);
                         let recipient = winner
                             .map(|w| {
                                 if w.len() > 44 {
@@ -704,7 +650,7 @@ fn calculate_prizes() -> anyhow::Result<()> {
                             })
                             .unwrap_or_else(|| "TBD".to_string());
 
-                        println!("│ {:<10} │ {:>8.3} SOL │ {:<46}│", place, amount, recipient);
+                        println!("│ {:<10} │ {:>13} │ {:<46}│", place, amount, recipient);
                     }
                 }
 
@@ -741,67 +687,6 @@ fn cancel_tournament() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn fund_prize() -> anyhow::Result<()> {
-    let id = read_u64("Tournament ID")?;
-    let sol = {
-        print!("  Guaranteed prize in SOL (e.g. 0.5): ");
-        io::stdout().flush().context("terminal output failed")?;
-        let mut buf = String::new();
-        if io::stdin().read_line(&mut buf)? == 0 {
-            anyhow::bail!("terminal input closed");
-        }
-        match buf.trim().parse::<f64>() {
-            Ok(v) if v > 0.0 => v,
-            _ => {
-                println!("  [ERROR] Invalid amount.");
-                return Ok(());
-            }
-        }
-    };
-    let lamports = (sol * 1e9) as u64;
-
-    println!(
-        "\n[FUND] This locks {} SOL ({} lamports) as the FIXED prize for tournament {}.",
-        sol, lamports, id
-    );
-    println!("       The amount cannot be changed afterwards and does not grow with entries.");
-    println!("       Players cannot register on a paid tournament until this is done.");
-
-    if !confirm("Lock the guaranteed prize now?")? {
-        println!("  Cancelled.");
-        return Ok(());
-    }
-
-    match client()?
-        .post(format!(
-            "{}/admin/tournament/{}/fund-prize",
-            vps_base()?,
-            id
-        ))
-        .json(&serde_json::json!({ "amount_lamports": lamports }))
-        .send()
-    {
-        Ok(resp) if resp.status().is_success() => {
-            let body: serde_json::Value = resp.json().unwrap_or_default();
-            println!(
-                "  [OK] Prize locked. Signature: {}",
-                body["signature"].as_str().unwrap_or("?")
-            );
-            println!(
-                "       Verify escrow: GET /admin/tournament/{}/escrow-balance",
-                id
-            );
-        }
-        Ok(resp) => {
-            let status = resp.status();
-            let body = resp.text().unwrap_or_default();
-            println!("  [ERROR] Failed: HTTP {} - {}", status, body);
-        }
-        Err(e) => println!("  [ERROR] Request failed: {}", e),
-    }
-    Ok(())
-}
-
 fn main() -> anyhow::Result<()> {
     print_header()?;
 
@@ -817,7 +702,6 @@ fn main() -> anyhow::Result<()> {
             "6" => set_match_game_id()?,
             "7" => cancel_tournament()?,
             "8" => calculate_prizes()?,
-            "9" => fund_prize()?,
             "0" | "q" | "quit" | "exit" => {
                 println!("\nGoodbye!\n");
                 break;

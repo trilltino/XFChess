@@ -68,7 +68,8 @@ pub struct PairGame {
     pub plies: u32,
     /// The first half-moves in UCI, at most ten.
     pub opening: Vec<String>,
-    pub wager_lamports: u64,
+    /// The stake per player in USDC units (millionths).
+    pub stake_units: u64,
     pub tournament_id: Option<u64>,
     /// Ratings when the game was played.
     pub white_elo: u32,

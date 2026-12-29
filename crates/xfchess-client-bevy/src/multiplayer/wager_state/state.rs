@@ -1,52 +1,45 @@
 use crate::GameConfig;
 use bevy::prelude::*;
+use xfchess_platform_api::money::usdc;
 
 #[derive(Resource, Debug, Clone, Default)]
 pub struct WagerState {
     pub game_id: Option<u64>,
-    pub wager_amount: Option<f64>,
-    pub total_pot: Option<f64>,
+    /// Per player, in USDC units.
+    pub wager_units: Option<u64>,
+    pub pot_units: Option<u64>,
     pub player_color: Option<String>,
     pub game_pda: Option<String>,
     pub is_loaded: bool,
-    pub country_fee: Option<f64>,
-    pub elo_fee: Option<f64>,
     pub match_type: Option<String>,
 }
 
 impl WagerState {
     pub fn from_config(config: &GameConfig) -> Self {
-        let total_pot = config.wager_amount.map(|w| w * 2.0);
+        let pot_units = config.wager_units.map(|w| w.saturating_mul(2));
 
         Self {
             game_id: config.game_id,
-            wager_amount: config.wager_amount,
-            total_pot,
+            wager_units: config.wager_units,
+            pot_units,
             player_color: config.player_color.map(|c| format!("{:?}", c)),
             game_pda: config.game_pda.clone(),
-            is_loaded: config.wager_amount.is_some(),
-            country_fee: None,
-            elo_fee: None,
+            is_loaded: config.wager_units.is_some(),
             match_type: None,
         }
     }
 
     pub fn wager_display(&self) -> String {
-        match self.wager_amount {
-            Some(amount) => format!("{:.3} SOL", amount),
-            None => "Free Game".to_string(),
-        }
+        self.wager_units
+            .map_or_else(|| "Free Game".to_string(), usdc)
     }
 
     pub fn pot_display(&self) -> String {
-        match self.total_pot {
-            Some(amount) => format!("{:.3} SOL", amount),
-            None => "0 SOL".to_string(),
-        }
+        usdc(self.pot_units.unwrap_or(0))
     }
 
     pub fn has_wager(&self) -> bool {
-        self.wager_amount.is_some_and(|amount| amount > 0.0)
+        self.wager_units.is_some_and(|units| units > 0)
     }
 }
 
@@ -60,38 +53,38 @@ mod tests {
         let config = GameConfig {
             game_id: Some(12345),
             player_color: Some(PlayerColor::White),
-            wager_amount: Some(0.1),
+            wager_units: Some(5_000_000),
             ..Default::default()
         };
 
         let state = WagerState::from_config(&config);
 
         assert_eq!(state.game_id, Some(12345));
-        assert_eq!(state.wager_amount, Some(0.1));
-        assert_eq!(state.total_pot, Some(0.2));
+        assert_eq!(state.wager_units, Some(5_000_000));
+        assert_eq!(state.pot_units, Some(10_000_000));
         assert!(state.is_loaded);
     }
 
     #[test]
     fn test_wager_display() {
         let state = WagerState {
-            wager_amount: Some(0.5),
+            wager_units: Some(5_250_000),
             ..Default::default()
         };
 
-        assert_eq!(state.wager_display(), "0.500 SOL");
+        assert_eq!(state.wager_display(), "5.25 USDC");
     }
 
     #[test]
     fn test_has_wager() {
         let state_with = WagerState {
-            wager_amount: Some(0.1),
+            wager_units: Some(5_000_000),
             ..Default::default()
         };
         assert!(state_with.has_wager());
 
         let state_without = WagerState {
-            wager_amount: None,
+            wager_units: None,
             ..Default::default()
         };
         assert!(!state_without.has_wager());

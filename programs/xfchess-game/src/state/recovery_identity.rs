@@ -76,7 +76,7 @@ impl RecoveryIdentity {
 
     pub fn from_created_game(game: &Game, bump: u8) -> Result<Self> {
         require!(
-            !game.is_delegated && game.wager_token.is_none(),
+            !game.is_delegated && crate::common::usdc::is_usdc_game(game).is_ok(),
             GameErrorCode::RecoveryIdentityUnavailable
         );
         require!(
@@ -112,7 +112,7 @@ impl RecoveryIdentity {
             self.game_id == game.game_id
                 && self.white == game.white
                 && self.wager_amount == game.wager_amount
-                && game.wager_token.is_none(),
+                && crate::common::usdc::is_usdc_game(game).is_ok(),
             GameErrorCode::RecoveryIdentityMismatch
         );
         Ok(())

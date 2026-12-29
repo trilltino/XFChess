@@ -21,8 +21,8 @@ use super::types::{
 pub struct LobbyFilter {
     pub time_min: Option<u32>,
     pub time_max: Option<u32>,
-    pub stake_min: Option<f64>,
-    pub stake_max: Option<f64>,
+    pub stake_min: Option<u64>,
+    pub stake_max: Option<u64>,
     pub elo_min: Option<u16>,
     pub elo_max: Option<u16>,
     pub sort: Option<String>,
@@ -98,7 +98,7 @@ pub async fn announce_game(
                         game_id: req.game_id,
                         host_node_id: req.host_node_id,
                         display_name: req.display_name,
-                        stake_amount: req.stake_amount,
+                        stake_units: req.stake_units,
                         game_type: req.game_type,
                         base_time_seconds: req.base_time_seconds,
                         increment_seconds: req.increment_seconds,
@@ -146,7 +146,7 @@ pub async fn list_games(
             filter.time_min.is_none_or(|mn| t >= mn) && filter.time_max.is_none_or(|mx| t <= mx)
         })
         .filter(|g| {
-            let s = g.announcement.stake_amount;
+            let s = g.announcement.stake_units;
             filter.stake_min.is_none_or(|mn| s >= mn) && filter.stake_max.is_none_or(|mx| s <= mx)
         })
         .filter(|g| {
@@ -162,7 +162,7 @@ pub async fn list_games(
             GameListing {
                 game_id: g.announcement.game_id.clone(),
                 display_name: g.announcement.display_name.clone(),
-                stake_amount: g.announcement.stake_amount,
+                stake_units: g.announcement.stake_units,
                 game_type: g.announcement.game_type.clone(),
                 base_time_seconds: g.announcement.base_time_seconds,
                 increment_seconds: g.announcement.increment_seconds,
@@ -181,16 +181,8 @@ pub async fn list_games(
     match filter.sort.as_deref().unwrap_or("newest") {
         "elo_asc" => listings.sort_by_key(|l| l.elo.unwrap_or(0)),
         "elo_desc" => listings.sort_by_key(|game| std::cmp::Reverse(game.elo.unwrap_or(0))),
-        "stake_asc" => listings.sort_by(|a, b| {
-            a.stake_amount
-                .partial_cmp(&b.stake_amount)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        }),
-        "stake_desc" => listings.sort_by(|a, b| {
-            b.stake_amount
-                .partial_cmp(&a.stake_amount)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        }),
+        "stake_asc" => listings.sort_by_key(|game| game.stake_units),
+        "stake_desc" => listings.sort_by_key(|game| std::cmp::Reverse(game.stake_units)),
         "time_asc" => listings.sort_by_key(|l| l.base_time_seconds),
         _ => listings.sort_by_key(|game| std::cmp::Reverse(game.ttl_seconds)), // newest first
     }
@@ -328,7 +320,7 @@ pub async fn leave_game(
             return Ok(AxumJson(AnnounceGameResponse { success: true }));
         };
         let money_linked =
-            game.announcement.stake_amount > 0.0 || game.announcement.game_type == "solana_wager";
+            game.announcement.stake_units > 0 || game.announcement.game_type == "solana_wager";
         if money_linked {
             tracing::warn!(
                 "[p2p-relay] ignored unsigned leave for money-linked game {} from {}; relay state is advisory, cancel/refund must be proven on-chain",

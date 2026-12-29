@@ -58,7 +58,12 @@ pub struct TournamentLeft {
     pub timestamp: i64,
 }
 
-pub fn handler(ctx: Context<LeaveTournament>, tournament_id: u64) -> Result<()> {
+/// Extra accounts for an entry fee: mint, token program, the event's entry fee account,
+/// the player's USDC account.
+pub fn handler<'info>(
+    ctx: Context<'info, LeaveTournament<'info>>,
+    tournament_id: u64,
+) -> Result<()> {
     let tournament = &mut ctx.accounts.tournament;
     let player_key = ctx.accounts.player.key();
 
@@ -118,7 +123,22 @@ pub fn handler(ctx: Context<LeaveTournament>, tournament_id: u64) -> Result<()> 
         .ok_or(GameErrorCode::ArithmeticOverflow)?;
 
     let refund_amount = tournament.entry_fee;
-    if refund_amount > 0 {
+    if refund_amount > 0 && tournament.entry_fee_in_usdc {
+        let [mint, token_program, escrow_usdc, player_usdc, ..] = ctx.remaining_accounts else {
+            return err!(GameErrorCode::MissingTokenAccounts);
+        };
+        let id = tournament_id.to_le_bytes();
+        let bump = [ctx.bumps.escrow_pda];
+        let seeds = [TOURNAMENT_ESCROW_SEED, &id, &bump];
+        crate::common::usdc::Escrow::new(
+            mint,
+            escrow_usdc,
+            token_program,
+            ctx.accounts.escrow_pda.to_account_info(),
+            &seeds,
+        )?
+        .pay(player_usdc, &player_key, refund_amount)?;
+    } else if refund_amount > 0 {
         crate::common::escrow::debit_program_pda(
             &ctx.accounts.escrow_pda.to_account_info(),
             &ctx.accounts.player.to_account_info(),

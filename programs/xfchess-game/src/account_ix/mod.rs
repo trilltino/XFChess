@@ -22,5 +22,5 @@ pub use global_session_ix::{
 pub use link_external_elo::LinkExternalElo;
 pub use profile::{InitProfile, VerifyProfile};
 pub use set_username::SetUsername;
-pub use treasury::WithdrawTreasury;
+pub use treasury::{WithdrawTreasury, WithdrawTreasuryUsdc};
 pub use withdraw::WithdrawExpiredWager;

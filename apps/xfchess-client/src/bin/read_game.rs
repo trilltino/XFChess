@@ -48,7 +48,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Turn       : {}", game.turn);
     println!("White      : {}", game.white);
     println!("Black      : {}", game.black);
-    println!("Wager      : {} lamports", game.wager_amount);
+    println!("Wager      : {} USDC units", game.wager_amount);
     println!("Delegated  : {}", game.is_delegated);
     println!("Nonce      : {}", game.nonce);
     Ok(())

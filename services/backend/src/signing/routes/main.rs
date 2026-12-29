@@ -15,6 +15,7 @@ use tracing::{error, info, warn};
 use xfchess_client_compat::prelude::*;
 
 use crate::db::repository::GameRepository;
+use crate::signing::routes::{game_action, game_setup};
 use crate::signing::{solana, AppState};
 use crate::telemetry::worker_metrics;
 
@@ -26,32 +27,30 @@ const SESSION_FEE_HEADROOM_LAMPORTS: u64 = 5_000_000;
 /// move-validation FIDE extension the deployed program is built with) and its
 /// RecoveryIdentity. A test pins both to the program crate.
 const SESSION_RENT_ACCOUNT_SPACES: [usize; 2] = [5_565, 90];
+/// The player's session record, paid for at create and again at join.
+const SESSION_DELEGATION_SPACE: usize = 104;
+/// The USDC account that holds a wagered game's stakes.
+const TOKEN_ACCOUNT_SPACE: usize = 165;
 
-/// What a per-game session key must hold before create/join. Rent is read from the cluster
-/// because it changes: a flat 0.01 SOL stopped covering the 5.5 KB Game account. A join
-/// (the Game account already exists) needs only the fee headroom. Whatever the key still
-/// holds after its game goes back to the fee payer (`tasks::session_reclaim`).
-fn session_fund_lamports(
+/// What a per-game session key must hold before create or join. Rent is read from the
+/// cluster because it changes: a flat 0.01 SOL stopped covering the 5.5 KB Game account.
+/// Whatever the key still holds after its game goes back to the fee payer
+/// (`tasks::session_reclaim`).
+pub(super) fn session_fund_lamports(
     rpc: &solana_client::rpc_client::RpcClient,
-    game_pda: &Pubkey,
-) -> Result<u64, String> {
-    match rpc.get_account_with_commitment(game_pda, rpc.commitment()) {
-        Ok(response) if response.value.is_some() => return Ok(SESSION_FEE_HEADROOM_LAMPORTS),
-        Ok(_) => {}
-        // Fund for a create: any excess comes back when the session is reclaimed.
-        Err(e) => warn!(
-            "[VPS] could not tell whether game account {game_pda} exists; funding its rent: {}",
-            solana::redact_urls_in(&e.to_string())
-        ),
+    creating: bool,
+    staked: bool,
+) -> anyhow::Result<u64> {
+    let mut spaces = vec![SESSION_DELEGATION_SPACE];
+    if creating {
+        spaces.extend(SESSION_RENT_ACCOUNT_SPACES);
+        if staked {
+            spaces.push(TOKEN_ACCOUNT_SPACE);
+        }
     }
     let mut total = SESSION_FEE_HEADROOM_LAMPORTS;
-    for space in SESSION_RENT_ACCOUNT_SPACES {
-        let rent = rpc
-            .get_minimum_balance_for_rent_exemption(space)
-            .map_err(|e| {
-                solana::redact_urls_in(&format!("Could not read rent for session funding: {e}"))
-            })?;
-        total = total.saturating_add(rent);
+    for space in spaces {
+        total = total.saturating_add(rpc.get_minimum_balance_for_rent_exemption(space)?);
     }
     Ok(total)
 }
@@ -130,7 +129,10 @@ async fn active_game_for_wallet(
 /// Call before the server funds a session key (holding the game's `er_game_lock`), so the
 /// reclaim task does not treat the key as already emptied. Funding without this would
 /// strand the lamports, so a database error refuses the request.
-async fn mark_session_funded(state: &AppState, game_id: u64) -> Result<(), (StatusCode, String)> {
+pub(super) async fn mark_session_funded(
+    state: &AppState,
+    game_id: u64,
+) -> Result<(), (StatusCode, String)> {
     state.store.mark_funded(game_id).await.map_err(|e| {
         error!("[VPS] game {game_id}: could not record session funding: {e}");
         (
@@ -201,12 +203,14 @@ pub(crate) async fn session_funding_guard(
 pub struct CreateSessionReq {
     pub game_id: u64,
     pub wallet_pubkey: String,
+    pub setup: crate::signing::routes::game_setup::SetupReq,
 }
 
 #[derive(Serialize)]
 pub struct CreateSessionResp {
     pub session_pubkey: String,
-    pub platform_fee_lamports: u64,
+    /// The game's set-up, base64, for the wallet to sign and post to `/session/activate`.
+    pub transaction: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -253,10 +257,9 @@ pub struct BlurTelemetryReq {
 #[derive(Serialize)]
 pub struct FinalizeResp {
     pub sig: String,
-    pub winner_lamports: u64,
-    pub country_fee: u64,
-    pub operating_cost_lamports: u64,
-    pub elo_fee: u64,
+    /// What the winner got, or each player after a draw, in USDC units.
+    pub payout_units: u64,
+    pub platform_fee_units: u64,
 }
 
 #[derive(Serialize)]
@@ -291,14 +294,18 @@ pub fn routes() -> Router<AppState> {
 
 pub fn protected_routes() -> Router<AppState> {
     Router::new()
-        .route("/session/create", post(create_session))
-        .route("/session/activate", post(activate_session))
+        .route("/session/create", post(game_setup::create_session))
+        .route("/session/activate", post(game_setup::activate_session))
         .route("/session/abandon/{game_id}", post(abandon_session))
         .route("/move/record", post(record_move))
         .route("/game/delegate", post(delegate_game))
         .route("/game/undelegate", post(undelegate_game))
         .route("/game/finalize", post(finalize_game))
         .route("/game/{game_id}/recover", post(recover_game))
+        .route(
+            "/game/{game_id}/action",
+            post(game_action::build_game_action),
+        )
         // Telemetry and result updates mutate player evidence; both require identity.
         .route("/telemetry/blur", post(report_blur_telemetry))
         .route("/ratings/update", post(update_free_rated_result))
@@ -476,6 +483,7 @@ async fn report_opponent(
             let Ok(game_id) = game.id.parse::<u64>() else {
                 continue;
             };
+            let stake = game.stake();
             enqueue_game_analysis(
                 &state,
                 FinalizedGame {
@@ -483,7 +491,7 @@ async fn report_opponent(
                     white: game.player_white,
                     black: game.player_black,
                     winner: game.winner,
-                    wager_lamports: (game.stake_amount.max(0.0) * 1e9) as u64,
+                    stake,
                     tournament_id: None,
                     base_time_seconds: 0,
                     increment_seconds: 0,
@@ -633,362 +641,6 @@ pub(crate) async fn require_seat_holder(
 }
 
 // Wallet JWTs require signature-verified SIWS ownership proof.
-
-pub async fn create_session(
-    State(state): State<AppState>,
-    caller: crate::signing::auth::RequireWallet,
-    Json(req): Json<CreateSessionReq>,
-) -> Result<Json<CreateSessionResp>, (StatusCode, String)> {
-    // Opening a session requires a wallet JWT for the named wallet.
-    caller.require_is(&req.wallet_pubkey)?;
-    let _funding_lock = er_game_lock(&state, req.game_id).await;
-
-    // Session funding spends fee-payer lamports for caller-chosen game IDs;
-    // check both budgets before generating a keypair.
-    session_funding_guard(&state, &req.wallet_pubkey).await?;
-
-    let wallet = Pubkey::from_str(&req.wallet_pubkey)
-        .map_err(|_| (StatusCode::BAD_REQUEST, "invalid wallet_pubkey".to_string()))?;
-    // For display and logs: the contract works out the fee it charges itself.
-    let platform_fee_lamports = current_platform_fee(&state).await;
-    let session_pubkey = state.store.create(req.game_id, wallet).await.map_err(|e| {
-        error!(
-            "[VPS] Failed to create session for game {}: {}",
-            req.game_id, e
-        );
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "could not create session".to_string(),
-        )
-    })?;
-    let treasury_vault =
-        Pubkey::find_program_address(&[solana::TREASURY_VAULT_SEED], &state.program_id).0;
-    info!(
-        "[TREASURY] game {} session created — {} lamports platform fee will be recorded at \
-         create_game and paid to treasury_vault {} when the game finishes (0 for Free match type)",
-        req.game_id, platform_fee_lamports, treasury_vault
-    );
-
-    // The client simulates create/join before opening its wallet. Create uses this
-    // key as the account-rent payer, so returning an unfunded key races that
-    // simulation (System Program Custom(1)), even for a zero-stake game.
-    mark_session_funded(&state, req.game_id).await?;
-    let fee_payer = state.feepayer.clone();
-    let rpc_url = state.config.solana_rpc_url.clone();
-    let game_pda = Pubkey::find_program_address(
-        &[solana::GAME_SEED, &req.game_id.to_le_bytes()],
-        &state.program_id,
-    )
-    .0;
-    tokio::task::spawn_blocking(move || {
-        let rpc = solana::make_rpc(&rpc_url).map_err(|error| error.to_string())?;
-        let fund_lamports = session_fund_lamports(&rpc, &game_pda)?;
-        solana::fund_account(&rpc, fee_payer.next(), &session_pubkey, fund_lamports).map_err(
-            |e| {
-                let message = solana::redact_urls_in(&format!(
-                    "Session rent funding failed; retry hosting: {e}"
-                ));
-                warn!("[VPS] {message}");
-                message
-            },
-        )?;
-        let balance = rpc.get_balance(&session_pubkey).map_err(|e| {
-            solana::redact_urls_in(&format!("Could not confirm session rent funding: {e}"))
-        })?;
-        if balance < fund_lamports {
-            return Err("Session rent funding is not yet confirmed; retry hosting".to_string());
-        }
-        Ok::<_, String>(())
-    })
-    .await
-    .map_err(|e| {
-        (
-            StatusCode::SERVICE_UNAVAILABLE,
-            format!("Session funding task failed: {e}"),
-        )
-    })?
-    .map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, e))?;
-
-    Ok(Json(CreateSessionResp {
-        session_pubkey: session_pubkey.to_string(),
-        platform_fee_lamports,
-    }))
-}
-
-pub async fn activate_session(
-    State(state): State<AppState>,
-    caller: crate::signing::auth::RequireWallet,
-    ip: crate::signing::routes::rpc_proxy::ClientIp,
-    Json(req): Json<ActivateSessionReq>,
-) -> Result<Json<SigResp>, (StatusCode, String)> {
-    let tx_bytes = base64::Engine::decode(
-        &base64::engine::general_purpose::STANDARD,
-        &req.signed_tx_b64,
-    )
-    .map_err(|e| (StatusCode::BAD_REQUEST, format!("bad base64: {e}")))?;
-
-    // Key activation idempotency by (game_id, wallet): host and joiner submit
-    // separate setup transactions for the same game.
-    let peek_tx: solana_sdk::transaction::Transaction = bincode::deserialize(&tx_bytes)
-        .map_err(|e| (StatusCode::BAD_REQUEST, format!("bad tx bytes: {e}")))?;
-    let activating_wallet = *peek_tx.message.account_keys.first().ok_or((
-        StatusCode::BAD_REQUEST,
-        "tx has no account keys".to_string(),
-    ))?;
-
-    // The setup transaction fee payer must be the authenticated wallet.
-    caller.require_is(&activating_wallet.to_string())?;
-    // Serialize funding and activation retries for this game with creation.
-    let _setup_lock = er_game_lock(&state, req.game_id).await;
-
-    // Inspect before co-signing with a funded session key. Accept only create/join
-    // plus authorize_session_key bundles referencing the claimed Game PDA.
-    let expected_game_pda = Pubkey::find_program_address(
-        &[solana::GAME_SEED, &req.game_id.to_le_bytes()],
-        &state.program_id,
-    )
-    .0;
-    solana::validate_cosignable_tx(
-        &peek_tx,
-        &state.program_id,
-        &[
-            "create_game",
-            "join_game",
-            "authorize_session_key",
-            "global_create_game",
-            "global_join_game",
-        ],
-        &[expected_game_pda],
-    )
-    .map_err(|reason| {
-        warn!(
-            "[VPS] refused to co-sign setup TX for game {} from {activating_wallet}: {reason}",
-            req.game_id
-        );
-        (
-            StatusCode::BAD_REQUEST,
-            format!("setup transaction rejected: {reason}"),
-        )
-    })?;
-
-    // A new wallet may play for up to 1 SOL per game until it has 20 checked games.
-    // Without the session key's signature the setup transaction cannot land.
-    let setup = setup_wager(&state, &peek_tx, req.game_id, &activating_wallet).await?;
-    let wager = setup.lamports;
-    let pool = state.store.pool();
-    crate::signing::linkage::record_network(&pool, &activating_wallet.to_string(), &ip.0).await;
-    match crate::signing::fair_play::may_wager(&pool, &activating_wallet.to_string(), wager).await {
-        Ok(true) => {}
-        Ok(false) => {
-            info!(
-                "[VPS] game {}: {activating_wallet} may not play for {wager} lamports yet",
-                req.game_id
-            );
-            return Err((
-                StatusCode::FORBIDDEN,
-                format!(
-                    "new_wallet_limit: a wallet may play for up to 1 SOL per game until it has {} checked games",
-                    crate::signing::fair_play::KNOWN_WALLET_CHECKED_GAMES
-                ),
-            ));
-        }
-        Err(e) => {
-            error!(
-                "[VPS] game {}: could not read wager history: {e}",
-                req.game_id
-            );
-            return Err((
-                StatusCode::SERVICE_UNAVAILABLE,
-                "could not read this wallet's game history; try again".to_string(),
-            ));
-        }
-    }
-
-    // Wallets that share a device, or where one funded the other, may not play each other
-    // for money. They may still play free games.
-    if let (true, Some(opponent)) = (wager > 0, setup.opponent.as_deref()) {
-        match crate::signing::linkage::strongly_linked(
-            &pool,
-            &activating_wallet.to_string(),
-            opponent,
-        )
-        .await
-        {
-            Ok(false) => {}
-            Ok(true) => {
-                info!(
-                    "[VPS] game {}: {activating_wallet} is linked to {opponent}; no wager between them",
-                    req.game_id
-                );
-                return Err((
-                    StatusCode::FORBIDDEN,
-                    "linked_wallets: these two wallets are linked, so they cannot play each other for money"
-                        .to_string(),
-                ));
-            }
-            Err(e) => {
-                error!(
-                    "[VPS] game {}: could not read wallet links: {e}",
-                    req.game_id
-                );
-                return Err((
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "could not check this game; try again".to_string(),
-                ));
-            }
-        }
-    }
-
-    if state
-        .store
-        .wallet_activated(req.game_id, &activating_wallet)
-        .await
-    {
-        info!(
-            "[VPS] Wallet {activating_wallet} already activated game {} — idempotent success",
-            req.game_id
-        );
-        return Ok(Json(SigResp {
-            sig: "already-active".to_string(),
-            ..Default::default()
-        }));
-    }
-
-    // Co-sign with the session key: create/join require both player and fee-payer signatures.
-    let entry = state
-        .store
-        .get(req.game_id)
-        .await
-        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error.to_string()))?
-        .ok_or_else(|| {
-            let msg = format!(
-                "No session found for game {} — call /session/create first",
-                req.game_id
-            );
-            error!("[VPS] {msg}");
-            (StatusCode::NOT_FOUND, msg)
-        })?;
-    let session_keypair = entry.keypair();
-
-    // Fund the session key before setup because it pays account rent. Funding and
-    // submission use synchronous confirmation polling, so run both on the blocking pool.
-    mark_session_funded(&state, req.game_id).await?;
-    let feepayer = state.feepayer.clone();
-    let session_pubkey = entry.session_pubkey();
-    let game_id = req.game_id;
-    let rpc_url = state.config.solana_rpc_url.clone();
-    let submit = tokio::task::spawn_blocking(move || {
-        let rpc = solana::make_rpc(&rpc_url).map_err(|error| error.to_string())?;
-        let fund_lamports = session_fund_lamports(&rpc, &expected_game_pda)?;
-        solana::fund_account(&rpc, feepayer.next(), &session_pubkey, fund_lamports)
-            .map_err(|e| format!("Could not fund session key for game {game_id}: {e}"))?;
-        // Submit the wallet-signed TX, adding the session key co-signature.
-        solana::cosign_and_submit_tx(&rpc, &session_keypair, &tx_bytes)
-            .map_err(|e| format!("Failed to submit setup TX for game {game_id}: {e}"))
-    })
-    .await
-    .map_err(|e| {
-        let msg = format!("activate_session task panicked for game {game_id}: {e}");
-        error!("[VPS] {msg}");
-        (StatusCode::INTERNAL_SERVER_ERROR, msg)
-    })?;
-    let sig = submit.map_err(|msg| {
-        error!("[VPS] {msg}");
-        (StatusCode::BAD_GATEWAY, msg)
-    })?;
-    info!("[VPS] Setup TX confirmed for game {}: {sig}", req.game_id);
-
-    // Track activation per wallet so retries are idempotent without blocking the other player.
-    state.store.activate(req.game_id).await;
-    state
-        .store
-        .record_wallet_activation(req.game_id, &activating_wallet, &sig.to_string())
-        .await;
-
-    Ok(Json(SigResp {
-        sig: sig.to_string(),
-        ..Default::default()
-    }))
-}
-
-/// The stake per player of the game a setup transaction creates (from the create
-/// instruction) or joins (from the game account on chain).
-/// What a setup transaction stakes per player, and the other player when the game
-/// already has one.
-struct SetupWager {
-    lamports: u64,
-    opponent: Option<String>,
-}
-
-async fn setup_wager(
-    state: &AppState,
-    tx: &solana_sdk::transaction::Transaction,
-    game_id: u64,
-    wallet: &Pubkey,
-) -> Result<SetupWager, (StatusCode, String)> {
-    let creates = [
-        solana::instructions::anchor_discriminator("create_game"),
-        solana::instructions::anchor_discriminator("global_create_game"),
-    ];
-    for ix in &tx.message.instructions {
-        if tx
-            .message
-            .account_keys
-            .get(usize::from(ix.program_id_index))
-            != Some(&state.program_id)
-        {
-            continue;
-        }
-        let (Some(name), Some(wager)) = (ix.data.get(..8), ix.data.get(16..24)) else {
-            continue;
-        };
-        if creates.iter().any(|d| d.as_slice() == name) {
-            let bytes: [u8; 8] = wager.try_into().map_err(|_| {
-                (
-                    StatusCode::BAD_REQUEST,
-                    "bad create instruction".to_string(),
-                )
-            })?;
-            return Ok(SetupWager {
-                lamports: u64::from_le_bytes(bytes),
-                opponent: None,
-            });
-        }
-    }
-    let game_pda = Pubkey::find_program_address(
-        &[solana::GAME_SEED, &game_id.to_le_bytes()],
-        &state.program_id,
-    )
-    .0;
-    let rpc_url = state.config.solana_rpc_url.clone();
-    let data = tokio::task::spawn_blocking(move || {
-        solana::make_rpc(&rpc_url)
-            .map_err(|e| e.to_string())?
-            .get_account_data(&game_pda)
-            .map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-    .map_err(|e| {
-        (
-            StatusCode::SERVICE_UNAVAILABLE,
-            solana::redact_urls_in(&format!("could not read game {game_id}: {e}")),
-        )
-    })?;
-    let game = solana::game_account::parse(&data).ok_or((
-        StatusCode::BAD_GATEWAY,
-        format!("could not decode game {game_id}"),
-    ))?;
-    let other = if game.white == *wallet {
-        game.black
-    } else {
-        game.white
-    };
-    Ok(SetupWager {
-        lamports: game.wager_amount,
-        opponent: (other != Pubkey::default() && other != *wallet).then(|| other.to_string()),
-    })
-}
 
 pub async fn abandon_session(
     State(state): State<AppState>,
@@ -1927,35 +1579,6 @@ fn read_game_snapshot(
     solana::game_account::parse(&data)
 }
 
-const ELO_FEE_LAMPORTS: u64 = 5_000;
-
-/// The platform fee a wagered game created now would pay, 0 when it cannot be read.
-async fn current_platform_fee(state: &AppState) -> u64 {
-    crate::signing::wager_prices::current(&state.config.solana_rpc_url, &state.program_id)
-        .await
-        .map_or(0, |prices| prices.platform_fee_lamports)
-}
-
-fn compute_winner_lamports(
-    wager_lamports: u64,
-    country_fee: u64,
-    operating_cost: u64,
-    has_winner: bool,
-) -> u64 {
-    if !has_winner || wager_lamports == 0 {
-        return 0; // draw or free game: handled on-chain / nothing to distribute
-    }
-    let pot = wager_lamports.saturating_mul(2);
-    let tx_fee = 10_000u64.min(pot);
-    let remaining = pot.saturating_sub(tx_fee);
-    let platform_reimbursement = operating_cost.min(remaining);
-    let remaining = remaining.saturating_sub(platform_reimbursement);
-    let cfee = country_fee.min(remaining);
-    let remaining = remaining.saturating_sub(cfee);
-    let per_player = (ELO_FEE_LAMPORTS / 2).min(remaining / 2);
-    remaining.saturating_sub(per_player.saturating_mul(2))
-}
-
 pub async fn finalize_game(
     State(state): State<AppState>,
     caller: crate::signing::auth::RequireWallet,
@@ -1969,40 +1592,22 @@ pub async fn finalize_game(
     let repo = GameRepository::new(state.store.pool());
     if let Ok(Some(existing)) = repo.get_game(&req.game_id.to_string()).await {
         if existing.status == "completed" {
+            let stake = existing.stake();
+            let platform_fee_units = u64::try_from(existing.fee_units).unwrap_or(0);
             // An empty signature is an off-chain result, not evidence of on-chain settlement.
             if let Some(sig) = existing.finalize_sig.filter(|s| !s.trim().is_empty()) {
                 info!(
                     "[VPS] finalize_game for game {} already completed (sig {sig}) — returning cached result",
                     req.game_id
                 );
-                // The Game account is closed, so its exact fees are gone: estimate them
-                // from today's prices.
-                let (country_fee, operating_cost) = if req.wager_lamports > 0 {
-                    (
-                        current_platform_fee(&state).await,
-                        // `compute_winner_lamports` takes the settlement fee off itself.
-                        crate::signing::wager_prices::NETWORK_COST_LAMPORTS - 10_000,
-                    )
-                } else {
-                    (0, 0)
-                };
-                let winner_lamports = compute_winner_lamports(
-                    req.wager_lamports,
-                    country_fee,
-                    operating_cost,
-                    req.winner.is_some(),
-                );
-                let elo_fee = if req.wager_lamports > 0 {
-                    ELO_FEE_LAMPORTS
-                } else {
-                    0
-                };
                 return Ok(Json(FinalizeResp {
                     sig,
-                    winner_lamports,
-                    country_fee,
-                    operating_cost_lamports: operating_cost,
-                    elo_fee,
+                    payout_units: crate::signing::stake::payout_units(
+                        stake,
+                        platform_fee_units,
+                        existing.winner.is_some(),
+                    ),
+                    platform_fee_units,
                 }));
             }
         }
@@ -2051,9 +1656,18 @@ pub async fn finalize_game(
         None,
         &snap.fee_payer,
         None,
+        snap.usdc_deposit_to(),
     );
-    let sig = tokio::task::spawn_blocking(move || {
-        solana::sign_and_submit(&solana::make_rpc(&rpc_url)?, &session_kp, &[ix])
+    let fee_payer = state.feepayer.clone();
+    let payees = snap
+        .staked_in_usdc
+        .then(|| solana::usdc_accounts::game_payees(&program_id, &snap.white, &snap.black));
+    let sig = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+        let rpc = solana::make_rpc(&rpc_url)?;
+        if let Some(payees) = payees {
+            solana::usdc_accounts::ensure_usdc_accounts(&rpc, fee_payer.next(), &payees)?;
+        }
+        Ok(solana::sign_and_submit(&rpc, &session_kp, &[ix])?)
     })
     .await
     .map_err(|e| {
@@ -2068,8 +1682,12 @@ pub async fn finalize_game(
         (StatusCode::BAD_GATEWAY, msg)
     })?;
     info!(
-        "[FINALIZED] game {} settled — status={} winner={:?} wager_lamports={} payout sig {}",
-        game_id, snap.status, snap.winner, snap.wager_amount, sig
+        "[FINALIZED] game {} settled — status={} winner={:?} stake={:?} payout sig {}",
+        game_id,
+        snap.status,
+        snap.winner,
+        snap.stake(),
+        sig
     );
     let winner_wallet = snap.winner.map(|w| w.to_string());
     if let Ok(record) = state
@@ -2095,13 +1713,6 @@ pub async fn finalize_game(
             .await;
         });
     }
-    let treasury_vault =
-        Pubkey::find_program_address(&[solana::TREASURY_VAULT_SEED], &program_id).0;
-    info!(
-        "[TREASURY] game {} paid {} lamports platform fee + {} lamports operating-cost reimbursement to treasury_vault {}",
-        game_id, snap.country_fee, snap.fees_advanced, treasury_vault
-    );
-
     // The same bookkeeping as automatic settlement: game record, PGN, ratings
     // cache, anti-cheat with tournament context, tournament result, session retirement.
     let sig_str = sig.to_string();
@@ -2117,25 +1728,10 @@ pub async fn finalize_game(
         .await;
     });
 
-    let has_winner = snap.winner.is_some();
-    let winner_lamports = compute_winner_lamports(
-        snap.wager_amount,
-        snap.country_fee,
-        snap.fees_advanced,
-        has_winner,
-    );
-    let elo_fee = if snap.wager_amount > 0 {
-        ELO_FEE_LAMPORTS
-    } else {
-        0
-    };
-
     Ok(Json(FinalizeResp {
         sig: sig.to_string(),
-        winner_lamports,
-        country_fee: snap.country_fee,
-        operating_cost_lamports: snap.fees_advanced,
-        elo_fee,
+        payout_units: snap.payout_units(),
+        platform_fee_units: snap.country_fee,
     }))
 }
 
@@ -2190,8 +1786,6 @@ pub struct FinalizeGameReq {
     pub winner: Option<String>, // "white" | "black" | null (draw)
     pub white_pubkey: String,
     pub black_pubkey: String,
-    #[serde(default)]
-    pub wager_lamports: u64,
 }
 
 #[derive(Serialize)]
@@ -2273,7 +1867,7 @@ pub async fn update_free_rated_result(
         .get_game(&req.game_id.to_string())
         .await
     {
-        if existing.stake_amount > 0.0 {
+        if existing.stake().is_staked() {
             return Err((
                 StatusCode::CONFLICT,
                 format!(
@@ -2315,7 +1909,8 @@ pub async fn update_free_rated_result(
             winner,
             final_fen: None,
             finalize_sig: "",
-            stake_amount: 0.0,
+            stake: crate::signing::stake::Stake::NONE,
+            platform_fee: 0,
         })
         .await
     {
@@ -2357,6 +1952,10 @@ mod tests {
                 8 + <xfchess_game::state::RecoveryIdentity as anchor_lang::Space>::INIT_SPACE,
             ]
         );
+        assert_eq!(
+            SESSION_DELEGATION_SPACE,
+            16 + std::mem::size_of::<xfchess_game::state::SessionDelegation>()
+        );
     }
 
     #[test]
@@ -2364,6 +1963,7 @@ mod tests {
         let req = CreateSessionReq {
             game_id: 12345,
             wallet_pubkey: "test_wallet_pubkey".to_string(),
+            setup: crate::signing::routes::game_setup::SetupReq::Join,
         };
 
         let json = serde_json::to_string(&req);
@@ -2374,7 +1974,7 @@ mod tests {
     fn test_create_session_resp_serialization() {
         let resp = CreateSessionResp {
             session_pubkey: "test_session_pubkey".to_string(),
-            platform_fee_lamports: 0,
+            transaction: String::new(),
         };
 
         let json = serde_json::to_string(&resp);
@@ -2775,7 +2375,6 @@ mod tests {
             winner: Some("white".to_string()),
             white_pubkey: "white_wallet".to_string(),
             black_pubkey: "black_wallet".to_string(),
-            wager_lamports: 0,
         };
 
         let json = serde_json::to_string(&req);
@@ -2807,6 +2406,7 @@ mod tests {
             let req = CreateSessionReq {
                 game_id: id,
                 wallet_pubkey: "test_wallet".to_string(),
+                setup: crate::signing::routes::game_setup::SetupReq::Join,
             };
             assert_eq!(req.game_id, id);
         }
@@ -2818,6 +2418,7 @@ mod tests {
         let req = CreateSessionReq {
             game_id: 12345,
             wallet_pubkey: "test_wallet_pubkey".to_string(),
+            setup: crate::signing::routes::game_setup::SetupReq::Join,
         };
         assert!(!req.wallet_pubkey.is_empty());
     }
@@ -2870,7 +2471,6 @@ mod tests {
                 winner: winner.clone(),
                 white_pubkey: "white_wallet".to_string(),
                 black_pubkey: "black_wallet".to_string(),
-                wager_lamports: 0,
             };
             assert_eq!(req.winner, winner);
         }

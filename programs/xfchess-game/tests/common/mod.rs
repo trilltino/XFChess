@@ -3,7 +3,7 @@ use anchor_lang::{AccountDeserialize, AccountSerialize, InstructionData, Space, 
 use anyhow::Context as _;
 use solana_sdk::{
     account::Account,
-    instruction::{Instruction, InstructionError},
+    instruction::{AccountMeta, Instruction, InstructionError},
     pubkey::Pubkey,
     signature::{Keypair, Signer},
     transaction::{Transaction, TransactionError},
@@ -264,7 +264,7 @@ pub fn config_pda() -> Pubkey {
 pub fn config_fixture(
     review_authority: Pubkey,
     wager_settle_wait_secs: i64,
-    wager_wait_min_lamports: u64,
+    wager_wait_min_units: u64,
 ) -> anyhow::Result<(Pubkey, Account)> {
     let (key, bump) = Pubkey::find_program_address(&[b"config"], &xfchess_game::ID);
     let config = ProgramConfig {
@@ -276,16 +276,16 @@ pub fn config_fixture(
         kyc_authority: Pubkey::new_unique(),
         max_wager_amount: xfchess_game::constants::MAX_WAGER_AMOUNT,
         min_wager_lamports: xfchess_game::constants::MIN_WAGER_LAMPORTS,
-        max_platform_fee_lamports: xfchess_game::constants::MAX_PLATFORM_FEE_LAMPORTS,
+        max_platform_fee_units: xfchess_game::constants::MAX_PLATFORM_FEE_UNITS,
         er_session_fee_lamports: xfchess_game::constants::ER_SESSION_FEE_LAMPORTS,
-        dispute_bond_lamports: xfchess_game::constants::DISPUTE_BOND_LAMPORTS,
+        dispute_bond_units: xfchess_game::constants::DISPUTE_BOND_UNITS,
         dispute_ttl_secs: xfchess_game::constants::DISPUTE_TTL_SECS,
         crank_max_slot_delay: xfchess_game::constants::CRANK_MAX_SLOT_DELAY,
         crank_max_seconds_early: xfchess_game::constants::CRANK_MAX_SECONDS_EARLY,
         bump,
         review_authority,
         wager_settle_wait_secs,
-        wager_wait_min_lamports,
+        wager_wait_min_units,
         min_wager_usd_cents: xfchess_game::constants::DEFAULT_MIN_WAGER_USD_CENTS,
         platform_fee_usd_cents: xfchess_game::constants::DEFAULT_PLATFORM_FEE_USD_CENTS,
         reserved: [0; 8],
@@ -293,31 +293,93 @@ pub fn config_fixture(
     Ok((key, program_account(&config, ProgramConfig::LEN)?))
 }
 
-/// Pyth's SOL/USD account at $250, never stale: a $2 stake is 0.008 SOL, the $0.25 fee 0.001.
-pub fn sol_price_fixture() -> (Pubkey, Account) {
-    use xfchess_game::pricing::*;
-    let mut data = PRICE_UPDATE_DISCRIMINATOR.to_vec();
-    data.extend_from_slice(&[0; 32]);
-    data.push(1);
-    data.extend_from_slice(&SOL_USD_FEED_ID);
-    data.extend_from_slice(&25_000_000_000i64.to_le_bytes());
-    data.extend_from_slice(&0u64.to_le_bytes());
-    data.extend_from_slice(&(-8i32).to_le_bytes());
-    data.extend_from_slice(&(i64::MAX / 2).to_le_bytes());
-    data.resize(134, 0);
-    let account = Account {
-        lamports: 10_000_000,
-        data,
-        owner: PYTH_RECEIVER,
-        ..Default::default()
-    };
-    (SOL_USD_FEED, account)
+/// The network's USDC mint, which every wager and entry fee uses.
+pub fn usdc_mint_fixture() -> (Pubkey, Account) {
+    let mut data = vec![0u8; 82];
+    data[44] = xfchess_game::constants::USDC_DECIMALS;
+    data[45] = 1; // initialized
+    (xfchess_game::constants::USDC_MINT, token_owned(data))
 }
 
-/// The two extra accounts a wagered game must pass.
-pub fn pricing_metas() -> [solana_sdk::instruction::AccountMeta; 2] {
-    [config_pda(), xfchess_game::pricing::SOL_USD_FEED]
-        .map(|key| solana_sdk::instruction::AccountMeta::new_readonly(key, false))
+/// The standard USDC account of `owner`, holding `units`.
+pub fn usdc_account(owner: Pubkey, units: u64) -> (Pubkey, Account) {
+    let mut data = vec![0u8; 165];
+    data[..32].copy_from_slice(xfchess_game::constants::USDC_MINT.as_ref());
+    data[32..64].copy_from_slice(owner.as_ref());
+    data[64..72].copy_from_slice(&units.to_le_bytes());
+    data[108] = 1; // initialized
+    (usdc_address(&owner), token_owned(data))
+}
+
+fn token_owned(data: Vec<u8>) -> Account {
+    Account {
+        lamports: 10_000_000,
+        data,
+        owner: anchor_spl::token::ID,
+        ..Default::default()
+    }
+}
+
+pub fn usdc_address(owner: &Pubkey) -> Pubkey {
+    xfchess_game::common::usdc::account_of(owner)
+}
+
+/// What the standard USDC account of `owner` holds; 0 when there is none.
+pub async fn usdc_of(ctx: &mut ProgramTestContext, owner: Pubkey) -> anyhow::Result<u64> {
+    let Some(account) = ctx.banks_client.get_account(usdc_address(&owner)).await? else {
+        return Ok(0);
+    };
+    let bytes = account.data.get(64..72).context("a token account")?;
+    Ok(u64::from_le_bytes(bytes.try_into()?))
+}
+
+/// The extra accounts of `usdc::pay_in`.
+pub fn pay_in_metas(from: &Pubkey, escrow: &Pubkey) -> Vec<AccountMeta> {
+    vec![
+        AccountMeta::new_readonly(xfchess_game::constants::USDC_MINT, false),
+        AccountMeta::new(usdc_address(from), false),
+        AccountMeta::new(usdc_address(escrow), false),
+        AccountMeta::new_readonly(anchor_spl::token::ID, false),
+    ]
+}
+
+/// The extra accounts of a wagered create: the settings, then the stake.
+pub fn stake_metas(from: &Pubkey, escrow: &Pubkey) -> Vec<AccountMeta> {
+    let mut metas = vec![AccountMeta::new_readonly(config_pda(), false)];
+    metas.extend(pay_in_metas(from, escrow));
+    metas
+}
+
+/// The extra accounts of `usdc::GamePayout`, with the treasury's.
+pub fn payout_metas(
+    game_id: u64,
+    white: &Pubkey,
+    black: &Pubkey,
+    fee_payer: Pubkey,
+) -> Vec<AccountMeta> {
+    let pda = |seeds: &[&[u8]]| Pubkey::find_program_address(seeds, &xfchess_game::ID).0;
+    let escrow = pda(&[b"escrow", &game_id.to_le_bytes()]);
+    vec![
+        AccountMeta::new_readonly(xfchess_game::constants::USDC_MINT, false),
+        AccountMeta::new_readonly(anchor_spl::token::ID, false),
+        AccountMeta::new(usdc_address(&escrow), false),
+        AccountMeta::new(usdc_address(white), false),
+        AccountMeta::new(usdc_address(black), false),
+        AccountMeta::new(fee_payer, false),
+        AccountMeta::new(usdc_address(&pda(&[b"treasury_vault"])), false),
+    ]
+}
+
+/// The recovery record, then the payout accounts: everything a payout instruction adds.
+pub fn recovery_and_payout_metas(
+    game_id: u64,
+    white: &Pubkey,
+    black: &Pubkey,
+    fee_payer: Pubkey,
+) -> Vec<AccountMeta> {
+    let mut metas = vec![AccountMeta::new(recovery_identity_pda(game_id).0, false)];
+    metas.extend(payout_metas(game_id, white, black, fee_payer));
+    metas
 }
 
 /// Starts the program with `accounts`. A settings account without a review key or a wait
@@ -328,7 +390,12 @@ pub async fn start(mut accounts: Vec<(Pubkey, Account)>) -> ProgramTestContext {
             accounts.push(config);
         }
     }
-    accounts.push(sol_price_fixture());
+    if !accounts
+        .iter()
+        .any(|(key, _)| *key == xfchess_game::constants::USDC_MINT)
+    {
+        accounts.push(usdc_mint_fixture());
+    }
     start_bare(accounts).await
 }
 

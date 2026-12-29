@@ -54,21 +54,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn format_sol_dynamic_zero() {
-        assert_eq!(GameOverPayoutInfo::format_sol_dynamic(0.0), "0 SOL");
-    }
-
-    #[test]
-    fn format_sol_dynamic_sub_millisol_uses_six_decimals() {
-        // 300_000 lamports = 0.0003 SOL — would round to "0.000 SOL" at 3dp.
-        let sol = 300_000.0 / 1_000_000_000.0;
-        assert_eq!(GameOverPayoutInfo::format_sol_dynamic(sol), "0.000300 SOL");
-    }
-
-    #[test]
-    fn format_sol_dynamic_wager_sized_uses_three_decimals() {
-        let sol = 1_000_000.0 / 1_000_000_000.0; // MIN_WAGER_LAMPORTS
-        assert_eq!(GameOverPayoutInfo::format_sol_dynamic(sol), "0.001 SOL");
+    fn the_payout_is_the_pot_less_the_fee_and_a_draw_splits_it() {
+        let mut info = GameOverPayoutInfo {
+            wager_amount: 5_000_000,
+            platform_fee_units: Some(250_000),
+            ..Default::default()
+        };
+        assert_eq!(info.received_units(), 9_750_000);
+        info.is_draw = true;
+        assert_eq!(info.received_units(), 4_875_000);
+        info.is_draw = false;
+        info.payout_units = 9_700_000;
+        assert_eq!(info.received_units(), 9_700_000);
     }
 
     #[test]
@@ -110,8 +107,9 @@ mod tests {
     }
 
     #[test]
-    fn fetch_game_payout_info_estimate_is_unconfirmed() {
+    fn the_fee_and_payout_start_unknown() {
         let info = GameOverPayoutInfo::default();
-        assert!(!info.fee_breakdown_confirmed);
+        assert_eq!(info.platform_fee_units, None);
+        assert!(!info.payout_confirmed);
     }
 }

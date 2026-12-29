@@ -1,5 +1,4 @@
 use crate::account_ix::session_guards;
-use crate::common::escrow::debit_program_pda;
 use crate::constants::*;
 use crate::errors::*;
 use crate::state::*;
@@ -66,7 +65,7 @@ pub struct SessionJoinGameCore<'info> {
     pub game: Box<Account<'info, Game>>,
 
     #[account(mut, seeds = [WAGER_ESCROW_SEED, &game_id.to_le_bytes()], bump)]
-    /// CHECK: canonical escrow PDA receives the wager from the authenticated program-owned vault.
+    /// CHECK: canonical escrow PDA, unused: event games carry no stake. Kept for the interface.
     pub escrow_pda: UncheckedAccount<'info>,
 
     #[account(seeds = [PROFILE_SEED, game.white.as_ref()], bump)]
@@ -108,6 +107,7 @@ pub fn handler(ctx: Context<SessionJoinGameCore>, tournament_id: u64, _game_id: 
         GameErrorCode::GameAlreadyFull
     );
     require!(game.white != player_key, GameErrorCode::CannotPlaySelf);
+    require!(game.wager_amount == 0, GameErrorCode::NoStakesInEventGames);
 
     let final_fee = game.country_fee;
 
@@ -132,14 +132,6 @@ pub fn handler(ctx: Context<SessionJoinGameCore>, tournament_id: u64, _game_id: 
     game.country_fee = final_fee;
     #[cfg(feature = "move-validation")]
     crate::fide::start_account_clock(&game.to_account_info(), game, now)?;
-
-    if game.wager_token.is_none() {
-        debit_program_pda(
-            &delegation.to_account_info(),
-            &ctx.accounts.escrow_pda.to_account_info(),
-            game.wager_amount,
-        )?;
-    }
 
     delegation.total_spent =
         session_guards::checked_session_total(delegation.total_spent, total_cost)?;

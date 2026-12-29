@@ -37,12 +37,12 @@ export const PAGE_METADATA: Record<string, PageMetadata> = {
   howToPlay: page(
     '/how-to-play',
     'How to Play',
-    'Install XFChess, learn the controls, and play the computer, a friend, or a game for devnet test SOL.',
+    'Install XFChess, learn the controls, and play the computer, a friend, or a game for devnet test USDC.',
   ),
   features: page(
     '/features',
     'Features',
-    'Computer opponents, online games with friends, and wagered chess on Solana devnet — see what XFChess offers.',
+    'Computer opponents, online games with friends, and chess using free Solana devnet test USDC with no cash value — see what XFChess offers.',
   ),
 };
 

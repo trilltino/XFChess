@@ -1,4 +1,5 @@
 use super::*;
+use xfchess_platform_api::money::{amount, usdc};
 
 pub(super) fn render_solana_connect_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext) {
     // Back button + header
@@ -103,7 +104,15 @@ pub(super) fn render_solana_connect_panel(ui: &mut egui::Ui, cx: &mut MainMenuUI
     } else if wallet_connected {
         ui.add_space(SP + 6.0);
 
-        if item(ui, "Wagered PVP", W) {
+        if item(
+            ui,
+            if crate::core::IS_DEVNET {
+                "Play for Test USDC"
+            } else {
+                "Play for USDC"
+            },
+            W,
+        ) {
             #[cfg(feature = "solana")]
             {
                 // create_game/join_game require an existing PlayerProfile; complete the
@@ -121,10 +130,9 @@ pub(super) fn render_solana_connect_panel(ui: &mut egui::Ui, cx: &mut MainMenuUI
                         lobby.allow_create = true;
                         // Reset stale create-game status on fresh menu entry.
                         lobby.status = crate::multiplayer::solana::lobby::LobbyStatus::Idle;
-                        // Always start the wager at $0 — don't carry over whatever
-                        // amount was left typed in from a previous visit.
-                        lobby.wager_sol = 0.0;
-                        lobby.wager_amount_input.clear();
+                        // Always start free — don't carry over the stake from a previous visit.
+                        lobby.stake_units = 0;
+                        lobby.custom_stake_input.clear();
                     }
                     cx.menu_state.set(crate::core::MenuState::SolanaLobby);
                 }
@@ -134,7 +142,15 @@ pub(super) fn render_solana_connect_panel(ui: &mut egui::Ui, cx: &mut MainMenuUI
         }
         ui.add_space(SP);
 
-        if item(ui, "Find Wagered Game", W) {
+        if item(
+            ui,
+            if crate::core::IS_DEVNET {
+                "Find Test USDC Game"
+            } else {
+                "Find USDC Game"
+            },
+            W,
+        ) {
             #[cfg(feature = "solana")]
             {
                 // Same profile gate as "Wagered PVP" above — `join_game` also
@@ -170,7 +186,7 @@ pub(super) fn render_solana_connect_panel(ui: &mut egui::Ui, cx: &mut MainMenuUI
     } else {
         ui.add_space(8.0);
         ui.label(
-            egui::RichText::new("Connect a Solana wallet to wager devnet test SOL")
+            egui::RichText::new("Connect a Solana wallet to play with test USDC (no cash value)")
                 .size(crate::ui::responsive::small(8.6))
                 .color(egui::Color32::from_rgb(130, 130, 150))
                 .italics(),
@@ -302,7 +318,7 @@ pub(super) fn render_profile_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
             });
         }
 
-        // SOL balance — always shown once connected
+        // USDC balance — always shown once connected
         {
             let data = cx.wallet_bridge.data.lock();
             ui.add_space(2.0);
@@ -312,26 +328,17 @@ pub(super) fn render_profile_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
                         .size(crate::ui::responsive::small(9.0))
                         .color(egui::Color32::from_rgb(120, 140, 170)),
                 );
-                let sol_text = format!("{:.4} SOL", data.sol_balance);
-                let sol_color = if data.sol_balance > 0.0 {
+                let units = data.balance.usdc_units;
+                let color = if units > 0 {
                     egui::Color32::from_rgb(140, 220, 140)
                 } else {
                     egui::Color32::from_rgb(140, 140, 150)
                 };
                 ui.label(
-                    egui::RichText::new(&sol_text)
+                    egui::RichText::new(usdc(units))
                         .size(crate::ui::responsive::small(11.0))
-                        .color(sol_color),
+                        .color(color),
                 );
-                if let Some(usd) = data.usd_balance {
-                    if usd > 0.0 {
-                        ui.label(
-                            egui::RichText::new(format!("(${:.2})", usd))
-                                .size(crate::ui::responsive::small(9.0))
-                                .color(egui::Color32::from_rgb(140, 160, 140)),
-                        );
-                    }
-                }
             });
         }
 
@@ -386,8 +393,7 @@ pub(super) fn render_profile_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
             cx.wallet_bridge.balance_rx = None;
             {
                 let mut d = cx.wallet_bridge.data.lock();
-                d.sol_balance = 0.0;
-                d.usd_balance = None;
+                d.balance = Default::default();
                 d.balance_loaded = false;
             }
             #[cfg(feature = "solana")]
@@ -478,8 +484,7 @@ pub(super) fn render_profile_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
             // Reset balance display so user sees it's refreshing
             {
                 let mut d = cx.wallet_bridge.data.lock();
-                d.sol_balance = 0.0;
-                d.usd_balance = None;
+                d.balance = Default::default();
                 d.balance_loaded = false;
             }
         }
@@ -522,7 +527,8 @@ pub(super) fn render_profile_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext
     }
 }
 
-pub(super) const FAUCET_URL: &str = "https://faucet.solana.com";
+/// Where players get test USDC.
+pub(in super::super) const FAUCET_URL: &str = "https://faucet.circle.com";
 
 pub(super) const COPIED_FLASH_SECS: f64 = 1.6;
 
@@ -549,11 +555,6 @@ pub fn render_wallet_hud(ctx: &egui::Context, cx: &mut MainMenuUIContext) {
         .filter(|s| !s.is_empty());
 
     #[cfg(feature = "solana")]
-    let sol_balance = cx.solana_state.as_ref().map(|s| s.balance).unwrap_or(0.0);
-    #[cfg(not(feature = "solana"))]
-    let sol_balance = cx.wallet_bridge.data.lock().sol_balance;
-
-    #[cfg(feature = "solana")]
     let connected = cx
         .solana_state
         .as_ref()
@@ -567,55 +568,25 @@ pub fn render_wallet_hud(ctx: &egui::Context, cx: &mut MainMenuUIContext) {
         return;
     }
 
-    let (sol_usd_rate, sol_gbp_rate, balance_loaded) = {
+    let (balance, balance_loaded) = {
         let d = cx.wallet_bridge.data.lock();
-        (d.sol_usd_rate, d.sol_gbp_rate, d.balance_loaded)
+        (d.balance, d.balance_loaded)
     };
-
-    // 0 = USD (default — the primary display currency throughout the app),
-    // 1 = SOL, 2 = GBP — persisted in egui temp storage across frames.
-    let currency_id = egui::Id::new("balance_currency");
-    let currency_mode = ctx.data(|d| d.get_temp::<u8>(currency_id).unwrap_or(0));
-
-    let sol_text = if crate::core::IS_DEVNET {
-        format!("{sol_balance:.3} devnet SOL")
-    } else {
-        format!("{sol_balance:.3} SOL")
-    };
-    // Devnet SOL has no price, so there is nothing to switch between.
-    let has_rates = sol_usd_rate > 0.0 || sol_gbp_rate > 0.0;
 
     // Fetch is in flight (fresh connect / manual refresh) — show a loading
-    // state instead of a stale/default "$0.00" that reads as a real balance.
+    // state instead of a stale zero that reads as a real balance.
     let (balance_text, balance_color) = if !balance_loaded {
         (
             "Updating…".to_string(),
             egui::Color32::from_rgb(160, 170, 190),
         )
     } else {
-        match currency_mode {
-            1 => (sol_text, egui::Color32::from_rgb(20, 241, 149)),
-            2 => {
-                if sol_gbp_rate > 0.0 {
-                    (
-                        format!("£{:.2}", sol_balance * sol_gbp_rate),
-                        egui::Color32::from_rgb(20, 241, 149),
-                    )
-                } else {
-                    (sol_text, egui::Color32::from_rgb(20, 241, 149))
-                }
-            }
-            _ => {
-                if sol_usd_rate > 0.0 {
-                    (
-                        format!("${:.2}", sol_balance * sol_usd_rate),
-                        egui::Color32::from_rgb(20, 241, 149),
-                    )
-                } else {
-                    (sol_text, egui::Color32::from_rgb(20, 241, 149))
-                }
-            }
-        }
+        let text = if crate::core::IS_DEVNET {
+            format!("{} test USDC", amount(balance.usdc_units))
+        } else {
+            usdc(balance.usdc_units)
+        };
+        (text, egui::Color32::from_rgb(20, 241, 149))
     };
 
     let (corner, padding) = if crate::ui::responsive::is_compact(ctx) {
@@ -672,8 +643,8 @@ pub fn render_wallet_hud(ctx: &egui::Context, cx: &mut MainMenuUIContext) {
 
                             let resp = resp.on_hover_text(format!(
                                 "Click to copy your wallet address\n{pk}\n\n\
-                                 Out of SOL? Paste it into {FAUCET_URL} for free devnet \
-                                 SOL, then come back and play."
+                                 Out of test USDC? Paste it into {FAUCET_URL} (choose \
+                                 Solana Devnet), then come back and play."
                             ));
 
                             if resp.clicked() {
@@ -705,23 +676,12 @@ pub fn render_wallet_hud(ctx: &egui::Context, cx: &mut MainMenuUIContext) {
                         ui.separator();
                         ui.add_space(8.0);
 
-                        // Clickable balance — cycles SOL → USD → GBP on each click.
-                        let bal_resp = ui.add(
-                            egui::Button::new(
-                                egui::RichText::new(&balance_text)
-                                    .size(15.0)
-                                    .color(balance_color)
-                                    .strong(),
-                            )
-                            .fill(egui::Color32::TRANSPARENT)
-                            .stroke(egui::Stroke::NONE),
+                        ui.label(
+                            egui::RichText::new(&balance_text)
+                                .size(15.0)
+                                .color(balance_color)
+                                .strong(),
                         );
-                        if has_rates && bal_resp.clicked() {
-                            ctx.data_mut(|d| d.insert_temp(currency_id, (currency_mode + 1) % 3));
-                        }
-                        if has_rates && bal_resp.hovered() {
-                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                        }
                     }
                 });
             });

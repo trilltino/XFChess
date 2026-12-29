@@ -133,11 +133,11 @@ pub(super) fn poll_lobby_tasks(
         match rx.try_recv() {
             Ok(Ok(game_id)) => {
                 sync.game_id = Some(game_id);
-                sync.wager_amount = lobby.wager_lamports();
+                sync.wager_amount = lobby.stake_units;
                 // Zero-stake games need no ER delegation and must accept moves immediately.
-                sync.requires_delegation = lobby.wager_lamports() > 0;
-                competitive.wager_lamports = lobby.wager_lamports();
-                competitive.stake_amount = lobby.wager_lamports();
+                sync.requires_delegation = lobby.stake_units > 0;
+                competitive.wager_units = lobby.stake_units;
+                competitive.stake_units = lobby.stake_units;
                 competitive.game_id = Some(game_id);
                 competitive.active = true;
                 lobby.status = LobbyStatus::Success(game_id);
@@ -145,7 +145,7 @@ pub(super) fn poll_lobby_tasks(
                 crate::multiplayer::network::game_id_store::set(game_id);
                 rollup_manager.assign_game(game_id);
                 rollup_manager.is_creator = lobby.mode == LobbyMode::Create;
-                rollup_manager.used_global_session = lobby.last_attempt_used_global_session;
+                rollup_manager.used_global_session = false;
                 info!(
                     "[LOBBY] Active game_id {} stored globally (rollup updated, is_creator={}, used_global_session={})",
                     game_id, rollup_manager.is_creator, rollup_manager.used_global_session
@@ -154,7 +154,7 @@ pub(super) fn poll_lobby_tasks(
                 if lobby.mode == LobbyMode::Create {
                     // Announce all on-chain games through the P2P relay; zero-stake games use
                     // the P2P tag for the ordinary browse list.
-                    let is_wagered = lobby.wager_sol > 0.0;
+                    let is_wagered = lobby.stake_units > 0;
                     let game_type = if is_wagered { "solana_wager" } else { "P2P" };
                     let display_name = lobby
                         .cached_display_name
@@ -170,7 +170,7 @@ pub(super) fn poll_lobby_tasks(
                             game_id.to_string(),
                             &host_node_id,
                             &display_name,
-                            lobby.wager_sol as f64,
+                            lobby.stake_units,
                             game_type,
                             lobby.time_control_base,
                             lobby.time_control_inc as u16,
@@ -188,7 +188,7 @@ pub(super) fn poll_lobby_tasks(
                             game_id.to_string(),
                             &host_node_id,
                             &display_name,
-                            lobby.wager_sol as f64,
+                            lobby.stake_units,
                             game_type,
                             lobby.time_control_base,
                             lobby.time_control_inc as u16,
@@ -216,7 +216,7 @@ pub(super) fn poll_lobby_tasks(
                         // and establishes transport even when on-chain join succeeds first.
                         p2p_vps.hosting_game_id = Some(game_id.to_string());
                         p2p_vps.hosting_node_id = Some(host_node_id.clone());
-                        p2p_vps.hosting_stake_amount = lobby.wager_sol as f64;
+                        p2p_vps.hosting_stake_units = lobby.stake_units;
                         p2p_vps.hosting_base_secs = lobby.time_control_base;
                         p2p_vps.hosting_inc = lobby.time_control_inc as u16;
                         p2p_vps.host_poll_last = None; // poll immediately
@@ -285,9 +285,11 @@ pub(super) fn poll_lobby_tasks(
     // Poll lookup receiver.
     if let Some(ref mut rx) = lobby.lookup_rx {
         match rx.try_recv() {
-            Ok(Ok((wager_lamports, game_id))) => {
-                let wager_sol = wager_lamports as f64 / 1_000_000_000.0;
-                lobby.status = LobbyStatus::Fetched { wager_sol, game_id };
+            Ok(Ok((stake_units, game_id))) => {
+                lobby.status = LobbyStatus::Fetched {
+                    stake_units,
+                    game_id,
+                };
                 lobby.lookup_rx = None;
             }
             Ok(Err(e)) => {
@@ -308,14 +310,10 @@ pub(super) fn sync_from_solana_state(
     mut lobby: ResMut<SolanaLobbyState>,
     region: Res<crate::multiplayer::social::BackendRegion>,
 ) {
-    lobby.cached_balance = solana.balance;
+    lobby.cached_spendable_units = solana.spendable_units;
+    lobby.cached_usdc_units = solana.usdc_units;
     lobby.cached_rpc_url = DEVNET_RPC_URL.to_string();
     lobby.cached_elo = solana.cached_elo;
-    // This field is the game-creation enforcement point for disabling cached
-    // global-session keys, regardless of wallet-level session state.
-    let _ = &solana.global_session_active;
-    let _ = &solana.global_session_keypair;
-    lobby.cached_global_session_keypair_bytes = None;
     if !region.tag.is_empty() {
         lobby.cached_region = Some(region.tag.clone());
     }

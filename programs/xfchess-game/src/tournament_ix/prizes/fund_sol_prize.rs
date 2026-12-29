@@ -24,51 +24,8 @@ pub struct FundSolPrize<'info> {
     pub system_program: Program<'info, System>,
 }
 
-pub fn handler(ctx: Context<FundSolPrize>, tournament_id: u64, amount: u64) -> Result<()> {
-    let tournament = &mut ctx.accounts.tournament;
-    require!(
-        tournament.tournament_id == tournament_id,
-        GameErrorCode::UnauthorizedAccess
-    );
-    // Funding is once-only, so any other signer could lock in a token prize
-    // first and block the real one; a cancellation also refunds the host, not
-    // the funder.
-    require_keys_eq!(
-        ctx.accounts.operator.key(),
-        tournament.authority,
-        GameErrorCode::NotTournamentAuthority
-    );
-    require!(amount > 0, GameErrorCode::InvalidArgument);
-    require!(
-        tournament.status == TournamentStatus::Registration,
-        GameErrorCode::TournamentNotInRegistration
-    );
-    require!(
-        tournament.prize_pool == 0,
-        GameErrorCode::PrizeAlreadyFunded
-    );
-    require!(
-        tournament.num_registered_players == 0,
-        GameErrorCode::PrizeAlreadyFunded
-    );
-
-    anchor_lang::system_program::transfer(
-        CpiContext::new(
-            System::id(),
-            anchor_lang::system_program::Transfer {
-                from: ctx.accounts.operator.to_account_info(),
-                to: ctx.accounts.escrow_pda.to_account_info(),
-            },
-        ),
-        amount,
-    )?;
-
-    tournament.prize_pool = amount;
-
-    msg!(
-        "Guaranteed SOL prize of {} lamports locked for tournament {}",
-        amount,
-        tournament_id
-    );
-    Ok(())
+/// Prizes are in USDC now (`fund_usdc_prize`). Kept, always refusing, so an older server
+/// gets a clear answer; prizes already funded in SOL are still paid.
+pub fn handler(_ctx: Context<FundSolPrize>, _tournament_id: u64, _amount: u64) -> Result<()> {
+    err!(GameErrorCode::SolMoneyRetired)
 }

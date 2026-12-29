@@ -3,13 +3,14 @@ import { listTournaments, type TournamentSummaryResponse } from '../../lib/api';
 import { SeoHead } from '../../components/SeoHead';
 import { PAGE_METADATA } from '../../lib/seo/metadata';
 
+/** USDC units (millionths) as "5.00 USDC". Part of a cent is dropped, never rounded up. */
+function usdc(units: number): string {
+    return `${(Math.floor(units / 10_000) / 100).toFixed(2)} USDC`;
+}
 
-const LAMPORTS_PER_SOL = 1_000_000_000;
-
-function sol(lamports: number): string {
-    if (!lamports) return 'Free';
-    const amount = lamports / LAMPORTS_PER_SOL;
-    return `${amount < 0.01 ? amount.toFixed(4) : amount.toFixed(2)} SOL`;
+function entryLabel(units: number | null): string {
+    if (units === null) return 'Closed';
+    return units === 0 ? 'Free entry' : `${usdc(units)} entry`;
 }
 
 /** "Sat 6 Sep · 19:00" in the viewer's own timezone. */
@@ -179,8 +180,8 @@ function EventRow({ t, now, live }: { t: TournamentSummaryResponse; now: number;
             </div>
 
             <div className="cal-money">
-                <span className="cal-pot">{sol(t.prize_pool)}</span>
-                <span className="cal-sub">{sol(t.entry_fee_lamports)} entry</span>
+                <span className="cal-pot">{t.prize_units > 0 ? usdc(t.prize_units) : 'No prize'}</span>
+                <span className="cal-sub">{entryLabel(t.entry_fee_units)}</span>
             </div>
         </div>
     );

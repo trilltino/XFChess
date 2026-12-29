@@ -17,7 +17,7 @@ use solana_sdk::pubkey::Pubkey;
 use tokio::sync::oneshot;
 use xfchess_game::state::{Game, GameStatus};
 
-use crate::solana::instructions::{GAME_SEED, PROGRAM_ID, WAGER_ESCROW_SEED};
+use crate::solana::instructions::{usdc_account, GAME_SEED, PROGRAM_ID, WAGER_ESCROW_SEED};
 
 /// Mirrors the program's `cancel` rule for an active game with moves
 /// (`game_ix/cancel.rs`: 24 hours since `updated_at`).
@@ -49,7 +49,10 @@ pub enum RecoveryAction {
 #[derive(Debug, Clone)]
 pub struct ReclaimableWager {
     pub game_id: u64,
-    pub wager_lamports: u64,
+    /// Per player, in the smallest unit of the currency the game was staked in.
+    pub wager_units: u64,
+    /// False for a game from before stakes were in USDC.
+    pub in_usdc: bool,
     pub action: RecoveryAction,
     pub updated_at: i64,
     /// Seconds until an active game becomes cancellable as abandoned, when
@@ -68,11 +71,11 @@ pub struct WagerScan {
 }
 
 /// Decide what, if anything, `wallet` can still do about `game`'s escrow.
-/// `escrow_lamports` is the current balance of the game's escrow PDA.
+/// `escrow_held` is what the game's escrow still holds ([`escrow_holds`]).
 pub fn classify(
     game: &Game,
     wallet: &Pubkey,
-    escrow_lamports: u64,
+    escrow_held: u64,
     owned_by_program: bool,
     now: i64,
 ) -> Option<ReclaimableWager> {
@@ -83,7 +86,8 @@ pub fn classify(
     }
     let entry = |action, cancellable_in_secs| ReclaimableWager {
         game_id: game.game_id,
-        wager_lamports: game.wager_amount,
+        wager_units: game.wager_amount,
+        in_usdc: game.wager_token.is_some(),
         action,
         updated_at: game.updated_at,
         cancellable_in_secs,
@@ -116,10 +120,10 @@ pub fn classify(
                 ))
             }
         }
-        GameStatus::Cancelled if escrow_lamports >= game.wager_amount => {
+        GameStatus::Cancelled if escrow_held >= game.wager_amount => {
             Some(entry(RecoveryAction::CompleteCancellation, None))
         }
-        GameStatus::Finished if escrow_lamports > 0 => {
+        GameStatus::Finished if escrow_held > 0 => {
             Some(entry(RecoveryAction::CompleteSettlement, None))
         }
         _ => None,
@@ -135,6 +139,27 @@ pub fn decode_game(data: &[u8]) -> Option<Game> {
 
 pub fn escrow_pda(program_id: &Pubkey, game_id: u64) -> Pubkey {
     Pubkey::find_program_address(&[WAGER_ESCROW_SEED, &game_id.to_le_bytes()], program_id).0
+}
+
+/// What the escrow still holds of the stakes: USDC units, or lamports for a game from
+/// before stakes were in USDC.
+pub fn escrow_holds(rpc: &RpcClient, program_id: &Pubkey, game: &Game) -> Result<u64, String> {
+    let escrow = escrow_pda(program_id, game.game_id);
+    if game.wager_token.is_none() {
+        return rpc.get_balance(&escrow).map_err(|e| e.to_string());
+    }
+    let account = rpc
+        .get_account_with_commitment(&usdc_account(&escrow), CommitmentConfig::confirmed())
+        .map_err(|e| e.to_string())?
+        .value;
+    account.map_or(Ok(0), |account| {
+        token_amount(&account.data).ok_or_else(|| "unreadable USDC account".to_string())
+    })
+}
+
+/// The amount in an SPL token account: a u64 after its mint and owner.
+fn token_amount(data: &[u8]) -> Option<u64> {
+    Some(u64::from_le_bytes(data.get(64..72)?.try_into().ok()?))
 }
 
 pub fn game_pda(program_id: &Pubkey, game_id: u64) -> Pubkey {
@@ -337,8 +362,8 @@ fn scan(wallet: &Pubkey, rpc_url: &str) -> WagerScan {
 
     for (game, owned_by_program) in games {
         let escrow = if matches!(game.status, GameStatus::Cancelled | GameStatus::Finished) {
-            match rpc.get_balance(&escrow_pda(&program_id, game.game_id)) {
-                Ok(lamports) => lamports,
+            match escrow_holds(&rpc, &program_id, &game) {
+                Ok(held) => held,
                 Err(e) => {
                     out.complete = false;
                     out.errors
@@ -424,6 +449,14 @@ mod tests {
         assert!(decode_game(&[0u8; 300]).is_none());
 
         Ok(())
+    }
+
+    #[test]
+    fn reads_the_amount_of_a_usdc_escrow() {
+        let mut data = [0u8; 165];
+        data[64..72].copy_from_slice(&10_000_000u64.to_le_bytes());
+        assert_eq!(token_amount(&data), Some(10_000_000));
+        assert_eq!(token_amount(&data[..70]), None);
     }
 
     #[test]

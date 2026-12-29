@@ -152,6 +152,10 @@ pub fn parse_swiss_progress(data: &[u8]) -> Result<SwissChainProgress, String> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrizeLedger {
     pub authority: solana_sdk::pubkey::Pubkey,
+    pub entry_fee: u64,
+    /// The entry fee is in USDC units. `false`: an event from before USDC, in lamports.
+    pub entry_fee_in_usdc: bool,
+    /// Lamports of an old SOL prize; zero since prizes are USDC only.
     pub prize_pool: u64,
     pub num_registered_players: u16,
     pub status: u8,
@@ -169,6 +173,11 @@ impl PrizeLedger {
     /// funded it, or the authority for a prize funded before sponsors were recorded.
     pub fn usdc_refund_recipient(&self) -> solana_sdk::pubkey::Pubkey {
         self.usdc_prize_sponsor.unwrap_or(self.authority)
+    }
+
+    /// Whether players paid their entry in USDC.
+    pub fn has_usdc_entry_fee(&self) -> bool {
+        self.entry_fee > 0 && self.entry_fee_in_usdc
     }
 
     /// Whether this tournament pays a USDC prize that is sitting in escrow.
@@ -198,7 +207,8 @@ pub fn parse_prize_ledger(data: &[u8]) -> Result<PrizeLedger, String> {
     c.take(8)?; // tournament_id
     let authority = c.pubkey()?;
     c.skip_string()?; // name
-    c.take(8 * 2)?; // entry_fee, platform_fee
+    let entry_fee = c.u64()?;
+    c.take(8)?; // platform_fee
     let prize_pool = c.u64()?;
     c.take(2 * 2)?; // max_players, player_count
     let num_registered_players = c.u16()?;
@@ -235,8 +245,18 @@ pub fn parse_prize_ledger(data: &[u8]) -> Result<PrizeLedger, String> {
     let usdc_prize_funded = c.u8()? != 0;
     c.take(32)?; // host_treasury
     let usdc_prize_sponsor = c.option_pubkey()?;
+    c.take(1)?; // payout_type
+    if c.u8()? == 1 {
+        c.take(8 + 8)?; // vesting_params: start_time, duration_seconds
+        c.skip_option(8)?; // cliff_seconds
+    }
+    c.take(8 + 2 + 1 + 16)?; // time control, winner_takes_all, round_boards_reported
+                             // Zero bytes in an account written before the field existed.
+    let entry_fee_in_usdc = c.u8().is_ok_and(|flag| flag != 0);
     Ok(PrizeLedger {
         authority,
+        entry_fee,
+        entry_fee_in_usdc,
         prize_pool,
         num_registered_players,
         status,
@@ -514,6 +534,7 @@ mod tests {
             authority: Pubkey::new_unique(),
             name: "Autumn Open".into(),
             entry_fee: 1,
+            entry_fee_in_usdc: true,
             platform_fee: 2,
             prize_pool: 3,
             max_players: 8,

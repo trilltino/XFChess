@@ -21,7 +21,7 @@ pub struct ClaimStaleDispute<'info> {
     pub system_program: Program<'info, System>,
 }
 
-pub fn handler(ctx: Context<ClaimStaleDispute>, game_id: u64) -> Result<()> {
+pub fn handler<'info>(ctx: Context<'info, ClaimStaleDispute<'info>>, game_id: u64) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
     require!(
         ctx.accounts.dispute_record.status == DisputeStatus::Pending,
@@ -50,16 +50,25 @@ pub fn handler(ctx: Context<ClaimStaleDispute>, game_id: u64) -> Result<()> {
         }
         ctx.accounts.game.status = GameStatus::Finished;
         if bond > 0 {
-            let dispute_info = ctx.accounts.dispute_record.to_account_info();
-            let dest = if challenger == game_white {
-                ctx.accounts.white_authority.as_ref()
-            } else {
-                ctx.accounts.black_authority.as_ref()
-            };
-            escrow::debit_program_pda(&dispute_info, dest, bond)?;
+            super::resolve::pay_bond(
+                &ctx.accounts.game,
+                ctx.remaining_accounts,
+                &ctx.accounts.escrow_pda,
+                escrow_bump,
+                &ctx.accounts.dispute_record.to_account_info(),
+                &ctx.accounts.white_authority,
+                &ctx.accounts.black_authority,
+                challenger == game_white,
+                bond,
+            )?;
         }
         return Ok(());
     }
+    // Games in USDC can only be disputed once they have a result.
+    require!(
+        !crate::common::usdc::is_usdc_game(&ctx.accounts.game)?,
+        GameErrorCode::InvalidGameStatus
+    );
 
     {
         let dispute = &mut ctx.accounts.dispute_record;

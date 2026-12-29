@@ -9,10 +9,7 @@ use solana_sdk::pubkey::Pubkey;
 use tokio::sync::oneshot;
 
 use crate::multiplayer::solana::integration::state::DEVNET_RPC_URL;
-use crate::solana::instructions::{
-    accept_draw_ix, authorize_session_key_ix, create_game_ix, join_game_ix, offer_draw_ix,
-    GAME_SEED, PROGRAM_ID as SOLANA_PROGRAM_ID,
-};
+use crate::solana::instructions::{GAME_SEED, PROGRAM_ID as SOLANA_PROGRAM_ID};
 
 mod cancel;
 mod create;
@@ -67,7 +64,7 @@ pub enum LobbyStatus {
     Pending,
     Success(u64),
     Fetched {
-        wager_sol: f64,
+        stake_units: u64,
         game_id: u64,
     },
     WaitingForOpponent {
@@ -101,8 +98,10 @@ pub enum LobbyStatus {
 pub struct SolanaLobbyState {
     pub mode: LobbyMode,
     pub allow_create: bool,
-    pub wager_sol: f32,
-    pub wager_amount_input: String,
+    /// Per player, in USDC units; 0 for a free game.
+    pub stake_units: u64,
+    /// The typed stake while it is not one of the offered ones.
+    pub custom_stake_input: String,
     pub match_type: u8,
     pub game_id_input: String,
     pub status: LobbyStatus,
@@ -113,11 +112,11 @@ pub struct SolanaLobbyState {
     pub cancel_rx: Option<oneshot::Receiver<Result<CancelOutcome, String>>>,
     pub money_flow: crate::multiplayer::solana::money_flow::MoneyFlowState,
     // Cached from SolanaIntegrationState each frame.
-    pub cached_balance: f64,
+    /// What a stake can be paid from, in USDC units.
+    pub cached_spendable_units: u64,
+    pub cached_usdc_units: u64,
     pub cached_keypair_bytes: Option<Vec<u8>>,
     pub cached_rpc_url: String,
-    pub cached_global_session_keypair_bytes: Option<Vec<u8>>,
-    pub last_attempt_used_global_session: bool,
     pub cached_display_name: Option<String>,
     pub cached_node_id: Option<String>,
     pub cached_secret_key_bytes: Option<[u8; 32]>,
@@ -154,8 +153,8 @@ impl Default for SolanaLobbyState {
         Self {
             mode: LobbyMode::default(),
             allow_create: true,
-            wager_sol: 0.0,
-            wager_amount_input: String::new(),
+            stake_units: 0,
+            custom_stake_input: String::new(),
             match_type: 0,
             game_id_input: String::new(),
             status: LobbyStatus::default(),
@@ -165,11 +164,10 @@ impl Default for SolanaLobbyState {
             game_start_poll_rx: None,
             cancel_rx: None,
             money_flow: crate::multiplayer::solana::money_flow::MoneyFlowState::default(),
-            cached_balance: 0.0,
+            cached_spendable_units: 0,
+            cached_usdc_units: 0,
             cached_keypair_bytes: None,
             cached_rpc_url: DEVNET_RPC_URL.to_string(),
-            cached_global_session_keypair_bytes: None,
-            last_attempt_used_global_session: false,
             cached_display_name: None,
             cached_node_id: None,
             cached_secret_key_bytes: None,
@@ -199,10 +197,6 @@ impl Default for SolanaLobbyState {
 }
 
 impl SolanaLobbyState {
-    pub fn wager_lamports(&self) -> u64 {
-        (self.wager_sol as f64 * 1_000_000_000.0) as u64
-    }
-
     pub fn start_recovery_scan(&mut self, wallet: Pubkey) {
         let (tx, rx) = oneshot::channel();
         crate::multiplayer::solana::wager_recovery::spawn_scan(
