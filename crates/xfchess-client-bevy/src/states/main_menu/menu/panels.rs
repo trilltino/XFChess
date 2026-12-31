@@ -155,14 +155,92 @@ pub(super) fn render_welcome_panel(
         });
 }
 
-pub(super) fn render_main_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext) {
-    // Startup welcome card, pinned to the far right of the screen.
-    if !cx.dialogs.is_open() {
-        render_welcome_panel(ui.ctx(), &mut cx.commands, cx.menu_sounds.as_deref());
+// Keep the right-hand card clear of the menu, including its frame and edge gap.
+fn card_fits(width: f32, compact: bool) -> bool {
+    if compact {
+        width >= super::frame::COMPACT_MENU_WIDTH + 260.0 + 30.0 + 12.0
+    } else {
+        width >= 36.0 + 340.0 + 300.0 + 38.0 + 20.0
     }
+}
 
+#[cfg(feature = "solana")]
+fn render_resume(ui: &mut egui::Ui, cx: &mut MainMenuUIContext, game_id: u64) {
+    use crate::multiplayer::resume::ResumeStatus;
+    let (Some(lobby), Some(resume)) = (cx.solana_lobby.as_mut(), cx.resume.as_mut()) else {
+        return;
+    };
+    let wallet = cx
+        .solana_state
+        .as_ref()
+        .and_then(|state| state.wallet_pubkey);
+    ui.strong("Wagered game in progress");
+    ui.label("Your clock keeps running.");
+    ui.horizontal_wrapped(|ui| {
+        if resume.is_checking() {
+            ui.spinner();
+            ui.label("Verifying game…");
+        } else {
+            if let Some(wallet) = wallet {
+                if ui.button("Resume game").clicked() {
+                    resume.request(game_id, wallet, lobby.cached_rpc_url.clone());
+                }
+            }
+            if ui.button("Dismiss").clicked() {
+                lobby.rejoin_game_id = None;
+            }
+        }
+    });
+    if let ResumeStatus::Failed {
+        game_id: id,
+        message,
+    } = &resume.status
+    {
+        if *id == game_id {
+            ui.colored_label(egui::Color32::from_rgb(255, 160, 120), message.as_str());
+        }
+    }
+}
+
+fn render_startup_card(ui: &mut egui::Ui, cx: &mut MainMenuUIContext, compact: bool) {
+    if cx.dialogs.is_open() {
+        return;
+    }
+    let ctx = ui.ctx().clone();
+    let screen = ctx.content_rect();
+    let fits = card_fits(screen.width(), compact);
+    #[cfg(feature = "solana")]
+    if let Some(id) = cx
+        .solana_lobby
+        .as_ref()
+        .and_then(|lobby| lobby.rejoin_game_id)
+    {
+        if !fits {
+            // Share the menu's scroll area instead of covering its buttons.
+            render_resume(ui, cx, id);
+        } else {
+            egui::Window::new("wagered_resume_prompt")
+                .title_bar(false)
+                .resizable(false)
+                .anchor(egui::Align2::RIGHT_TOP, [-12.0, COMPACT_WELCOME_TOP])
+                .fixed_size([
+                    260.0,
+                    compact_welcome_height(screen.height(), 32.0).min(160.0),
+                ])
+                .vscroll(true)
+                .show(&ctx, |ui| render_resume(ui, cx, id));
+        }
+        return;
+    }
+    if fits {
+        render_welcome_panel(&ctx, &mut cx.commands, cx.menu_sounds.as_deref());
+    }
+}
+
+pub(super) fn render_main_panel(ui: &mut egui::Ui, cx: &mut MainMenuUIContext) {
     const W: f32 = 280.0;
     let compact = crate::ui::responsive::is_compact(ui.ctx());
+    render_startup_card(ui, cx, compact);
     let sp = if compact { 0.0 } else { 6.0 };
 
     // Section heading; a phone needs the height for the buttons.
@@ -999,5 +1077,16 @@ fn render_support_export(ui: &mut egui::Ui, cx: &mut MainMenuUIContext, width: f
     }
     if let Some(error) = &support.error {
         ui.colored_label(egui::Color32::from_rgb(255, 100, 100), error);
+    }
+}
+
+#[cfg(test)]
+mod startup_card_tests {
+    #[test]
+    fn reserve_menu_space_before_showing_a_card() {
+        assert!(!super::card_fits(600.0, true));
+        assert!(super::card_fits(720.0, true));
+        assert!(!super::card_fits(720.0, false));
+        assert!(super::card_fits(1280.0, false));
     }
 }

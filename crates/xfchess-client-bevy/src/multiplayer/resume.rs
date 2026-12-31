@@ -328,6 +328,7 @@ pub struct ResumeTargets<'w> {
 
 pub(crate) fn poll_resume(
     mut resume: ResMut<ResumeState>,
+    mut lobby: Option<ResMut<crate::multiplayer::solana::lobby::SolanaLobbyState>>,
     mut t: ResumeTargets,
     mut go: SessionTransitions,
 ) {
@@ -346,6 +347,19 @@ pub(crate) fn poll_resume(
         _ => 0,
     };
     resume.rx = None;
+    // A verified terminal game or a successful handoff consumes this offer.
+    // Keep transient failures retryable and leave newer wallet lookups alone.
+    if matches!(
+        &result,
+        Ok(_)
+            | Err(ResumeError::Ended(_)
+                | ResumeError::NotInProgress(_)
+                | ResumeError::NotParticipant)
+    ) {
+        if let Some(lobby) = lobby.as_mut().filter(|l| l.rejoin_game_id == Some(game_id)) {
+            lobby.rejoin_game_id = None;
+        }
+    }
     match result {
         Ok(inputs) => {
             let peer = inputs
@@ -439,74 +453,6 @@ fn clear_resume_on_exit(mut resume: ResMut<ResumeState>) {
     }
 }
 
-/// The main-menu offer to resume a wagered game that is still running. The Solana
-/// lobby shows the same offer on its own screen; this one is for the landing screen,
-/// where someone who restarted the app after a crash will be.
-fn wagered_resume_prompt(
-    mut contexts: bevy_egui::EguiContexts,
-    mut lobby: ResMut<crate::multiplayer::solana::lobby::SolanaLobbyState>,
-    mut resume: ResMut<ResumeState>,
-    solana: Option<Res<crate::multiplayer::solana::integration::state::SolanaIntegrationState>>,
-) {
-    use bevy_egui::egui;
-
-    let Some(game_id) = lobby.rejoin_game_id else {
-        return;
-    };
-    let Ok(ctx) = contexts.ctx_mut() else { return };
-    let wallet = solana.as_ref().and_then(|s| s.wallet_pubkey);
-    let checking = resume.is_checking();
-    let failure = match &resume.status {
-        ResumeStatus::Failed {
-            game_id: id,
-            message,
-        } if *id == game_id => Some(message.clone()),
-        _ => None,
-    };
-
-    let mut rejoin = false;
-    let mut dismiss = false;
-    egui::Window::new("wagered_resume_prompt")
-        .title_bar(false)
-        .resizable(false)
-        .collapsible(false)
-        .anchor(egui::Align2::CENTER_TOP, [0.0, 16.0])
-        .show(ctx, |ui| {
-            ui.label(
-                egui::RichText::new(format!(
-                    "Game {game_id} is still in progress. Its clock keeps running."
-                ))
-                .strong(),
-            );
-            if let Some(message) = &failure {
-                ui.colored_label(egui::Color32::from_rgb(255, 160, 120), message);
-            }
-            ui.horizontal(|ui| {
-                if checking {
-                    ui.spinner();
-                    ui.label("Verifying game…");
-                } else if ui
-                    .add_enabled(wallet.is_some(), egui::Button::new("Resume game"))
-                    .clicked()
-                {
-                    rejoin = true;
-                }
-                if ui.button("Dismiss").clicked() {
-                    dismiss = true;
-                }
-            });
-        });
-
-    if rejoin {
-        if let Some(wallet) = wallet {
-            resume.request(game_id, wallet, lobby.cached_rpc_url.clone());
-        }
-    }
-    if dismiss {
-        lobby.rejoin_game_id = None;
-    }
-}
-
 pub struct ResumePlugin;
 
 impl Plugin for ResumePlugin {
@@ -516,11 +462,7 @@ impl Plugin for ResumePlugin {
                 Update,
                 poll_resume.in_set(crate::core::schedule::SessionSet::Match),
             )
-            .add_systems(OnExit(crate::core::GameState::InGame), clear_resume_on_exit)
-            .add_systems(
-                bevy_egui::EguiPrimaryContextPass,
-                wagered_resume_prompt.run_if(in_state(crate::core::MenuState::Main)),
-            );
+            .add_systems(OnExit(crate::core::GameState::InGame), clear_resume_on_exit);
     }
 }
 
