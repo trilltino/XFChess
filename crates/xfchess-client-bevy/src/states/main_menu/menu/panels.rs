@@ -175,7 +175,7 @@ fn render_resume(ui: &mut egui::Ui, cx: &mut MainMenuUIContext, game_id: u64) {
         .as_ref()
         .and_then(|state| state.wallet_pubkey);
     ui.strong("Wagered game in progress");
-    ui.label("Your clock keeps running.");
+    ui.label("Clocks keep running. Untimed wagers time out after 30 minutes of inactivity.");
     ui.horizontal_wrapped(|ui| {
         if resume.is_checking() {
             ui.spinner();

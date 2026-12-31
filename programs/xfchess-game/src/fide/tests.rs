@@ -80,6 +80,23 @@ fn play(game: &mut Game, info: &AccountInfo<'_>, uci: [u8; 5]) -> anyhow::Result
     Ok(())
 }
 
+#[test]
+fn untimed_wager_timeout_resets_after_a_move() -> anyhow::Result<()> {
+    let start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+    for optional in [false, true] {
+        fixture(start, 0, |game, info| {
+            game.base_time_seconds = 0;
+            FideState::initialize(&mut info.try_borrow_mut_data()?[..], game)?;
+            play(game, info, *b"e2e4\0")?;
+            ensure!(!finish_timeout(game, info, 1900, true)?);
+            ensure!(finish_timeout(game, info, 1901, optional)?);
+            assert_eq!(game.result, GameResult::Winner(game.white));
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
 /// White never moves and runs past both the refund window and the 300s clock. Before the
 /// zero-move rule reached the FIDE path, the flag fall paid black both stakes.
 #[test]

@@ -131,6 +131,7 @@ pub struct SolanaLobbyState {
     pub time_control_inc: u32,
     pub elo_pref: EloMatchPref,
     pub rejoin_rx: Option<oneshot::Receiver<Result<Option<u64>, String>>>,
+    rejoin_refresh_for: Option<u64>,
     pub rejoin_game_id: Option<u64>,
     pub rejoin_lookup_error: Option<String>,
     /// Chain-backed scan for stakes this wallet can still recover — see
@@ -184,6 +185,7 @@ impl Default for SolanaLobbyState {
             time_control_inc: 0,
             elo_pref: EloMatchPref::default(),
             rejoin_rx: None,
+            rejoin_refresh_for: None,
             rejoin_game_id: None,
             rejoin_lookup_error: None,
             recovery_rx: None,

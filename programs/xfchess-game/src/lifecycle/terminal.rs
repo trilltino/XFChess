@@ -63,29 +63,29 @@ pub fn finish_by_draw_agreement(game: &mut Game, accepter: Pubkey, now: i64) -> 
     Ok(())
 }
 
+fn timeout_expired(game: &Game, now: i64) -> bool {
+    clock::idle_wager(game, now)
+        || now.saturating_sub(game.updated_at) > timeout_window_seconds(game)
+}
+
 pub fn finish_by_timeout(game: &mut Game, now: i64) -> Result<()> {
     require!(
         game.status == GameStatus::Active,
         GameErrorCode::GameNotActive
     );
 
-    let inactivity_window = timeout_window_seconds(game);
-    require!(
-        now - game.updated_at > inactivity_window,
-        GameErrorCode::TimeoutNotExpired
-    );
+    require!(timeout_expired(game, now), GameErrorCode::TimeoutNotExpired);
 
     resolve_expired_timeout(game, now);
     Ok(())
 }
 
 pub fn finish_by_timeout_if_expired(game: &mut Game, now: i64) -> Result<bool> {
-    if game.status != GameStatus::Active || game.base_time_seconds == 0 {
+    if game.status != GameStatus::Active {
         return Ok(false);
     }
 
-    let time_elapsed = now - game.updated_at;
-    if time_elapsed <= timeout_window_seconds(game) {
+    if (game.base_time_seconds == 0 && game.wager_amount == 0) || !timeout_expired(game, now) {
         return Ok(false);
     }
 
@@ -383,6 +383,21 @@ mod tests {
 
     fn finish_by_crank_claim(game: &mut Game, now: i64) -> anyhow::Result<bool> {
         finish_by_timeout_if_expired(game, now).context("required operation value")
+    }
+
+    #[test]
+    fn untimed_wager_timeout_matches_crank_at_thirty_minutes() -> anyhow::Result<()> {
+        for claim in [finish_by_timeout_claim, finish_by_crank_claim] {
+            let mut game = active_game();
+            game.wager_amount = 1;
+            game.base_time_seconds = 0;
+            game.move_count = 1;
+            game.updated_at = 100;
+            assert!(!claim(&mut game, 1899)?);
+            assert!(claim(&mut game, 1900)?);
+            assert_eq!(game.status, GameStatus::Finished);
+        }
+        Ok(())
     }
 
     #[test]

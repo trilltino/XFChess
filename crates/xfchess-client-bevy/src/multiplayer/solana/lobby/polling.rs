@@ -331,6 +331,7 @@ pub(super) fn sync_from_solana_state(
         // newly selected wallet, even if that lookup finishes late.
         lobby.cached_keypair_bytes = wallet_bytes;
         lobby.rejoin_rx = None;
+        lobby.rejoin_refresh_for = None;
         lobby.rejoin_game_id = None;
         lobby.rejoin_lookup_error = None;
         lobby.recovery_rx = None;
@@ -406,11 +407,37 @@ pub fn spawn_check_active_game(
     });
 }
 
-pub(super) fn poll_rejoin_check(mut lobby: ResMut<SolanaLobbyState>) {
+pub(super) fn poll_rejoin_check(
+    mut lobby: ResMut<SolanaLobbyState>,
+    solana: Res<crate::multiplayer::solana::integration::SolanaIntegrationState>,
+    mut checked: Local<Option<std::time::Instant>>,
+) {
+    // A game can settle while the menu stays open. Refresh only an existing
+    // offer and never resurrect one dismissed during the request.
+    if lobby.rejoin_game_id.is_none() {
+        *checked = None;
+    } else if lobby.rejoin_rx.is_none()
+        && checked
+            .get_or_insert_with(std::time::Instant::now)
+            .elapsed()
+            .as_secs()
+            >= 30
+    {
+        if let Some(wallet) = solana.wallet_pubkey {
+            let (tx, rx) = oneshot::channel();
+            spawn_check_active_game(wallet, tx);
+            lobby.rejoin_rx = Some(rx);
+            lobby.rejoin_refresh_for = lobby.rejoin_game_id;
+        }
+    }
     if let Some(ref mut rx) = lobby.rejoin_rx {
         match rx.try_recv() {
             Ok(Ok(maybe_id)) => {
-                lobby.rejoin_game_id = maybe_id;
+                if lobby.rejoin_refresh_for.is_none()
+                    || lobby.rejoin_refresh_for == lobby.rejoin_game_id
+                {
+                    lobby.rejoin_game_id = maybe_id;
+                }
                 lobby.rejoin_lookup_error = None;
                 lobby.rejoin_rx = None;
             }
@@ -418,13 +445,15 @@ pub(super) fn poll_rejoin_check(mut lobby: ResMut<SolanaLobbyState>) {
                 lobby.rejoin_lookup_error = Some(e);
                 lobby.rejoin_rx = None;
             }
-            Err(oneshot::error::TryRecvError::Empty) => {}
+            Err(oneshot::error::TryRecvError::Empty) => return,
             Err(_) => {
                 lobby.rejoin_lookup_error =
                     Some("Active-game lookup stopped unexpectedly".to_string());
                 lobby.rejoin_rx = None;
             }
         }
+        lobby.rejoin_refresh_for = None;
+        *checked = Some(std::time::Instant::now());
     }
 }
 
