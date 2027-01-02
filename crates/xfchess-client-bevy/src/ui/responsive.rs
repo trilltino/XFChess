@@ -29,11 +29,12 @@ const STEP: f32 = 0.05;
 
 /// The phone layout's design size in dp: a small phone held sideways, minus the space a
 /// camera cutout takes.
-const COMPACT_REFERENCE: Vec2 = Vec2::new(720.0, 360.0);
+const COMPACT_REFERENCE: Vec2 = Vec2::new(720.0, 400.0);
 /// Below this height in dp a touch screen gets the phone layout (Android's "compact"
 /// height class, which is nearly every phone in landscape).
 const COMPACT_MAX_HEIGHT: f32 = 480.0;
-const COMPACT_ZOOM: (f32, f32) = (0.85, 1.25);
+// Avoid enlarging controls beyond device dp on short landscape screens.
+const COMPACT_ZOOM: (f32, f32) = (0.85, 1.0);
 /// Tablets never shrink the desktop layout as far as a desktop window may.
 const TABLET_MIN_ZOOM: f32 = 0.9;
 /// Android's recommended minimum text size.
@@ -281,7 +282,7 @@ mod tests {
             assert!(compact_height(height), "{name}");
             let zoom = touch_zoom_for(width, height);
             // 12-point text stays above 10 dp and a 44-point row above 39 dp.
-            assert!((0.9..=1.25).contains(&zoom), "{name}: {zoom}");
+            assert!((0.9..=1.0).contains(&zoom), "{name}: {zoom}");
             // The layout is designed for 720x360 points and always gets nearly that.
             assert!(width / zoom >= 700.0 && height / zoom >= 340.0, "{name}");
         }

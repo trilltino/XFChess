@@ -487,7 +487,28 @@ async fn run_games(
                     }
                     STATUS_ACTIVE if !snap.is_delegated && snap.wager_amount > 0 => {
                         let stale_for = now.saturating_sub(snap.updated_at);
-                        if stale_for > STALE_UNDELEGATED_SECS {
+                        // Failed delegation can strand a wager on base indefinitely.
+                        // Only claim on its owning chain. The program rechecks the clock
+                        // and the next scan settles the confirmed terminal account.
+                        if base_timeout_due(&snap, now) {
+                            let _guard =
+                                crate::signing::routes::main::er_game_lock(state, game_id).await;
+                            let app = Arc::clone(state);
+                            match tokio::task::spawn_blocking(move || {
+                                let payer = app.feepayer.next();
+                                let ix =
+                                    solana::claim_timeout_ix(&program_id, &payer.pubkey(), game_id);
+                                solana::sign_and_submit(&app.solana_rpc, payer, &[ix])
+                            })
+                            .await
+                            {
+                                Ok(Ok(sig)) => {
+                                    info!("[settlement] game {game_id} timed out on base: {sig}")
+                                }
+                                Ok(Err(e)) => warn!("[settlement] base timeout {game_id}: {e}"),
+                                Err(e) => warn!("[settlement] base timeout task {game_id}: {e}"),
+                            }
+                        } else if stale_for > STALE_UNDELEGATED_SECS {
                             warn!(
                                 "[settlement] game {} is active, wagered, and still not \
                                  delegated to the ER after {}m — possible stuck/failed \
@@ -832,6 +853,14 @@ fn parse_undelegation_request_expiry(data: &[u8]) -> Option<u64> {
     Some(u64::from_le_bytes(data.get(o..o + 8)?.try_into().ok()?))
 }
 
+fn base_timeout_due(game: &GameSnapshot, now: i64) -> bool {
+    game.status == STATUS_ACTIVE
+        && !game.is_delegated
+        && game.wager_amount > 0
+        && now.saturating_sub(game.updated_at) >= solana::game_account::WAGER_IDLE_SECS
+        && game.timeout_due(now)
+}
+
 /// What a delegated game needs, judged from its live ER copy.
 #[derive(Debug, PartialEq, Eq)]
 enum DelegatedAction {
@@ -857,9 +886,7 @@ fn delegated_action(er: Option<&GameSnapshot>, now: i64) -> DelegatedAction {
         STATUS_FINISHED if er.result_tag != RESULT_NONE => DelegatedAction::Undelegate,
         // A zero-move timeout cancels; settlement refunds both stakes.
         STATUS_CANCELLED => DelegatedAction::Undelegate,
-        STATUS_ACTIVE if now.saturating_sub(er.updated_at) > er.timeout_claimable_after_secs() => {
-            DelegatedAction::ClaimTimeout
-        }
+        STATUS_ACTIVE if er.timeout_due(now) => DelegatedAction::ClaimTimeout,
         STATUS_ACTIVE => DelegatedAction::Wait,
         _ => DelegatedAction::CheckErHealth,
     }
@@ -1806,6 +1833,33 @@ mod tests {
             );
             parse_game_account(&data).context("fixture parses")?
         })
+    }
+
+    #[test]
+    fn failed_delegation_eventually_times_out_on_base() -> anyhow::Result<()> {
+        let mut game = er_copy(STATUS_ACTIVE, RESULT_NONE, 100)?;
+        assert!(!base_timeout_due(&game, 1900));
+        game.is_delegated = false;
+        assert!(!base_timeout_due(&game, 1899));
+        assert!(base_timeout_due(&game, 1900));
+        game.base_time_seconds = 3600;
+        assert!(!base_timeout_due(&game, 1900));
+        Ok(())
+    }
+
+    #[test]
+    fn untimed_wager_closes_after_thirty_idle_minutes() -> anyhow::Result<()> {
+        let mut live = er_copy(STATUS_ACTIVE, RESULT_NONE, 100)?;
+        live.base_time_seconds = 0;
+        live.wager_amount = 1;
+        assert_eq!(delegated_action(Some(&live), 1899), DelegatedAction::Wait);
+        assert_eq!(
+            delegated_action(Some(&live), 1900),
+            DelegatedAction::ClaimTimeout
+        );
+        live.updated_at = 1899;
+        assert_eq!(delegated_action(Some(&live), 1900), DelegatedAction::Wait);
+        Ok(())
     }
 
     #[test]

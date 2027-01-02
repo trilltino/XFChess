@@ -289,9 +289,15 @@ pub fn finish_timeout(
     let mut data = info.try_borrow_mut_data()?;
     let mut state = FideState::load(&mut data, game)?;
     let clock = state.clock(game)?;
-    let flagged = clock
-        .flag_fallen(timestamp_millis(now)?)
-        .map_err(rules_error)?;
+    // Untimed clocks never flag. Apply the wager inactivity rule to the
+    // live side to move, retaining the normal insufficient-mating-material check.
+    let flagged = if crate::lifecycle::clock::idle_wager(game, now) && !clock.is_paused() {
+        Some(clock.side_to_move())
+    } else {
+        clock
+            .flag_fallen(timestamp_millis(now)?)
+            .map_err(rules_error)?
+    };
     if flagged.is_none() && optional {
         return Ok(false);
     }

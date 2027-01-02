@@ -6,6 +6,15 @@ pub const TIMED_GAME_INACTIVITY_WINDOW_SECONDS: i64 = 90;
 pub const ZERO_MOVE_REFUND_WINDOW_SECONDS: i64 = 90;
 const UNTIMED_GAME_INACTIVITY_WINDOW_SECONDS: i64 = 86_400;
 
+pub const WAGER_IDLE_SECS: i64 = 30 * 60;
+
+pub fn idle_wager(game: &Game, now: i64) -> bool {
+    game.wager_amount > 0
+        && game.base_time_seconds == 0
+        && game.move_count > 0
+        && now.saturating_sub(game.updated_at) >= WAGER_IDLE_SECS
+}
+
 /// How long the side to move may go without moving before anyone may end the
 /// game on time (`claim_timeout` and the ER crank).
 ///
@@ -16,7 +25,11 @@ const UNTIMED_GAME_INACTIVITY_WINDOW_SECONDS: i64 = 86_400;
 /// forfeits once even a full clock would have run out.
 pub fn inactivity_window_seconds(game: &Game) -> i64 {
     if game.base_time_seconds == 0 {
-        return UNTIMED_GAME_INACTIVITY_WINDOW_SECONDS;
+        return if game.wager_amount > 0 {
+            WAGER_IDLE_SECS
+        } else {
+            UNTIMED_GAME_INACTIVITY_WINDOW_SECONDS
+        };
     }
     // White moves on odd turns, so each side has made move_count / 2 moves
     // whenever it is that side's turn.

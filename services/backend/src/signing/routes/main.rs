@@ -83,9 +83,7 @@ async fn active_game_for_wallet(
     let delegation_program = Pubkey::from_str(solana::DELEGATION_PROGRAM_ID)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let found = tokio::task::spawn_blocking(move || -> Result<Option<u64>, StatusCode> {
-        use crate::signing::solana::game_account::{
-            parse, STATUS_ACTIVE, STATUS_WAITING_FOR_OPPONENT,
-        };
+        use crate::signing::solana::game_account::{parse, STATUS_ACTIVE};
 
         for chunk in game_ids.chunks(100) {
             let pdas: Vec<Pubkey> = chunk
@@ -113,7 +111,7 @@ async fn active_game_for_wallet(
                 };
                 if game.game_id == *game_id
                     && (game.white == wallet || game.black == wallet)
-                    && matches!(game.status, STATUS_WAITING_FOR_OPPONENT | STATUS_ACTIVE)
+                    && game.status == STATUS_ACTIVE
                 {
                     return Ok(Some(*game_id));
                 }

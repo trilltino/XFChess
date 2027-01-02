@@ -41,6 +41,8 @@ pub struct GameAccount {
     pub nonce: u64,
 }
 
+pub const WAGER_IDLE_SECS: i64 = 30 * 60;
+
 impl GameAccount {
     /// Who gets the deposit of the game's USDC escrow back; `None` when it has none.
     pub fn usdc_deposit_to(&self) -> Option<&Pubkey> {
@@ -77,6 +79,16 @@ impl GameAccount {
         matches!(self.status, STATUS_SETTLED | STATUS_EXPIRED)
     }
 
+    pub fn timeout_due(&self, now: i64) -> bool {
+        let elapsed = now.saturating_sub(self.updated_at);
+        let window = self.timeout_claimable_after_secs();
+        if self.wager_amount > 0 && self.base_time_seconds == 0 && self.move_count > 0 {
+            elapsed >= window
+        } else {
+            elapsed > window
+        }
+    }
+
     /// Seconds without a move after which `claim_timeout` is worth submitting.
     /// The program decides; this only schedules attempts. A timed game is never
     /// claimed before the side to move's largest possible clock (base time plus
@@ -90,7 +102,11 @@ impl GameAccount {
             return ZERO_MOVE_WINDOW_SECS;
         }
         if self.base_time_seconds == 0 {
-            return UNTIMED_WINDOW_SECS;
+            return if self.wager_amount > 0 {
+                WAGER_IDLE_SECS
+            } else {
+                UNTIMED_WINDOW_SECS
+            };
         }
         let moves_by_side_to_move = u64::from(self.move_count / 2);
         let max_clock = self.base_time_seconds.saturating_add(
@@ -462,7 +478,11 @@ mod tests {
         assert_eq!(g.timeout_claimable_after_secs(), 90);
         g.move_count = 9;
         g.base_time_seconds = 0;
+        g.wager_amount = 0;
         assert_eq!(g.timeout_claimable_after_secs(), 86_400);
+        g.wager_amount = 1;
+        assert!(!g.timeout_due(g.updated_at + 1799));
+        assert!(g.timeout_due(g.updated_at + 1800));
         g.base_time_seconds = 30;
         g.increment_seconds = 0;
         assert_eq!(g.timeout_claimable_after_secs(), 90);
